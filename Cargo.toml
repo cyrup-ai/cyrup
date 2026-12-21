@@ -399,7 +399,7 @@ url                  = { version = "2.5" }
 # path makes a request — which is also why `cyrup-resources` keeps its own crate-local pin
 # rather than converting to this alias: the alias must not force an HTTP transport onto every
 # consumer.
-gix                  = { version = "0.85.0" }
+gix                  = { version = "0.90.0" }
 
 # arch-00 §7.1 ratified — first used by cyrup-ext (arch-08 §3.2 draft): the real consumer's
 # `fetch()` (same `streamableHttp.js` citation as `reqwest` above) preserves the WIRE
