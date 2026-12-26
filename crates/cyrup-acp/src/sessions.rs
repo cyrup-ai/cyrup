@@ -1713,8 +1713,19 @@ impl SessionManager {
     /// `SessionReplaced` the unit names, at the cost of one runtime shared across every ACP session
     /// — which is `ACP-023`'s per-session-runtime shape, deliberately chosen elsewhere. The
     /// divergence is therefore kept and named, not closed.
+    ///
+    /// # The `session_start` announcement
+    ///
+    /// Every other host calls `AgentSession::bind_extensions` once for its initial session;
+    /// [`AcpHost`]'s doc says ACP must do so after `initialize`. This is that call. Without it no
+    /// extension sees `session_start` over ACP, so for one no MCP server ever connects.
+    ///
+    /// It comes after [`Self::bind`], so a handler's dialog has a sink, and after the outgoing
+    /// session's `session_shutdown`, the order `AgentSessionRuntime` keeps on a replacement. It is
+    /// awaited, so tools that a handler registers are there for the first prompt.
     pub async fn install(&self, session: LiveSession) {
         self.host.runtime_ready(&session.runtime);
+        let runtime = Arc::clone(&session.runtime);
         let binding = self.bind(&session).await;
         let previous = self.live.lock().await.replace(session);
 
@@ -1734,6 +1745,8 @@ impl SessionManager {
             // try/catch has no counterpart, because `dispose` is infallible.
             previous.runtime.dispose().await;
         }
+
+        runtime.session().await.bind_extensions().await;
     }
 
     /// Tear the connection down: take the live session out of the slot, stop its plumbing and
