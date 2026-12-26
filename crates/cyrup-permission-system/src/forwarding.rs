@@ -1586,6 +1586,8 @@ async fn resolve_forwarded_decision(
                 offer_script_reject: false,
                 timeout,
                 timeout_denial_reason,
+                // The call is one of the child's session, which the client does not know.
+                tool_call: None,
             },
         )
         .await

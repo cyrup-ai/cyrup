@@ -60,6 +60,7 @@ fn app_with_input_dialog() -> App<TestBackend> {
         opts: DialogOptions {
             timeout_ms: None,
             signal_id: None,
+            tool_call: None,
         },
         reply: tx,
     });
@@ -130,6 +131,7 @@ fn a_list_selector_without_an_input_shows_no_hardware_cursor() {
         opts: DialogOptions {
             timeout_ms: None,
             signal_id: None,
+            tool_call: None,
         },
         reply: tx,
     });

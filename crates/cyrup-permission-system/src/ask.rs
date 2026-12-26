@@ -22,7 +22,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
-use cyrup_ext::{DialogOptions, HostServices, HostServicesSlot};
+use cyrup_ext::{DialogOptions, DialogToolCall, HostServices, HostServicesSlot};
 
 /// pi `permission-dialog.ts:1` — SIX decision states. The dialog emits `Once`/`Always`/`Reject`;
 /// other paths (yolo auto-approve, forwarding) emit the rest. The `serde` `snake_case` rename
@@ -68,6 +68,8 @@ pub struct PromptOpts {
     /// `{approved:false,state:"reject"}` (no `denialReason`) when the caller configured no reason
     /// (e.g. a bare local ask, not a forwarded prompt with `forwardedPromptTimeoutSeconds` set).
     pub timeout_denial_reason: Option<String>,
+    /// [CYRUP-DELTA] The call that is asked about, for [`DialogOptions::tool_call`].
+    pub tool_call: Option<DialogToolCall>,
 }
 
 /// The outcome of an [`AskChannel::confirm`] round-trip.
@@ -265,6 +267,7 @@ impl AskChannel for LocalAskChannel {
                 .and_then(|d| u64::try_from(d.as_millis()).ok())
                 .filter(|ms| *ms > 0),
             signal_id: None,
+            tool_call: opts.tool_call,
         };
         let services = Arc::clone(&self.services);
         let title_owned = title.to_string();
@@ -669,6 +672,37 @@ mod tests {
             !decision.approved && !decision.reject_script,
             "the fifth answer to a dialog that did not offer it is a plain refusal"
         );
+    }
+
+    /// The dialog names the call that it gates, so a client can show what the call does.
+    #[tokio::test]
+    async fn the_dialog_names_the_call_it_gates() {
+        struct Notes(std::sync::Mutex<Vec<Option<DialogToolCall>>>);
+        impl HostServices for Notes {
+            fn select(
+                &self,
+                _prompt: &str,
+                _items: &serde_json::Value,
+                opts: &DialogOptions,
+            ) -> Option<String> {
+                self.0.lock().unwrap().push(opts.tool_call.clone());
+                None
+            }
+        }
+        let services = Arc::new(Notes(std::sync::Mutex::default()));
+        let call = DialogToolCall {
+            id: "call-1".to_string(),
+            name: "bash".to_string(),
+            input: serde_json::json!({"command": "ls"}),
+        };
+        let opts = PromptOpts {
+            tool_call: Some(call.clone()),
+            ..PromptOpts::default()
+        };
+        LocalAskChannel::new(services.clone())
+            .confirm("t", "m", opts)
+            .await;
+        assert_eq!(*services.0.lock().unwrap(), [Some(call)]);
     }
 
     #[tokio::test]

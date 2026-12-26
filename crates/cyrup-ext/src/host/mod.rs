@@ -37,10 +37,10 @@ pub use overlay::{
 pub use overlay_keys::{KeySpec, key_ids, parse_user_bindings, read_user_bindings};
 pub use services::{
     CannedResponses, ControlOp, DENIED_EXEC, DENIED_MODEL_CALLS, DENIED_NET, DENIED_UI,
-    DenyServices, DialogOptions, ExecOutput, FsCaps, GuestState, HostServices, HostServicesSlot,
-    HttpRequest, HttpResponse, HttpStreamResponse, HumanInteractionGuard, HumanInteractionLock,
-    InjectOutcome, NestedImportRefusal, NotifyKind, OAuthEvent, ProcSpawnSpec, ProviderReduction,
-    RecordingServices, SharedBus, StandaloneCompletion, StandaloneCompletionRefusal, UiChrome,
-    WidgetEffect, WidgetPlacement,
+    DenyServices, DialogOptions, DialogToolCall, ExecOutput, FsCaps, GuestState, HostServices,
+    HostServicesSlot, HttpRequest, HttpResponse, HttpStreamResponse, HumanInteractionGuard,
+    HumanInteractionLock, InjectOutcome, NestedImportRefusal, NotifyKind, OAuthEvent,
+    ProcSpawnSpec, ProviderReduction, RecordingServices, SharedBus, StandaloneCompletion,
+    StandaloneCompletionRefusal, UiChrome, WidgetEffect, WidgetPlacement,
 };
 pub use store_state::HostState;

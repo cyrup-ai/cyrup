@@ -4149,6 +4149,7 @@ mod tests {
         let opts = DialogOptions {
             timeout_ms: Some(50),
             signal_id: None,
+            tool_call: None,
         };
 
         let s1 = svc.clone();
@@ -4215,6 +4216,7 @@ mod tests {
         let opts = DialogOptions {
             timeout_ms: Some(0),
             signal_id: None,
+            tool_call: None,
         };
         let started = tokio::time::Instant::now();
         let confirm = tokio::task::spawn_blocking(move || svc.confirm("proceed?", "body", &opts))
@@ -4259,6 +4261,7 @@ mod tests {
         let opts = DialogOptions {
             timeout_ms: Some(10_000),
             signal_id: None,
+            tool_call: None,
         };
         let started = tokio::time::Instant::now();
         let confirm = tokio::task::spawn_blocking(move || svc.confirm("proceed?", "body", &opts))

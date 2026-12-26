@@ -43,6 +43,7 @@ fn extension_confirm_dialog_wraps_a_long_message_instead_of_truncating_it() {
         opts: DialogOptions {
             timeout_ms: None,
             signal_id: None,
+            tool_call: None,
         },
         reply: tx,
     };
@@ -77,6 +78,7 @@ fn extension_input_dialog_wraps_a_long_title_instead_of_truncating_it() {
         opts: DialogOptions {
             timeout_ms: None,
             signal_id: None,
+            tool_call: None,
         },
         reply: tx,
     };
@@ -108,6 +110,7 @@ fn extension_confirm_dialog_short_title_still_uses_a_single_row() {
         opts: DialogOptions {
             timeout_ms: None,
             signal_id: None,
+            tool_call: None,
         },
         reply: tx,
     };
@@ -146,6 +149,7 @@ fn extension_input_dialog_hint_row_uses_the_apps_live_keybindings_on_the_first_p
         opts: DialogOptions {
             timeout_ms: None,
             signal_id: None,
+            tool_call: None,
         },
         reply: tx,
     };

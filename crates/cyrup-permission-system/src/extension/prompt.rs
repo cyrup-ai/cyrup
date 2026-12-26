@@ -17,7 +17,7 @@ use crate::gate;
 use crate::types::PermissionCheckResult;
 
 use super::audit::decision_state_str;
-use super::decide::{NestedOrigin, dedup_details};
+use super::decide::{GateCall, dedup_details};
 use super::env::is_subagent_child;
 use super::{PermissionSystemExtension, guard};
 
@@ -278,6 +278,7 @@ impl PermissionSystemExtension {
             let _human_wait = ctx.begin_human_wait();
             let opts = PromptOpts {
                 offer_script_reject: details.parent_tool_call_id.is_some(),
+                tool_call: details.asked.clone(),
                 ..PromptOpts::default()
             };
             channel.confirm("Permission Required", message, opts).await
@@ -343,15 +344,20 @@ impl PermissionSystemExtension {
     /// shares it, and cyrup follows (see [`Self::prompt_decision`]).
     pub(super) async fn resolve_ask(
         &self,
-        call_id: &str,
-        input: &Value,
+        call: &GateCall<'_>,
         check: &PermissionCheckResult,
-        origin: Option<&NestedOrigin>,
         ctx: &HostCtx,
     ) -> HookOutcome {
-        let agent_name = self.agent_name.as_deref();
+        let GateCall {
+            input,
+            asked,
+            agent_name,
+            origin,
+            ..
+        } = *call;
 
-        let mut details = dedup_details(call_id, input, check, agent_name);
+        let mut details = dedup_details(&asked.id, input, check, agent_name);
+        details.asked = Some(asked.clone());
         if let Some(origin) = origin {
             origin.mark(&mut details);
         }

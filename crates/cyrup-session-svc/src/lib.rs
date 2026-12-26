@@ -68,6 +68,7 @@ pub use command::{SessionCommand, SessionCommandOutput};
 pub use cyrup_agent::AgentMessage;
 /// Re-exported so the binary's `--help` can name the flag declarations
 /// [`AgentSession::extension_flag_declarations`] returns without a direct `cyrup-ext` dependency.
+pub use cyrup_ext::DialogToolCall;
 pub use cyrup_ext::ExtensionFlagDeclaration;
 pub use cyrup_ext::NotifyKind;
 /// Re-exported so a front-end can name the `/model` refresh result (XAI_4's status strings) without

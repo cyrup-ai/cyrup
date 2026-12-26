@@ -40,6 +40,7 @@ fn open_dialog(initial: &str) -> (App<TestBackend>, tokio::sync::oneshot::Receiv
         opts: DialogOptions {
             timeout_ms: None,
             signal_id: None,
+            tool_call: None,
         },
         reply,
     });
