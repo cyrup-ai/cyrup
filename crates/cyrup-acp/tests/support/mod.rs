@@ -50,6 +50,8 @@ pub struct HarnessHost {
     builds: AtomicUsize,
     /// `(nth build, reason)` for every `session_shutdown` any built runtime emitted.
     shutdowns: Arc<Mutex<Vec<(usize, String)>>>,
+    /// The same for every `session_start`.
+    starts: Arc<Mutex<Vec<(usize, String)>>>,
 }
 
 impl HarnessHost {
@@ -64,6 +66,14 @@ impl HarnessHost {
     /// Every `session_shutdown{reason}` observed so far, tagged with the runtime that emitted it.
     pub fn shutdowns(&self) -> Vec<(usize, String)> {
         self.shutdowns
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+    }
+
+    /// Every `session_start{reason}` observed so far, tagged with the runtime that emitted it.
+    pub fn starts(&self) -> Vec<(usize, String)> {
+        self.starts
             .lock()
             .unwrap_or_else(|e| e.into_inner())
             .clone()
@@ -92,14 +102,18 @@ impl AcpHost for HarnessHost {
             // drops"), so a subscription nobody polls makes `dispose()` BLOCK rather than merely
             // lose events. This drain task is not optional.
             let mut events = runtime.session().await.subscribe();
-            let log = Arc::clone(&self.shutdowns);
+            let shutdowns = Arc::clone(&self.shutdowns);
+            let starts = Arc::clone(&self.starts);
             tokio::spawn(async move {
                 while let Some(event) = events.next().await {
-                    if let AgentSessionEvent::SessionShutdown { reason } = event {
-                        log.lock()
-                            .unwrap_or_else(|e| e.into_inner())
-                            .push((nth, reason));
-                    }
+                    let (log, reason) = match event {
+                        AgentSessionEvent::SessionShutdown { reason } => (&shutdowns, reason),
+                        AgentSessionEvent::SessionStart { reason, .. } => (&starts, reason),
+                        _ => continue,
+                    };
+                    log.lock()
+                        .unwrap_or_else(|e| e.into_inner())
+                        .push((nth, reason));
                 }
             });
             Ok(runtime)
@@ -229,6 +243,7 @@ impl Harness {
             root: SessionsRoot(agent_dir.path().join("sessions")),
             builds: AtomicUsize::new(0),
             shutdowns: Arc::new(Mutex::new(Vec::new())),
+            starts: Arc::new(Mutex::new(Vec::new())),
         });
 
         let (to_agent, agent_reads) = mpsc::unbounded::<String>();

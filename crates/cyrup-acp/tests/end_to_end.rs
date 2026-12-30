@@ -25,7 +25,7 @@ mod support;
 use cyrup_core::StopReason;
 use cyrup_provider::faux::{faux_assistant_message, faux_text, faux_tool_call};
 use serde_json::json;
-use support::{Harness, in_local_set, is_response_to, updates_of};
+use support::{Harness, in_local_set, is_response_to, updates_of, wait_for};
 
 /// A tool-calling turn reaches the client as an announce followed by updates, and the prompt
 /// resolves once.
@@ -122,6 +122,54 @@ fn a_tool_calling_turn_streams_to_the_client() {
             first_tool_frame.map(|v| v["params"]["update"]["sessionUpdate"].as_str()),
             Some(Some("tool_call")),
             "the first tool frame for a call must be the announce, not an update"
+        );
+    });
+}
+
+/// Every session a client opens is announced to its extensions, exactly once.
+///
+/// An extension does its work from `session_start`: the MCP one connects its servers there. Nothing
+/// on the ACP path emitted it, so each configured MCP server stayed "not initialized" for good.
+#[test]
+fn each_opened_session_is_announced_to_extensions_once() {
+    in_local_set(|| async {
+        let mut h = Harness::start(vec![faux_assistant_message(
+            vec![faux_text("hi")],
+            StopReason::Stop,
+        )])
+        .await;
+        let started = |nth: usize| (nth, "startup".to_string());
+
+        let session = h.open_session().await;
+        assert!(
+            wait_for(|| h.host.starts() == [started(0)]).await,
+            "session/new: {:?}",
+            h.host.starts()
+        );
+
+        // A turn does not announce it again.
+        let id = h
+            .client
+            .request(
+                "session/prompt",
+                json!({"sessionId": session, "prompt": [{"type": "text", "text": "hello"}]}),
+            )
+            .await;
+        h.client.response_to(id).await;
+
+        let id = h
+            .client
+            .request(
+                "session/load",
+                json!({"sessionId": session, "cwd": h.cwd.path(), "mcpServers": []}),
+            )
+            .await;
+        let loaded = h.client.response_to(id).await;
+        assert!(loaded.get("error").is_none(), "session/load: {loaded}");
+        assert!(
+            wait_for(|| h.host.starts() == [started(0), started(1)]).await,
+            "session/load: {:?}",
+            h.host.starts()
         );
     });
 }
