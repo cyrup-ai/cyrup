@@ -481,15 +481,13 @@ mermaid-text         = { version = "0.57.0" }
 # The Agent Client Protocol SDK — the wire `crates/cyrup-acp` speaks (gap-analysis 15, ADR-0028).
 # Apache-2.0, the first Apache-2.0 edge in an MIT workspace.
 #
-# **DEFAULT FEATURES, and no `unstable_*` feature — this is a decision, not an omission.** The
-# default surface IS protocol v1, which is what pi-acp v0.0.33 speaks. `unstable_protocol_v2` arms
-# `ProtocolCompat::incoming_initialize_request`'s version guard, which HARD-ERRORS an unknown
-# `protocolVersion` where pi-acp (and ACP-050) downgrade gracefully — the opposite of the behaviour
-# this port needs. `unstable_end_turn_token_usage` would add a `usage` key to `PromptResponse` that
-# ACP-065's golden does not expect.
+# **Only `stdio`, and no `unstable_*` feature — this is a decision, not an omission.** The
+# default surface IS protocol v1, which is what pi-acp v0.0.33 speaks and what editors use. ACP v2 is still a
+# draft behind `unstable_protocol_v2`. `unstable_token_usage` would add a `usage` key to
+# `PromptResponse` that ACP-065's golden does not expect.
 #
 # **`serde_json/preserve_order`, stated plainly because the `mermansi` block above rejected a crate
-# for exactly this.** `agent-client-protocol` 2.1.0 and `agent-client-protocol-schema` 1.7.0 both
+# for exactly this.** `agent-client-protocol` 5.10.0 and `agent-client-protocol-schema` 1.26.1 both
 # declare `serde_json = { features = ["preserve_order", "raw_value"] }` NON-OPTIONALLY, with no
 # cargo feature to turn it off, so this edge flips `serde_json::Map` from `BTreeMap` to `IndexMap`
 # for the whole shipped binary. Unlike `mermansi` — a rendering nicety with three alternatives —
@@ -499,7 +497,7 @@ mermaid-text         = { version = "0.57.0" }
 # usually better behaviour (config files and MCP payloads keep the order they were written in), and
 # any site that depended on the sort is a site that was relying on an unstated invariant. This is
 # `ACP-Q1`, decided: accept the flip.
-agent-client-protocol = { version = "2.1" }
+agent-client-protocol = { version = "5.10", features = ["stdio"] }
 # `default-features = false` drops the `chafa-dyn` feature (a C `libchafa` pkg-config dep used only
 # for higher-quality sixel encoding); sixel still works via the pure-Rust `icy_sixel`, so the
 # workspace stays all-Rust with no system library. `crossterm` matches ratatui's backend.

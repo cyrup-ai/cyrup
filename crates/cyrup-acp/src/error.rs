@@ -14,7 +14,7 @@
 //! which attached an empty list — was observed on a live `session/prompt` refusal, where the client
 //! is told to authenticate and handed no method to authenticate with.
 
-use agent_client_protocol::schema::v1::AuthMethod;
+use agent_client_protocol::v1::schema::AuthMethod;
 use cyrup_session_svc::SessionServiceError;
 
 /// The `AUTH_REQUIRED` message, byte-for-byte from pi-acp v0.0.33 `auth-required.ts` (ACP-016).
@@ -286,11 +286,30 @@ impl AcpFailure {
             AcpFailure::InvalidParams { message } => {
                 agent_client_protocol::Error::new(INVALID_PARAMS_CODE, message)
             }
-            AcpFailure::Internal { message } => {
-                agent_client_protocol::Error::new(INTERNAL_ERROR_CODE, message)
-            }
+            AcpFailure::Internal { message } => match provider_sentence(&message) {
+                Some(sentence) => agent_client_protocol::Error::new(INTERNAL_ERROR_CODE, sentence)
+                    .data(serde_json::json!({ "detail": message })),
+                None => agent_client_protocol::Error::new(INTERNAL_ERROR_CODE, message),
+            },
         }
     }
+}
+
+/// What the provider says in `http {status}: {body}`, when the body is JSON that holds a message:
+/// the message, with the status after it. `None` for any other text, which is shown as it is.
+///
+/// `ProviderError::Http` keeps the body as the provider sent it. An editor shows an error's
+/// `message` to the user, who should not have to find the one sentence that matters in it.
+fn provider_sentence(text: &str) -> Option<String> {
+    let (status, body) = text.strip_prefix("http ")?.split_once(": ")?;
+    let status: u16 = status.parse().ok()?;
+    let body: serde_json::Value = serde_json::from_str(body.trim()).ok()?;
+    let sentence = ["/error/message", "/message", "/error", "/detail"]
+        .iter()
+        .filter_map(|path| body.pointer(path)?.as_str())
+        .map(str::trim)
+        .find(|sentence| !sentence.is_empty())?;
+    Some(format!("{sentence} (HTTP {status})"))
 }
 
 /// `From<AcpFailure> for Error`, with `ACP-016`'s auth methods attached.
@@ -335,9 +354,9 @@ pub enum AcpError {
     ///
     /// **Where the io text actually is.** Every transport io failure on this path is built by
     /// `agent_client_protocol::Error::into_internal_error`, which is
-    /// `Error::internal_error().data(err.to_string())` (agent-client-protocol-schema-1.7.0
-    /// `src/v1/error.rs:132-136`), reached from the outgoing sink and the incoming stream alike
-    /// (agent-client-protocol-2.1.0 `src/jsonrpc/transport_actor.rs:129,:139,:149,:229`). So the
+    /// `Error::internal_error().data(err.to_string())` (agent-client-protocol-schema-1.26.1
+    /// `src/v1/error.rs:255-257`), reached from the outgoing sink and the incoming stream alike
+    /// (agent-client-protocol-5.10.0 `src/jsonrpc/transport_actor.rs:110,:120,:154,:275`). So the
     /// `Broken pipe (os error 32)` sits in the wire error's `data` field and `message` is
     /// the literal `"Internal error"` — [`AcpFailure::into_error`]'s own doc records the same
     /// strum trap from the other side, and a hang-up predicate that reads only `message` is dead
@@ -406,7 +425,43 @@ impl From<AcpError> for agent_client_protocol::Error {
 )]
 mod tests {
     use super::*;
-    use agent_client_protocol::ErrorCode;
+    use agent_client_protocol::v1::schema::ErrorCode as SchemaErrorCode;
+
+    /// The body of a provider's error is JSON. The user gets its sentence, and `data` the rest.
+    #[test]
+    fn a_providers_json_error_is_told_as_its_sentence() {
+        let raw = r#"http 402: {"type":"error","error":{"type":"billing_error","message":"This request requires more credits."},"metadata":{"x":1}}"#;
+        let error: agent_client_protocol::Error = AcpFailure::classify_terminal(raw).into();
+        assert_eq!(
+            error.message,
+            "This request requires more credits. (HTTP 402)"
+        );
+        assert_eq!(error.data.unwrap()["detail"], raw);
+
+        for (raw, told) in [
+            (
+                r#"http 500: {"message":"Overloaded"}"#,
+                "Overloaded (HTTP 500)",
+            ),
+            (r#"http 429: {"error":"slow down"}"#, "slow down (HTTP 429)"),
+            (
+                r#"http 400: {"detail":"bad model"}"#,
+                "bad model (HTTP 400)",
+            ),
+        ] {
+            assert_eq!(provider_sentence(raw).as_deref(), Some(told));
+        }
+        for raw in [
+            "http 502: <html>Bad Gateway</html>",
+            r#"http 500: {"error":{"code":1}}"#,
+            r#"{"error":{"message":"no status"}}"#,
+            "stream ended early",
+        ] {
+            let error: agent_client_protocol::Error = AcpFailure::classify_terminal(raw).into();
+            assert_eq!(error.message, raw);
+            assert!(error.data.is_none());
+        }
+    }
 
     /// **ACP-022's canary.** The mid-turn classifier is ANCHORED, and the row that proves it
     /// matters is upstream's own defect: `214031` contains `403`.
@@ -470,9 +525,15 @@ mod tests {
     /// The three named codes are the SDK's, not this module's guesses.
     #[test]
     fn the_named_codes_match_the_sdk() {
-        assert_eq!(i32::from(ErrorCode::AuthRequired), AUTH_REQUIRED_CODE);
-        assert_eq!(i32::from(ErrorCode::InvalidParams), INVALID_PARAMS_CODE);
-        assert_eq!(i32::from(ErrorCode::InternalError), INTERNAL_ERROR_CODE);
+        assert_eq!(i32::from(SchemaErrorCode::AuthRequired), AUTH_REQUIRED_CODE);
+        assert_eq!(
+            i32::from(SchemaErrorCode::InvalidParams),
+            INVALID_PARAMS_CODE
+        );
+        assert_eq!(
+            i32::from(SchemaErrorCode::InternalError),
+            INTERNAL_ERROR_CODE
+        );
     }
 
     /// ACP-016 — the payload is pinned byte-for-byte, and the construction detail that makes it so

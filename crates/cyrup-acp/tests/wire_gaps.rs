@@ -1,6 +1,6 @@
 //! The three assertions that need a real `ConnectionTo<Client>`/`Responder`.
 //!
-//! `Responder` has a private constructor (agent-client-protocol-2.1.0 `src/jsonrpc.rs:4536`) and
+//! `Responder` has a private constructor (agent-client-protocol-5.10.0 `src/jsonrpc.rs:4740`) and
 //! `ConnectionTo` comes only out of `connect_to`, so none of these is expressible as a unit test at
 //! any price. They are `ACP-212`'s rebuild-and-evict, `ACP-217`'s cancel-during-replay and
 //! `ACP-005`'s dispose — the three items left open for exactly that reason once the mechanisms

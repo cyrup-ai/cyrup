@@ -1009,7 +1009,7 @@ impl SpawnedChild {
             (false, Some(child), _) => tokio::select! {
                 biased;
                 line = stdout.next() => line,
-                status = child.wait() => {
+                status = cyrup_core::child_exit::child_exit(child.wait()) => {
                     *exited = true;
                     return ChildStep::Exited(status);
                 }
@@ -1096,11 +1096,11 @@ impl SpawnedChild {
             return Ok(None);
         };
         if self.exited {
-            return Ok(child.wait().await.ok());
+            return Ok(cyrup_core::child_exit::child_exit(child.wait()).await.ok());
         }
         tokio::select! {
             biased;
-            result = child.wait() => {
+            result = cyrup_core::child_exit::child_exit(child.wait()) => {
                 let status = result?;
                 self.exited = true;
                 Ok(Some(status))

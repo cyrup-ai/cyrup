@@ -9,6 +9,7 @@
 use std::sync::Arc;
 
 pub mod cancel;
+pub mod child_exit;
 pub mod constrained_sampling;
 pub mod diagnostics;
 pub mod error;

@@ -44,7 +44,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use agent_client_protocol::schema::v1::{
+use agent_client_protocol::v1::schema::{
     Diff, Meta, SessionUpdate, Terminal, TerminalId, ToolCall, ToolCallContent, ToolCallId,
     ToolCallLocation, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, ToolKind,
 };
@@ -520,6 +520,8 @@ pub struct Announce {
     pub id: ToolCallId,
     /// The classification, which decides the ledger body, the ACP kind and the terminal `_meta`.
     pub class: ToolClass,
+    /// The tool's own name, `name` on the wire. The title may say something else.
+    pub name: String,
     /// `title` on the wire. For a terminal this is the command; otherwise the tool name.
     pub title: String,
     /// The status to announce at. `ACP-128` announces [`ToolStatus::Pending`] from a streaming
@@ -568,6 +570,8 @@ pub struct UpdatePatch {
 pub struct ToolCallLedger {
     cwd: AbsCwd,
     open: HashMap<ToolCallId, ToolCallStream>,
+    /// Whether the client reads `_meta.terminal_output` ([`Self::with_terminals`]).
+    terminals: bool,
 }
 
 impl ToolCallLedger {
@@ -577,7 +581,24 @@ impl ToolCallLedger {
         Self {
             cwd,
             open: HashMap::new(),
+            terminals: true,
         }
+    }
+
+    /// Whether a command's output goes out as the `terminal_*` `_meta` or as plain content.
+    ///
+    /// # [CYRUP-DELTA] — a client that never asked for the `_meta` gets text (`ACP-307`)
+    ///
+    /// **What differs.** Upstream sends the `_meta` to everyone. It is a convention of Zed's, not of
+    /// the protocol, and a client says it reads it with `clientCapabilities._meta.terminal_output`.
+    /// For any other client the command's output was in no field it knows, so its row stayed empty.
+    ///
+    /// **What it costs.** Such a client gets the whole preview with each update instead of the new
+    /// part, because the protocol replaces a call's content rather than adding to it.
+    #[must_use]
+    pub fn with_terminals(mut self, terminals: bool) -> Self {
+        self.terminals = terminals;
+        self
     }
 
     /// The session cwd every path is resolved against.
@@ -618,6 +639,7 @@ impl ToolCallLedger {
         let Announce {
             id,
             class,
+            name,
             title,
             status,
             locations,
@@ -640,13 +662,14 @@ impl ToolCallLedger {
         );
 
         let mut call = ToolCall::new(id.clone(), title)
+            .name(name)
             .kind(class.acp_kind())
             .status(status.acp_status())
             .locations(locations);
         if let Some(raw_input) = raw_input {
             call = call.raw_input(raw_input);
         }
-        if class.is_terminal() {
+        if class.is_terminal() && self.terminals {
             call = call
                 .content(vec![ToolCallContent::Terminal(Terminal::new(
                     TerminalId::new(id.0.clone()),
@@ -739,9 +762,24 @@ impl ToolCallLedger {
         let StreamBody::Terminal(appender) = &mut stream.body else {
             return None;
         };
-        let meta = terminal_delta_meta(id, appender.push(output));
+        let push = appender.push(output);
         let before = stream.status;
         stream.status.advance();
+        if !self.terminals {
+            let grew = push != Push::Nothing && !output.is_empty();
+            if !grew && stream.status == before {
+                return None;
+            }
+            let mut fields = ToolCallUpdateFields::new().status(ToolCallStatus::InProgress);
+            if grew {
+                fields = fields.content(vec![ToolCallContent::from(output.to_string())]);
+            }
+            return Some(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+                id.clone(),
+                fields,
+            )));
+        }
+        let meta = terminal_delta_meta(id, push);
         if meta.is_empty() && stream.status == before {
             return None;
         }
@@ -808,8 +846,14 @@ impl ToolCallLedger {
             ToolCallStatus::Completed
         };
         let mut fields = ToolCallUpdateFields::new().status(status);
-        if lost && !output.is_empty() {
+        if (lost || !self.terminals) && !output.is_empty() {
             fields = fields.content(vec![ToolCallContent::from(output.to_string())]);
+        }
+        if !self.terminals {
+            return Some(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+                id.clone(),
+                fields,
+            )));
         }
         Some(SessionUpdate::ToolCallUpdate(
             ToolCallUpdate::new(id.clone(), fields).meta(meta),
@@ -942,7 +986,7 @@ pub(crate) fn diff_content(path: &Path, before: Option<&str>, after: &str) -> To
 ///
 /// # `ACP-Q25`, answered: the typed `terminal/*` family is **not** a cut here
 ///
-/// The typed client family *is* ungated in schema 1.7.0 — `CreateTerminalRequest`,
+/// The typed client family *is* ungated in schema 1.26.1 — `CreateTerminalRequest`,
 /// `TerminalOutputRequest`, `WaitForTerminalExitRequest`, `KillTerminalCommandRequest` and
 /// `ReleaseTerminalRequest` all sit in `v1/client.rs` with no `#[cfg(feature = "unstable_*")]`, and
 /// `ClientCapabilities.terminal` advertises support. It is still the wrong mechanism, and the
@@ -1013,6 +1057,7 @@ mod tests {
         Announce {
             id: ToolCallId::new(id),
             class,
+            name: "tool".into(),
             title: "t".into(),
             status: ToolStatus::Pending,
             locations: Vec::new(),
@@ -1201,6 +1246,7 @@ mod tests {
         let first = as_json(&first);
         assert_eq!(first["sessionUpdate"], "tool_call");
         assert_eq!(first["title"], "ls -la");
+        assert_eq!(first["name"], "tool", "the name is not the title");
         assert_eq!(first["kind"], "execute");
         assert_eq!(first["content"][0]["type"], "terminal");
         assert_eq!(first["content"][0]["terminalId"], "call-1");

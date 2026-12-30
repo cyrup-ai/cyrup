@@ -305,9 +305,9 @@ impl std::fmt::Display for AcpSessionId {
     }
 }
 
-impl From<&AcpSessionId> for agent_client_protocol::schema::v1::SessionId {
+impl From<&AcpSessionId> for agent_client_protocol::v1::schema::SessionId {
     fn from(id: &AcpSessionId) -> Self {
-        agent_client_protocol::schema::v1::SessionId::new(id.0.clone())
+        agent_client_protocol::v1::schema::SessionId::new(id.0.clone())
     }
 }
 

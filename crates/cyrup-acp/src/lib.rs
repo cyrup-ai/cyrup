@@ -16,8 +16,8 @@
 //! under `src/`). Every ported item in this crate carries a doc comment naming the upstream file
 //! and symbol at that version, so a reviewer can open one file and check the claim.
 //!
-//! The Rust binding is `agent-client-protocol = "2.1"`, **default features, no feature flags** —
-//! its schema crate is pinned transitively at `agent-client-protocol-schema =1.7.0`, whose default
+//! The Rust binding is `agent-client-protocol = "5.10"`, **only the `stdio` feature** —
+//! its schema crate is pinned transitively at `agent-client-protocol-schema =1.26.1`, whose default
 //! surface *is* protocol v1. The design decisions this crate is built on are
 //! `docs/gap-analysis/15-cyrup-acp.md` (the seam map, 168 `ACP-NNN` units) and
 //! `docs/adr/ADR-0028-cyrup-acp-type-design.md` (the type design).
@@ -63,6 +63,7 @@
 //! | [`turn`] | [`Turn`] — the sole owner of a `session/prompt`'s responder |
 //! | [`ledger`] | [`ToolCallLedger`] and [`TerminalAppender`] — the translator's state |
 //! | [`mod@translate`] | the pure `(event, ledger) -> Vec<SessionUpdate>` core |
+//! | [`status`] | [`Status`] — what is told besides the answer, and how each client is told |
 //! | [`permission`] | the `UiSink` bridge and [`DialogChoice`] |
 //! | [`sessions`] | the one-live-session manager and the `session/*` entry points |
 //! | [`commands`] | the seven headless built-ins, and the `PromptRequest` -> `UserInput` translation |
@@ -122,11 +123,13 @@ pub mod ledger;
 pub mod permission;
 pub mod sessions;
 pub mod startup;
+pub mod status;
 pub mod translate;
 pub mod turn;
 
-use agent_client_protocol::schema::v1::{SessionId, SessionNotification, SessionUpdate};
-use agent_client_protocol::{Client, ConnectionTo, JsonRpcResponse, Responder};
+use agent_client_protocol::v1::schema::{SessionId, SessionUpdate};
+use agent_client_protocol::v1::{ConnectionTo, Responder};
+use agent_client_protocol::{Client, JsonRpcResponse};
 
 /// Re-exported so a downstream implementor of [`AcpHost`] — `crate`-external by construction,
 /// since the binary implements it — can name every type in that trait's signature without taking a
@@ -161,6 +164,7 @@ pub use sessions::{
     AcpHost, LoadOutcome, RestoreGate, RuntimeRequest, SessionManager, StoredSession, find_stored,
     replay_updates,
 };
+pub use status::{ClientFeatures, CompactionPhase, Severity, Status};
 pub use translate::{
     SnapshotPhase, SnapshotRequest, Translated, TurnSignal, snapshot_needed, translate,
 };
@@ -257,10 +261,7 @@ where
             let _ = responder.respond(response);
             if let Some(session_id) = session_id {
                 for update in follow_up {
-                    // `ACP-122` — a `send_notification` that fails must not stop the turn
-                    // completing, mirroring upstream's unconditional silent `.catch(() => {})`.
-                    let _ =
-                        cx.send_notification(SessionNotification::new(session_id.clone(), update));
+                    cx.notify(&session_id, update);
                 }
             }
             Ok(())
@@ -295,29 +296,34 @@ macro_rules! session_scoped {
 }
 
 session_scoped!(
-    agent_client_protocol::schema::v1::NewSessionResponse,
+    agent_client_protocol::v1::schema::NewSessionResponse,
     |this| Some(this.session_id.clone())
 );
-// `LoadSessionResponse` names no session — the id was the client's, in the request. The follow-up
+// `LoadSessionResponse` and `ResumeSessionResponse` name no session — the id was the client's, in
+// the request. The follow-up
 // updates for a load are addressed by the handler that knows it, not from the response.
 session_scoped!(
-    agent_client_protocol::schema::v1::LoadSessionResponse,
+    agent_client_protocol::v1::schema::LoadSessionResponse,
     |_this| None
 );
 session_scoped!(
-    agent_client_protocol::schema::v1::ListSessionsResponse,
+    agent_client_protocol::v1::schema::ListSessionsResponse,
     |_this| None
 );
 session_scoped!(
-    agent_client_protocol::schema::v1::DeleteSessionResponse,
+    agent_client_protocol::v1::schema::DeleteSessionResponse,
     |_this| None
 );
 session_scoped!(
-    agent_client_protocol::schema::v1::SetSessionModeResponse,
+    agent_client_protocol::v1::schema::CloseSessionResponse,
     |_this| None
 );
 session_scoped!(
-    agent_client_protocol::schema::v1::SetSessionConfigOptionResponse,
+    agent_client_protocol::v1::schema::SetSessionModeResponse,
+    |_this| None
+);
+session_scoped!(
+    agent_client_protocol::v1::schema::SetSessionConfigOptionResponse,
     |_this| None
 );
 
@@ -345,7 +351,7 @@ mod tests {
     /// A response that names no session cannot carry follow-up updates addressed to one.
     #[test]
     fn only_a_session_bearing_response_can_address_follow_up_updates() {
-        use agent_client_protocol::schema::v1::{ListSessionsResponse, NewSessionResponse};
+        use agent_client_protocol::v1::schema::{ListSessionsResponse, NewSessionResponse};
         let new = NewSessionResponse::new(SessionId::new("s1"));
         assert_eq!(new.session_id().map(|s| s.to_string()), Some("s1".into()));
         assert!(ListSessionsResponse::new(vec![]).session_id().is_none());

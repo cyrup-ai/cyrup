@@ -366,7 +366,7 @@ pub(crate) async fn run_external_cli_process_tracked(
         let deadline = input.deadline;
         tokio::select! {
             biased;
-            status = child.wait(), if !reaped => {
+            status = cyrup_core::child_exit::child_exit(child.wait()), if !reaped => {
                 reaped = true;
                 exit = status.ok();
                 drain_deadline.get_or_insert_with(|| {
@@ -460,10 +460,13 @@ pub(crate) async fn run_external_cli_process_tracked(
         // `break` fired (with the terminate ladder already returned — and that ladder returns only
         // once the process is CONFIRMED reaped), or `wait` itself failed at the OS level. Bounded
         // either way: nothing after the loop is allowed to outlive the verbs that ended the run.
-        exit = tokio::time::timeout(crate::spawn::signal::TIMEOUT_SIGTERM_GRACE, child.wait())
-            .await
-            .ok()
-            .and_then(Result::ok);
+        exit = tokio::time::timeout(
+            crate::spawn::signal::TIMEOUT_SIGTERM_GRACE,
+            cyrup_core::child_exit::child_exit(child.wait()),
+        )
+        .await
+        .ok()
+        .and_then(Result::ok);
     }
 
     // `stdout.once("end")` (`:367-376`): flush the trailing line, then settle the parser.

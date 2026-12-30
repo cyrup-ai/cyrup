@@ -56,7 +56,7 @@
 
 use std::path::PathBuf;
 
-use agent_client_protocol::schema::v1::{
+use agent_client_protocol::v1::schema::{
     ContentBlock, ContentChunk, ImageContent, SessionUpdate, ToolCallContent, ToolCallId,
     ToolCallLocation,
 };
@@ -581,6 +581,7 @@ fn surface_tool_call(
         Translated::one(ledger.announce(Announce {
             id,
             class,
+            name: tool_name.to_string(),
             title,
             status: ToolStatus::Pending,
             locations,
@@ -648,6 +649,7 @@ fn tool_execution_start(
         Translated::one(ledger.announce(Announce {
             id: id.clone(),
             class,
+            name: tool_name.to_string(),
             title,
             status: ToolStatus::InProgress,
             locations,
