@@ -25,7 +25,7 @@ pub(crate) fn comparable_path(candidate: &Path) -> PathBuf {
     let mut current = absolute.as_path();
     let mut missing: Vec<std::ffi::OsString> = Vec::new();
     loop {
-        if let Ok(canonical) = std::fs::canonicalize(current) {
+        if let Ok(canonical) = cyrup_core::real_path::canonicalize(current) {
             let mut joined = canonical;
             for segment in missing.iter().rev() {
                 joined.push(segment);
@@ -66,7 +66,7 @@ pub(crate) fn same_path(left: &Path, right: &Path) -> bool {
 /// pi `resolveExistingPath` (`:214-220`): realpath when possible, absolute path otherwise.
 #[must_use]
 pub(crate) fn resolve_existing_path(candidate: &Path) -> PathBuf {
-    std::fs::canonicalize(candidate)
+    cyrup_core::real_path::canonicalize(candidate)
         .unwrap_or_else(|_| std::path::absolute(candidate).unwrap_or_else(|_| candidate.into()))
 }
 
@@ -116,7 +116,8 @@ pub(crate) fn inspect_path(candidate: &Path) -> PathInspection {
             error: None,
         },
         Ok(meta) => {
-            let realpath = std::fs::canonicalize(&resolved).unwrap_or_else(|_| resolved.clone());
+            let realpath =
+                cyrup_core::real_path::canonicalize(&resolved).unwrap_or_else(|_| resolved.clone());
             PathInspection {
                 resolved,
                 realpath: Some(realpath),
@@ -209,9 +210,7 @@ mod tests {
     #[test]
     fn comparable_path_resolves_a_link_in_front_of_a_missing_tail() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let real = dir
-            .path()
-            .canonicalize()
+        let real = cyrup_core::real_path::canonicalize(dir.path())
             .expect("real tempdir")
             .join("real");
         std::fs::create_dir(&real).expect("real dir");

@@ -213,7 +213,7 @@ impl FileMutationLocks {
     ///    one. `unwrap_or_else(|_| …)` swallowed every kind, including EACCES on a parent's search
     ///    bit, ELOOP and ENAMETOOLONG.
     async fn key(path: &Path) -> Result<PathBuf, ToolError> {
-        match tokio::fs::canonicalize(path).await {
+        match cyrup_core::real_path::canonicalize_async(path).await {
             Ok(resolved) => Ok(resolved),
             // Pi's `isMissingPathError`: ENOENT / ENOTDIR only. `ErrorKind::NotFound` is ENOENT;
             // ENOTDIR has no stable `ErrorKind` on stable Rust, so it is matched on the raw errno.
@@ -541,7 +541,7 @@ mod tests {
         for round in 0..ROUNDS {
             // From the real path: macOS caps a resolution at 32 links and its temp directory is
             // itself behind one, which every hop would go through again.
-            let root = dir.path().canonicalize().unwrap();
+            let root = cyrup_core::real_path::canonicalize(dir.path()).unwrap();
             let root = root.join(format!("round-{round}"));
             std::fs::create_dir_all(&root).unwrap();
             let real = root.join("real.txt");
@@ -807,7 +807,7 @@ mod tests {
         // Drop the parent's search bit: `realpath(2)` on anything inside now fails EACCES.
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
         // root ignores the mode bits — same as Node for root, so skip rather than assert.
-        if std::fs::canonicalize(&target).is_ok() {
+        if cyrup_core::real_path::canonicalize(&target).is_ok() {
             let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755));
             let _ = std::fs::remove_dir_all(&dir);
             return;

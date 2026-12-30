@@ -180,7 +180,7 @@ pub fn resolve_binary(command: &str, path_var: Option<&str>) -> Result<PathBuf, 
         if is_executable(&candidate) {
             // `fs.realpathSync(candidate)` — the cache key must name the file itself, so two
             // symlinks to one binary share an entry.
-            return Ok(candidate.canonicalize().unwrap_or(candidate));
+            return Ok(cyrup_core::real_path::canonicalize(&candidate).unwrap_or(candidate));
         }
     }
     Err(format!(
@@ -549,7 +549,7 @@ mod tests {
         let path_var = dir.path().display().to_string();
         assert_eq!(
             resolve_binary("fake-cli", Some(&path_var)).unwrap(),
-            script.canonicalize().unwrap()
+            cyrup_core::real_path::canonicalize(&script).unwrap()
         );
         assert_eq!(
             resolve_binary("missing-cli", Some(&path_var)).unwrap_err(),

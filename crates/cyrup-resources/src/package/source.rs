@@ -112,7 +112,8 @@ impl PackageSource {
                 PackageId::from(format!("git:{}", normalize_git(url)))
             }
             PackageSource::Path { path } => {
-                let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+                let abs =
+                    cyrup_core::real_path::canonicalize(path).unwrap_or_else(|_| path.clone());
                 PackageId::from(format!("path:{}", abs.display()))
             }
             PackageSource::Oci { reference } => PackageId::from(format!("oci:{reference}")),

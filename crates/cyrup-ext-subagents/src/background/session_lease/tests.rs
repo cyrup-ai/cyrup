@@ -130,7 +130,7 @@ fn canonical_session_id_is_the_sha256_of_the_realpath() {
     );
     assert_eq!(
         canonical_session_file_path(&link).expect("realpath"),
-        std::fs::canonicalize(&target).expect("realpath of the target"),
+        cyrup_core::real_path::canonicalize(&target).expect("realpath of the target"),
     );
 }
 

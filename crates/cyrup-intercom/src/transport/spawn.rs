@@ -855,8 +855,8 @@ mod tests {
         relative_agent_dir.push(dir.path().strip_prefix("/").unwrap());
         assert!(relative_agent_dir.is_relative());
         assert_eq!(
-            cwd.join(&relative_agent_dir).canonicalize().unwrap(),
-            dir.path().canonicalize().unwrap(),
+            cyrup_core::real_path::canonicalize(cwd.join(&relative_agent_dir)).unwrap(),
+            cyrup_core::real_path::canonicalize(dir.path()).unwrap(),
             "the relative agent dir names the tempdir from this process's cwd"
         );
 
@@ -878,7 +878,7 @@ mod tests {
         let mut lines = out.lines();
         assert_eq!(
             Path::new(lines.next().unwrap()),
-            intercom_dir.canonicalize().unwrap(),
+            cyrup_core::real_path::canonicalize(intercom_dir).unwrap(),
             "cwd is getIntercomDirPath(agentDir)"
         );
         assert_eq!(lines.next(), Some("found-relative-arg"));
@@ -887,8 +887,8 @@ mod tests {
         let handed = Path::new(lines.next().unwrap());
         assert!(handed.is_absolute(), "{}", handed.display());
         assert_eq!(
-            handed.canonicalize().unwrap(),
-            dir.path().canonicalize().unwrap()
+            cyrup_core::real_path::canonicalize(handed).unwrap(),
+            cyrup_core::real_path::canonicalize(dir.path()).unwrap()
         );
     }
 

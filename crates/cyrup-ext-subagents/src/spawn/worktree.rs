@@ -500,7 +500,7 @@ pub(crate) fn lexical_normalize(base: &Path, relative: &Path) -> PathBuf {
 /// absolute path when realpath resolution is unavailable.
 pub(crate) fn normalize_comparable_cwd(cwd: &Path) -> PathBuf {
     let resolved = std::path::absolute(cwd).unwrap_or_else(|_| cwd.to_path_buf());
-    std::fs::canonicalize(&resolved).unwrap_or(resolved)
+    cyrup_core::real_path::canonicalize(&resolved).unwrap_or(resolved)
 }
 
 /// pi `safePatchAgentName`: replace every character outside `[\w.-]` with `_`.

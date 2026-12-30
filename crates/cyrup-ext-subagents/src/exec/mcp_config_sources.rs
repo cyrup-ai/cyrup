@@ -560,8 +560,8 @@ fn resolve_package_config_path(package_root: &Path, configured_path: &str) -> Op
     if !lexical_path.exists() || !lexical_path.is_file() {
         return None;
     }
-    let package_real = std::fs::canonicalize(package_root).ok()?;
-    let config_real = std::fs::canonicalize(&lexical_path).ok()?;
+    let package_real = cyrup_core::real_path::canonicalize(package_root).ok()?;
+    let config_real = cyrup_core::real_path::canonicalize(&lexical_path).ok()?;
     resolve_contained_path(&package_real, &config_real.to_string_lossy())
 }
 

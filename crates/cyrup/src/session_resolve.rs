@@ -759,7 +759,7 @@ mod tests {
     #[test]
     fn shared_session_dir_filters_locals_and_lists_globals_flat_like_pi() {
         let tmp = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        let root = cyrup_core::real_path::canonicalize(tmp.path()).unwrap();
         let shared = root.join("shared-sessions");
         let here = root.join("project-here");
         let other = root.join("project-other");
@@ -819,7 +819,7 @@ mod tests {
     #[test]
     fn default_session_dir_walks_projects_and_never_filters() {
         let tmp = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        let root = cyrup_core::real_path::canonicalize(tmp.path()).unwrap();
         let agent_dir = root.join("agent");
         let here = root.join("project-here");
         let other = root.join("project-other");

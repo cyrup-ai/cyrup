@@ -320,8 +320,8 @@ fn validate_directory(root: &Path, directory: &Path) -> Result<PathBuf, RunFanou
             "Run fan-out budget directory is unavailable: {error}"
         ))
     };
-    let real_directory = std::fs::canonicalize(directory).map_err(unavailable)?;
-    let real_root = std::fs::canonicalize(root).map_err(unavailable)?;
+    let real_directory = cyrup_core::real_path::canonicalize(directory).map_err(unavailable)?;
+    let real_root = cyrup_core::real_path::canonicalize(root).map_err(unavailable)?;
     if real_directory != real_root && !real_directory.starts_with(&real_root) {
         return Err(invalid(
             "Run fan-out budget directory resolves outside the managed budget root.",
@@ -1400,7 +1400,7 @@ mod tests {
     fn the_descriptor_round_trips_through_the_env_encoding() {
         let temp = tempfile::tempdir().unwrap();
         // A descriptor that is read back names the real path; macOS's temp directory is a link.
-        let root = temp.path().canonicalize().unwrap();
+        let root = cyrup_core::real_path::canonicalize(temp.path()).unwrap();
         let descriptor = create_run_fanout_budget_in(&root, "run-1", 5).unwrap();
         let encoded = encode_run_fanout_budget_descriptor_in(&root, &descriptor).unwrap();
         let decoded = decode_run_fanout_budget_descriptor_in(&root, Some(&encoded))
@@ -1458,7 +1458,7 @@ mod tests {
     fn the_persisted_descriptor_is_absent_missing_and_refused_when_corrupt() {
         let temp = tempfile::tempdir().unwrap();
         // A descriptor that is read back names the real path; macOS's temp directory is a link.
-        let root = temp.path().canonicalize().unwrap();
+        let root = cyrup_core::real_path::canonicalize(temp.path()).unwrap();
         let async_dir = tempfile::tempdir().unwrap();
         assert_eq!(
             read_run_fanout_budget_descriptor_in(&root, None).unwrap(),

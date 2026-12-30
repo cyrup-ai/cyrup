@@ -372,7 +372,7 @@ fn resolve_from_npm_cache_at(
         .map(|n| node_modules_dir.join(".bin").join(n));
     let mut resolved_bin = bin_link
         .filter(|p| p.exists())
-        .and_then(|p| fs::canonicalize(&p).ok());
+        .and_then(|p| cyrup_core::real_path::canonicalize(&p).ok());
     if resolved_bin.is_none() {
         let candidate = package_dir.join(&bin_rel);
         if !candidate.exists() {

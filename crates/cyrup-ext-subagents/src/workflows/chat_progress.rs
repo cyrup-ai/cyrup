@@ -91,7 +91,7 @@ pub struct GitRepositoryIdentity {
 /// `path.resolve` fallback, so a symlinked checkout still compares equal and a non-existent path
 /// still becomes absolute.
 fn real_path(value: &Path) -> PathBuf {
-    std::fs::canonicalize(value)
+    cyrup_core::real_path::canonicalize(value)
         .or_else(|_| std::path::absolute(value))
         .unwrap_or_else(|_| value.to_path_buf())
 }

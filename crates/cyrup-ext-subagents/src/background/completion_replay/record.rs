@@ -141,7 +141,10 @@ pub(super) fn validate_replay_record(
 /// an expired record whose archive is already gone. So: canonicalize when both sides resolve, and
 /// otherwise fall back to the lexical normalization upstream uses unconditionally.
 fn same_file_path(left: &Path, right: &Path) -> bool {
-    match (left.canonicalize(), right.canonicalize()) {
+    match (
+        cyrup_core::real_path::canonicalize(left),
+        cyrup_core::real_path::canonicalize(right),
+    ) {
         (Ok(left), Ok(right)) => left == right,
         _ => resolved(left) == resolved(right),
     }

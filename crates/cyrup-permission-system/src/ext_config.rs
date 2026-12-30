@@ -575,7 +575,7 @@ impl ExtensionConfig {
     fn resolve_write_target(path: &Path) -> PathBuf {
         match std::fs::symlink_metadata(path) {
             Ok(meta) if meta.file_type().is_symlink() => {
-                std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+                cyrup_core::real_path::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
             }
             _ => path.to_path_buf(),
         }

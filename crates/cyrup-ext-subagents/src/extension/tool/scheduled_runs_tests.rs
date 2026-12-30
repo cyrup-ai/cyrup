@@ -1558,9 +1558,10 @@ async fn an_active_run_known_only_by_its_receipt_is_protected_from_retention() {
 
     // Another writer holds `history.json`'s lock past the 200 ms bound: the receipt lands, the
     // history update times out — the exact state SUBA-183's write order can leave.
-    let history_lock = std::fs::canonicalize(store.directory(&id, false).await.expect("dir"))
-        .expect("canonical dir")
-        .join(format!("{HISTORY_FILE}.lock"));
+    let history_lock =
+        cyrup_core::real_path::canonicalize(store.directory(&id, false).await.expect("dir"))
+            .expect("canonical dir")
+            .join(format!("{HISTORY_FILE}.lock"));
     let peer = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)
@@ -1640,9 +1641,10 @@ async fn claim_known_only_by_its_receipt(
         error: None,
     };
 
-    let history_lock = std::fs::canonicalize(store.directory(id, false).await.expect("dir"))
-        .expect("canonical dir")
-        .join(format!("{HISTORY_FILE}.lock"));
+    let history_lock =
+        cyrup_core::real_path::canonicalize(store.directory(id, false).await.expect("dir"))
+            .expect("canonical dir")
+            .join(format!("{HISTORY_FILE}.lock"));
     let peer = std::fs::OpenOptions::new()
         .create(true)
         .truncate(false)

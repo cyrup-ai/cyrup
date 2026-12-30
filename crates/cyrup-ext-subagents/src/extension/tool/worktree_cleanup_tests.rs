@@ -83,8 +83,8 @@ fn fixture(child_status: &str, run_state: &str) -> Fixture {
     // The realpath, because every containment check in the plan compares canonical paths and a
     // macOS `/var` -> `/private/var` symlink would otherwise make the fixture disagree with the
     // production code for a reason that has nothing to do with the feature.
-    let repo = std::fs::canonicalize(repo_dir.path()).expect("repo realpath");
-    let base = std::fs::canonicalize(base_dir.path()).expect("base realpath");
+    let repo = cyrup_core::real_path::canonicalize(repo_dir.path()).expect("repo realpath");
+    let base = cyrup_core::real_path::canonicalize(base_dir.path()).expect("base realpath");
 
     let run_id = "cleanup-fixture-run";
     // The leaf name matters: containment requires the `cyrup-worktree-` prefix
@@ -101,7 +101,7 @@ fn fixture(child_status: &str, run_state: &str) -> Fixture {
             &worktree.to_string_lossy(),
         ],
     );
-    let worktree = std::fs::canonicalize(&worktree).expect("worktree realpath");
+    let worktree = cyrup_core::real_path::canonicalize(&worktree).expect("worktree realpath");
     let base_commit = git(&repo, &["rev-parse", "HEAD"]);
 
     let artifacts = crate::artifacts::project_artifacts_dir(&repo);
@@ -481,8 +481,9 @@ async fn a_worktree_outside_the_managed_base_dir_is_never_removable() {
     let tool = {
         let executor = Arc::new(SubagentExecutor::new());
         arm_scoped_missions(&executor, &fixture.artifacts).await;
-        executor.config_cell().lock().await.worktree_base_dir =
-            Some(std::fs::canonicalize(elsewhere.path()).expect("elsewhere realpath"));
+        executor.config_cell().lock().await.worktree_base_dir = Some(
+            cyrup_core::real_path::canonicalize(elsewhere.path()).expect("elsewhere realpath"),
+        );
         SubagentTool::new(executor, fixture.repo.clone())
     };
     dispatch(

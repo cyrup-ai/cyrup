@@ -220,13 +220,13 @@ fn read_contained_text_tail(
             ),
         );
     }
-    let real_path = match std::fs::canonicalize(&resolved) {
+    let real_path = match cyrup_core::real_path::canonicalize(&resolved) {
         Ok(p) => p,
         Err(e) => return TextTail::failed(path, e.to_string()),
     };
     let real_roots: Vec<PathBuf> = trusted_roots
         .iter()
-        .filter_map(|root| std::fs::canonicalize(root).ok())
+        .filter_map(|root| cyrup_core::real_path::canonicalize(root).ok())
         .collect();
     if !real_roots
         .iter()
@@ -1379,7 +1379,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut status = status_with(Vec::new());
         // The view names the log by its real path, and macOS's temp directory is behind a link.
-        let root = dir.path().canonicalize().expect("canonical tempdir");
+        let root = cyrup_core::real_path::canonicalize(dir.path()).expect("canonical tempdir");
         let paths = RunPaths::for_run(&root, &root, &status.run_id);
         std::fs::create_dir_all(&paths.run_dir).expect("mkdir");
         std::fs::write(paths.run_dir.join("external-0.stderr.log"), "warming up\n")

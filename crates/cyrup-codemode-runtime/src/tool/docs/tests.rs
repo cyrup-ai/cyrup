@@ -220,7 +220,7 @@ fn markdown_files(dir: &Path, into: &mut Vec<PathBuf>) {
 #[test]
 fn every_relative_link_of_the_guide_and_the_codemode_page_resolves() {
     let docs = docs_dir();
-    let book = docs.join("guide").canonicalize().unwrap();
+    let book = cyrup_core::real_path::canonicalize(docs.join("guide")).unwrap();
     let mut files = vec![docs.join("../README.md"), docs.join("codemode.md")];
     markdown_files(&docs.join("guide"), &mut files);
     let mut broken = Vec::new();
@@ -249,8 +249,14 @@ fn every_relative_link_of_the_guide_and_the_codemode_page_resolves() {
                     broken.push(format!("{}: no file for `{target}`", file.display()));
                     continue;
                 }
-                let in_book = file.canonicalize().unwrap().starts_with(&book);
-                if in_book && !resolved.canonicalize().unwrap().starts_with(&book) {
+                let in_book = cyrup_core::real_path::canonicalize(file)
+                    .unwrap()
+                    .starts_with(&book);
+                if in_book
+                    && !cyrup_core::real_path::canonicalize(&resolved)
+                        .unwrap()
+                        .starts_with(&book)
+                {
                     broken.push(format!("{}: `{target}` leaves the book", file.display()));
                     continue;
                 }

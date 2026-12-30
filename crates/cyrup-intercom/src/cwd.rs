@@ -44,7 +44,7 @@ pub fn normalize_cwd(cwd: &str) -> String {
         return hit.clone();
     }
     let resolved = resolve_lexical(Path::new(cwd));
-    let normalized = std::fs::canonicalize(&resolved).map_or_else(
+    let normalized = cyrup_core::real_path::canonicalize(&resolved).map_or_else(
         |_| resolved.to_string_lossy().to_string(),
         |p| p.to_string_lossy().to_string(),
     );

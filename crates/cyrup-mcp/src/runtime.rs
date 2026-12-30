@@ -7381,8 +7381,8 @@ done
 
         // `temp.path()` can be a symlink on macOS (`/var` → `/private/var`); compare canonically.
         assert_eq!(
-            std::fs::canonicalize(cwd).expect("cwd exists"),
-            std::fs::canonicalize(temp.path()).expect("tempdir exists"),
+            cyrup_core::real_path::canonicalize(cwd).expect("cwd exists"),
+            cyrup_core::real_path::canonicalize(temp.path()).expect("tempdir exists"),
         );
         // All THREE placeholder forms expand, and a missing variable becomes the empty string.
         assert_eq!(args, "s3cret s3cret s3cret ");

@@ -3040,17 +3040,14 @@ return await runs.all([
             // By the real path too: the worktree is gone by now, so its own path cannot be resolved,
             // and macOS's temp directory is behind a link.
             child_cwd.starts_with(base.path())
-                || child_cwd.starts_with(base.path().canonicalize().unwrap()),
+                || child_cwd.starts_with(cyrup_core::real_path::canonicalize(base.path()).unwrap()),
             "the child must run under the managed worktree base dir {}, not {}",
             base.path().display(),
             child_cwd.display()
         );
         assert_ne!(
-            child_cwd
-                .canonicalize()
-                .unwrap_or_else(|_| child_cwd.clone()),
-            repo.path()
-                .canonicalize()
+            cyrup_core::real_path::canonicalize(&child_cwd).unwrap_or_else(|_| child_cwd.clone()),
+            cyrup_core::real_path::canonicalize(repo.path())
                 .unwrap_or_else(|_| repo.path().to_path_buf()),
             "the child must NOT share the workflow's working directory"
         );
@@ -3088,11 +3085,8 @@ return await runs.all([
         let recorded = std::fs::read_to_string(&record).expect("the child recorded its cwd");
         let child_cwd = PathBuf::from(recorded.trim());
         assert_eq!(
-            child_cwd
-                .canonicalize()
-                .unwrap_or_else(|_| child_cwd.clone()),
-            repo.path()
-                .canonicalize()
+            cyrup_core::real_path::canonicalize(&child_cwd).unwrap_or_else(|_| child_cwd.clone()),
+            cyrup_core::real_path::canonicalize(repo.path())
                 .unwrap_or_else(|_| repo.path().to_path_buf()),
             "a child that did not ask for isolation runs where the workflow does"
         );

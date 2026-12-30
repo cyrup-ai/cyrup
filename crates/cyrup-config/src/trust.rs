@@ -90,7 +90,7 @@ fn resolve_path(p: &Path) -> PathBuf {
 /// normalized absolute path, NOT the raw input.
 fn canonicalize(p: &Path) -> PathBuf {
     let resolved = resolve_path(p);
-    std::fs::canonicalize(&resolved).unwrap_or(resolved)
+    cyrup_core::real_path::canonicalize(&resolved).unwrap_or(resolved)
 }
 
 impl TrustStore {

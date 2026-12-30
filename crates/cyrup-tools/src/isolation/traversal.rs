@@ -46,7 +46,7 @@ impl TraversalFs {
     /// (if it exists) is used for the best-effort symlink-escape check.
     pub fn new(inner: Arc<dyn FsOps>, root: impl Into<PathBuf>) -> Self {
         let root = normalize_lexical(&root.into());
-        let canonical_root = std::fs::canonicalize(&root).ok();
+        let canonical_root = cyrup_core::real_path::canonicalize(&root).ok();
         Self {
             inner,
             root,
@@ -72,7 +72,7 @@ impl TraversalFs {
         // remain under the canonical root. A non-existent target (e.g. a fresh write) falls back to
         // the lexical check above.
         if let Some(canon_root) = &self.canonical_root
-            && let Ok(canon) = std::fs::canonicalize(&norm)
+            && let Ok(canon) = cyrup_core::real_path::canonicalize(&norm)
             && !canon.starts_with(canon_root)
         {
             return Err(error::denied(format!(

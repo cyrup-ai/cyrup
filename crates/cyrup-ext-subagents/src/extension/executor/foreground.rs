@@ -3440,19 +3440,15 @@ exit 0\n",
             // By the real path too: the worktree is gone by now, so its own path cannot be resolved,
             // and macOS's temp directory is behind a link.
             child_cwd.starts_with(fixture.base.path())
-                || child_cwd.starts_with(fixture.base.path().canonicalize().unwrap()),
+                || child_cwd
+                    .starts_with(cyrup_core::real_path::canonicalize(fixture.base.path()).unwrap()),
             "the child must run under the managed worktree base dir {}, not {}",
             fixture.base.path().display(),
             child_cwd.display()
         );
         assert_ne!(
-            child_cwd
-                .canonicalize()
-                .unwrap_or_else(|_| child_cwd.clone()),
-            fixture
-                .repo
-                .path()
-                .canonicalize()
+            cyrup_core::real_path::canonicalize(child_cwd).unwrap_or_else(|_| child_cwd.clone()),
+            cyrup_core::real_path::canonicalize(fixture.repo.path())
                 .unwrap_or_else(|_| fixture.repo.path().to_path_buf()),
             "the child must NOT share the caller's working directory"
         );
@@ -3481,11 +3477,8 @@ exit 0\n",
         let cwds = fixture.child_cwds();
         assert_eq!(cwds.len(), 1, "exactly one child ran: {cwds:?}");
         assert_eq!(
-            cwds[0].canonicalize().unwrap_or_else(|_| cwds[0].clone()),
-            fixture
-                .repo
-                .path()
-                .canonicalize()
+            cyrup_core::real_path::canonicalize(&cwds[0]).unwrap_or_else(|_| cwds[0].clone()),
+            cyrup_core::real_path::canonicalize(fixture.repo.path())
                 .unwrap_or_else(|_| fixture.repo.path().to_path_buf()),
             "a child that did not ask for isolation runs where the caller does"
         );

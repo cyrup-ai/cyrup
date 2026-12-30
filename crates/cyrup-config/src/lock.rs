@@ -327,7 +327,7 @@ fn lease_absolute(target: &Path) -> PathBuf {
         }
     };
     match (requested.parent(), requested.file_name()) {
-        (Some(parent), Some(name)) => std::fs::canonicalize(parent)
+        (Some(parent), Some(name)) => cyrup_core::real_path::canonicalize(parent)
             .map(|p| p.join(name))
             .unwrap_or(requested),
         _ => requested,
@@ -595,7 +595,7 @@ mod tests {
             .err()
             .expect("a held lock must time out");
         assert!(started.elapsed() >= Duration::from_millis(60));
-        let absolute = std::fs::canonicalize(dir.path())
+        let absolute = cyrup_core::real_path::canonicalize(dir.path())
             .unwrap()
             .join("settings.json");
         assert!(matches!(err, ConfigError::LockTimeout { ref path } if *path == absolute));

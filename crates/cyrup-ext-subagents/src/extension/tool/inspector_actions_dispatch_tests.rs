@@ -266,7 +266,7 @@ impl crate::inspectors::plugins::HerdrClient for LivePaneHerdr {
 #[tokio::test]
 async fn project_status_remembers_into_the_executors_own_map() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let root = std::fs::canonicalize(dir.path()).expect("canonicalize");
+    let root = cyrup_core::real_path::canonicalize(dir.path()).expect("canonicalize");
     seed_project_pane_binding(&root, "w1:p7");
 
     let executor = Arc::new(SubagentExecutor::new());
@@ -322,7 +322,7 @@ async fn project_status_remembers_into_the_executors_own_map() {
 #[tokio::test]
 async fn project_close_through_the_tool_forgets_the_pane() {
     let dir = tempfile::tempdir().expect("tempdir");
-    let root = std::fs::canonicalize(dir.path()).expect("canonicalize");
+    let root = cyrup_core::real_path::canonicalize(dir.path()).expect("canonicalize");
     seed_project_pane_binding(&root, "w1:p7");
 
     let executor = Arc::new(SubagentExecutor::new());

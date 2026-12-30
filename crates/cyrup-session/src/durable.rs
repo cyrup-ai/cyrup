@@ -173,12 +173,12 @@ mod observe {
     /// `want`. Canonicalised on both sides so a symlinked temp root (`/var` -> `/private/var`)
     /// does not make the comparison lie.
     pub(crate) fn dir_was_fsynced(want: &Path) -> bool {
-        let Ok(want) = want.canonicalize() else {
+        let Ok(want) = cyrup_core::real_path::canonicalize(want) else {
             return false;
         };
         let g = slot().lock().unwrap_or_else(|p| p.into_inner());
         g.iter()
-            .any(|p| p.canonicalize().ok() == Some(want.clone()))
+            .any(|p| cyrup_core::real_path::canonicalize(p).ok() == Some(want.clone()))
     }
 }
 
