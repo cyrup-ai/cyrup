@@ -1037,7 +1037,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let program = script(
             dir.path(),
-            "#!/bin/sh\nexec timeout 20 yes '{\"type\":\"system\"}'\n",
+            // No `timeout` around it, which macOS does not have: `yes` ends with its reader.
+            "#!/bin/sh\nexec yes '{\"type\":\"system\"}'\n",
         );
         let prepared = PromptDelivery::Stdin.prepare("x").unwrap();
         let stop = cyrup_core::CancelToken::new();

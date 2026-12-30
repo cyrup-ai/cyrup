@@ -1378,7 +1378,9 @@ mod tests {
     fn fleet_shows_an_external_cli_steps_elapsed_time_and_its_stream_tails() {
         let dir = tempfile::tempdir().expect("tempdir");
         let mut status = status_with(Vec::new());
-        let paths = RunPaths::for_run(dir.path(), dir.path(), &status.run_id);
+        // The view names the log by its real path, and macOS's temp directory is behind a link.
+        let root = dir.path().canonicalize().expect("canonical tempdir");
+        let paths = RunPaths::for_run(&root, &root, &status.run_id);
         std::fs::create_dir_all(&paths.run_dir).expect("mkdir");
         std::fs::write(paths.run_dir.join("external-0.stderr.log"), "warming up\n")
             .expect("stderr log");

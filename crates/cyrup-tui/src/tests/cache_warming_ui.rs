@@ -83,7 +83,9 @@ async fn session(global: &str) -> (TempDir, Arc<AgentSession>) {
 }
 
 async fn session_info_text(session: &Arc<AgentSession>) -> String {
-    let mut app = App::new(TestBackend::new(120, 40), UiTheme::dark()).unwrap();
+    // Wide enough that the session file's path, which is long in macOS's temp directory, does not
+    // squeeze the first column until its names wrap.
+    let mut app = App::new(TestBackend::new(400, 40), UiTheme::dark()).unwrap();
     app.execute_session_command(AppCommand::SessionInfo, session, None)
         .await;
     app.draw().unwrap();

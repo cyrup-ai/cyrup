@@ -3761,7 +3761,10 @@ mod tests {
     #[test]
     fn take_dialog_extra_ticks_anchors_to_the_first_wait_in_a_batch() {
         let s = state();
-        s.arm_epoch_deadline_estimate(20);
+        // Measured from here, so that a sleep which a busy machine stretches moves the expected
+        // value along with the real one.
+        let armed = std::time::Instant::now();
+        s.arm_epoch_deadline_estimate(200);
         std::thread::sleep(std::time::Duration::from_millis(10));
         let first = std::time::Instant::now();
         // First dialog in the batch blocks ~15ms, then `note_dialog_wait` runs right after it
@@ -3776,11 +3779,15 @@ mod tests {
         s.note_dialog_wait(second); // second dialog — should NOT move the anchor
 
         let forgiven = s.take_dialog_extra_ticks();
-        // Remaining budget computed from `first` (~90ms / 18 ticks) must be used, not from the
-        // second call's later start (~70ms / 14 ticks) — i.e. `forgiven` skews toward the larger,
-        // first-anchored value.
+        // What was left of the budget at `first`, not the smaller rest at the second call's start,
+        // which is at least 15ms / 3 ticks later.
+        let tick = crate::host::epoch::DEFAULT_TICK;
+        let left_at = |at: std::time::Instant| {
+            let left = (tick * 200).saturating_sub(at.duration_since(armed));
+            u64::try_from(left.as_millis().div_ceil(tick.as_millis())).unwrap()
+        };
         assert!(
-            forgiven >= 15,
+            forgiven >= left_at(first) && forgiven > left_at(second) + 1,
             "must anchor to the FIRST wait in the batch, got {forgiven} ticks"
         );
     }

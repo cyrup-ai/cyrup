@@ -38,10 +38,13 @@ pub(crate) fn comparable_path(candidate: &Path) -> PathBuf {
         if parent == current {
             break;
         }
-        let Some(leaf) = current.file_name() else {
+        // Not `file_name`, which has no answer for a `..`. One behind a missing directory leads
+        // nowhere on disk, so it goes to the tail, for the text to resolve below; the walk used to
+        // stop at it and answer with the path as written.
+        let Some(leaf) = current.components().next_back() else {
             break;
         };
-        missing.push(leaf.to_os_string());
+        missing.push(leaf.as_os_str().to_os_string());
         current = parent;
     }
     crate::spawn::worktree::lexical_normalize(Path::new(""), &absolute)
@@ -198,5 +201,24 @@ mod tests {
         let missing = dir.path().join("does-not-exist").join("..").join("leaf");
         let expected = comparable_path(dir.path()).join("leaf");
         assert_eq!(comparable_path(&missing), expected);
+    }
+
+    /// The existing part of a path with a missing `..` in its tail is still the real one, as it is
+    /// for macOS's temp directory, which is behind a link.
+    #[cfg(unix)]
+    #[test]
+    fn comparable_path_resolves_a_link_in_front_of_a_missing_tail() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let real = dir
+            .path()
+            .canonicalize()
+            .expect("real tempdir")
+            .join("real");
+        std::fs::create_dir(&real).expect("real dir");
+        let link = dir.path().join("link");
+        std::os::unix::fs::symlink(&real, &link).expect("link");
+        let missing = link.join("does-not-exist").join("..").join("leaf");
+        assert_eq!(comparable_path(&missing), real.join("leaf"));
+        assert!(path_inside(&real, &missing, true));
     }
 }

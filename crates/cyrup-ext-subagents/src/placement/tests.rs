@@ -1422,7 +1422,11 @@ fn recording_cyrup(text: &str, exit: i32) -> String {
     format!(
         r#"#!/bin/sh
 pwd > "$HOME/ran-in"
-for a in "$@"; do printf '%s\n' "$a"; done > "$HOME/argv"
+for a in "$@"; do
+  printf '%s\n' "$a"
+  # The task travels as a file on macOS and when it is long; its text is recorded all the same.
+  case "$a" in @*) cat "${{a#@}}"; echo ;; esac
+done > "$HOME/argv"
 printf '%s\n' "${{CYRUP_SUBAGENT_DEPTH-unset}}" > "$HOME/depth"
 printf '%s\n' '{{"type":"message_end","message":{{"role":"assistant","content":[{{"type":"text","text":"{text}"}}]}}}}'
 printf '%s\n' '{{"type":"agent_settled"}}'
@@ -1666,6 +1670,27 @@ fn relay_processes(machine: &FakeMachine) -> Vec<u32> {
                 .windows(needle.len())
                 .any(|window| window == needle)
     };
+    if !Path::new("/proc").exists() {
+        // macOS.
+        let mut system = sysinfo::System::new();
+        system.refresh_processes_specifics(
+            sysinfo::ProcessesToUpdate::All,
+            true,
+            sysinfo::ProcessRefreshKind::nothing().with_cmd(sysinfo::UpdateKind::Always),
+        );
+        return system
+            .processes()
+            .iter()
+            .filter(|(_, process)| {
+                let has = |needle: &[u8]| {
+                    let mut args = process.cmd().iter();
+                    args.any(|arg| contains(arg.as_encoded_bytes(), needle))
+                };
+                has(b"relay-old") && has(&needle)
+            })
+            .map(|(pid, _)| pid.as_u32())
+            .collect();
+    }
     std::fs::read_dir("/proc")
         .unwrap()
         .filter_map(Result::ok)

@@ -539,7 +539,10 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         for round in 0..ROUNDS {
-            let root = dir.path().join(format!("round-{round}"));
+            // From the real path: macOS caps a resolution at 32 links and its temp directory is
+            // itself behind one, which every hop would go through again.
+            let root = dir.path().canonicalize().unwrap();
+            let root = root.join(format!("round-{round}"));
             std::fs::create_dir_all(&root).unwrap();
             let real = root.join("real.txt");
             std::fs::write(&real, b"x").unwrap();

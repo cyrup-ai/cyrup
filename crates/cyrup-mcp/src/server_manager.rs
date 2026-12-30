@@ -5786,7 +5786,17 @@ mod tests {
 
         /// Alive means "exists and is not a zombie". A killed-but-unreaped child still has a
         /// `/proc/<pid>` entry, so a test that only checked for the directory would pass on a leak.
+        ///
+        /// Without `/proc` (macOS) `ps` gives the same state letter.
         fn process_alive(pid: u32) -> bool {
+            if !cfg!(target_os = "linux") {
+                let out = std::process::Command::new("ps")
+                    .args(["-o", "stat=", "-p", &pid.to_string()])
+                    .output()
+                    .expect("run ps");
+                let state = String::from_utf8_lossy(&out.stdout);
+                return state.trim().chars().next().is_some_and(|s| s != 'Z');
+            }
             let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
                 return false;
             };

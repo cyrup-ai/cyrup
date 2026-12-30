@@ -3437,11 +3437,10 @@ exit 0\n",
         assert_eq!(cwds.len(), 1, "exactly one child ran: {cwds:?}");
         let child_cwd = &cwds[0];
         assert!(
+            // By the real path too: the worktree is gone by now, so its own path cannot be resolved,
+            // and macOS's temp directory is behind a link.
             child_cwd.starts_with(fixture.base.path())
-                || child_cwd
-                    .canonicalize()
-                    .is_ok_and(|real| real
-                        .starts_with(fixture.base.path().canonicalize().unwrap_or_default())),
+                || child_cwd.starts_with(fixture.base.path().canonicalize().unwrap()),
             "the child must run under the managed worktree base dir {}, not {}",
             fixture.base.path().display(),
             child_cwd.display()

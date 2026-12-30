@@ -357,6 +357,11 @@ async fn the_process_lowers_its_own_core_and_memory_limits() {
     let result = run(&sandbox, "return 1").await;
     let report = sandbox_failure(&result);
     let ceiling = crate::sandbox::child::process_ceiling(Some(256 << 20));
+    if cfg!(target_os = "macos") {
+        // macOS takes the core limit only: it does not keep `RLIMIT_DATA` (see `limit_resources`).
+        assert!(report.contains(" core=0/0 "), "{report}");
+        return;
+    }
     assert_eq!(
         report,
         format!("data={ceiling}/{ceiling} core=0/0 ceiling={ceiling} over_ceiling_refused=true")

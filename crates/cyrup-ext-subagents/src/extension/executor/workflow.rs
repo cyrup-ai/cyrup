@@ -3037,10 +3037,10 @@ return await runs.all([
         let recorded = std::fs::read_to_string(&record).expect("the child recorded its cwd");
         let child_cwd = PathBuf::from(recorded.trim());
         assert!(
+            // By the real path too: the worktree is gone by now, so its own path cannot be resolved,
+            // and macOS's temp directory is behind a link.
             child_cwd.starts_with(base.path())
-                || child_cwd.canonicalize().is_ok_and(
-                    |real| real.starts_with(base.path().canonicalize().unwrap_or_default())
-                ),
+                || child_cwd.starts_with(base.path().canonicalize().unwrap()),
             "the child must run under the managed worktree base dir {}, not {}",
             base.path().display(),
             child_cwd.display()

@@ -1398,10 +1398,12 @@ mod tests {
 
     #[test]
     fn the_descriptor_round_trips_through_the_env_encoding() {
-        let root = tempfile::tempdir().unwrap();
-        let descriptor = create_run_fanout_budget_in(root.path(), "run-1", 5).unwrap();
-        let encoded = encode_run_fanout_budget_descriptor_in(root.path(), &descriptor).unwrap();
-        let decoded = decode_run_fanout_budget_descriptor_in(root.path(), Some(&encoded))
+        let temp = tempfile::tempdir().unwrap();
+        // A descriptor that is read back names the real path; macOS's temp directory is a link.
+        let root = temp.path().canonicalize().unwrap();
+        let descriptor = create_run_fanout_budget_in(&root, "run-1", 5).unwrap();
+        let encoded = encode_run_fanout_budget_descriptor_in(&root, &descriptor).unwrap();
+        let decoded = decode_run_fanout_budget_descriptor_in(&root, Some(&encoded))
             .unwrap()
             .unwrap();
         assert_eq!(decoded, descriptor);
@@ -1454,25 +1456,27 @@ mod tests {
 
     #[test]
     fn the_persisted_descriptor_is_absent_missing_and_refused_when_corrupt() {
-        let root = tempfile::tempdir().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        // A descriptor that is read back names the real path; macOS's temp directory is a link.
+        let root = temp.path().canonicalize().unwrap();
         let async_dir = tempfile::tempdir().unwrap();
         assert_eq!(
-            read_run_fanout_budget_descriptor_in(root.path(), None).unwrap(),
+            read_run_fanout_budget_descriptor_in(&root, None).unwrap(),
             None
         );
         assert_eq!(
-            read_run_fanout_budget_descriptor_in(root.path(), Some(async_dir.path())).unwrap(),
+            read_run_fanout_budget_descriptor_in(&root, Some(async_dir.path())).unwrap(),
             None
         );
-        let descriptor = create_run_fanout_budget_in(root.path(), "run-1", 2).unwrap();
-        write_run_fanout_budget_descriptor_in(root.path(), async_dir.path(), &descriptor).unwrap();
+        let descriptor = create_run_fanout_budget_in(&root, "run-1", 2).unwrap();
+        write_run_fanout_budget_descriptor_in(&root, async_dir.path(), &descriptor).unwrap();
         assert_eq!(
-            read_run_fanout_budget_descriptor_in(root.path(), Some(async_dir.path())).unwrap(),
+            read_run_fanout_budget_descriptor_in(&root, Some(async_dir.path())).unwrap(),
             Some(descriptor)
         );
         std::fs::write(async_dir.path().join("run-fanout-budget.json"), "{").unwrap();
         let error =
-            read_run_fanout_budget_descriptor_in(root.path(), Some(async_dir.path())).unwrap_err();
+            read_run_fanout_budget_descriptor_in(&root, Some(async_dir.path())).unwrap_err();
         assert!(
             error
                 .to_string()
