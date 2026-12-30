@@ -803,16 +803,15 @@ async fn a_base_url_then_an_api_key_compose_to_the_bases_models_at_that_url_with
 fn a_re_registration_keeps_what_it_does_not_name_and_replaces_what_it_does() {
     let marker = std::env::temp_dir().join(format!("cyrup-prov163-{}", std::process::id()));
     let _ = std::fs::remove_file(&marker);
-    let marker_path = marker.display().to_string();
-    // `cmd` on Windows separates commands with `&`.
-    let then = if cfg!(windows) { "&" } else { ";" };
+    // `/` on Windows too, where a shell takes `\\` away.
+    let marker_path = marker.display().to_string().replace('\\', "/");
     let mut hub = ProviderHub::new();
     hub.register(
         "acme".into(),
         &json!({
             "baseUrl": "https://acme.test/v1",
             "api": "openai-completions",
-            "apiKey": format!("!echo run>> {marker_path}{then} echo sk-command"),
+            "apiKey": format!("!echo run>> '{marker_path}'; echo sk-command"),
             "headers": { "x-first": "1" },
             "models": [{ "id": "first" }],
         }),

@@ -4600,10 +4600,10 @@ mod managed_isolation_tests {
         assert!(managed.child_cwd().join("tracked.txt").is_file());
         let listed = super::tests::git(repo.path(), &["worktree", "list", "--porcelain"]);
         assert!(
-            // Git writes `/` on Windows too.
+            // Git writes `/` on Windows too, and the long form of a short name.
             listed.contains(
-                &setup.worktrees[0]
-                    .path
+                &cyrup_core::real_path::canonicalize(&setup.worktrees[0].path)
+                    .unwrap()
                     .to_string_lossy()
                     .replace(std::path::MAIN_SEPARATOR, "/")
             ),

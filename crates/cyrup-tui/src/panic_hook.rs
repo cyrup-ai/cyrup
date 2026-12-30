@@ -204,6 +204,8 @@ mod tests {
         let _scheme = crate::color_scheme::lock_for_test();
         let _armed = crate::terminal_progress::lock_progress_armed();
         crate::color_scheme::reset_for_test();
+        // On Windows the mode is on only while the console reader can receive its report.
+        crate::color_scheme::set_receivable(true);
         crate::color_scheme::arm_for_test();
 
         let mut out = Vec::new();

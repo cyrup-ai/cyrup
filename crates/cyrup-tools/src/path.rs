@@ -232,7 +232,15 @@ fn normalize_windows_shell_path(file_path: &str) -> String {
 fn file_url_to_path(s: &str) -> Option<String> {
     let rest = s.strip_prefix("file://")?;
     let rest = rest.strip_prefix("localhost").unwrap_or(rest);
-    Some(percent_decode(rest))
+    let decoded = percent_decode(rest);
+    // `file:///C:/x` is `C:/x` on Windows, not `/C:/x`.
+    if cfg!(windows)
+        && let Some(path) = decoded.strip_prefix('/')
+        && matches!(path.as_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic())
+    {
+        return Some(path.to_string());
+    }
+    Some(decoded)
 }
 
 /// Decode `%XX` escapes (UTF-8) as Node's `fileURLToPath` does. Invalid escapes pass through.
@@ -760,6 +768,12 @@ mod tests {
         assert_eq!(
             resolve_to_cwd("file:///tmp/a%20b.txt", cwd),
             PathBuf::from("/tmp/a b.txt")
+        );
+        // A drive has no `/` before it.
+        #[cfg(windows)]
+        assert_eq!(
+            resolve_to_cwd("file:///C:/tmp/a%20b.txt", cwd),
+            PathBuf::from(r"C:\tmp\a b.txt")
         );
     }
 

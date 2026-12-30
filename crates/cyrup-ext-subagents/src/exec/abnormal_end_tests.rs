@@ -154,6 +154,9 @@ async fn a_child_that_exits_on_an_error_mid_stream_keeps_the_streamed_text() {
 /// unexplained signal as `stopped`, and upstream's gate excludes `stopped`). Passes at HEAD; the
 /// NON-REGRESSION GUARD for the `code != 0` half of `child_error` — widening it to "any non-success
 /// status" turns it red.
+///
+/// Windows has no signals: a process that is ended there has an exit code.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_child_killed_by_a_signal_is_not_a_child_error() {
     let dir = tempfile::tempdir().unwrap();

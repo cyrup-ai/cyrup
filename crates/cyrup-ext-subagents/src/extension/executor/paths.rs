@@ -1023,8 +1023,11 @@ mod tests {
     /// test fails against that behavior on all three branches.
     #[test]
     fn format_configured_session_dir_prefers_requested_then_default_then_not_configured() {
-        // On Windows, on the current drive.
-        let on_this_drive = |path: &str| std::path::absolute(path).unwrap().display().to_string();
+        // On Windows, on the current drive, and written with `/`.
+        let on_this_drive = |path: &str| {
+            let path = std::path::absolute(path).unwrap().display().to_string();
+            path.replace(std::path::MAIN_SEPARATOR, "/")
+        };
         assert_eq!(
             format_configured_session_dir(Some("/abs/requested"), Some(Path::new("/abs/default"))),
             on_this_drive("/abs/requested"),

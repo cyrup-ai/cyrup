@@ -4087,6 +4087,8 @@ mod tests {
     /// It lists two tools. `echo`'s `tools/call` is answered with an empty object (not a
     /// `CallToolResult`, which is how a test proves the call reached the server); `request` answers
     /// with the JSON-RPC line it READ, so a test can assert on the bytes the child received (MCP-609).
+    ///
+    /// No two backslashes in a row: `sh` on Windows makes one of them when it reads its arguments.
     const LIVE_MCP: &str = r#"
 : > "$2"
 while IFS= read -r line; do
@@ -4100,7 +4102,8 @@ while IFS= read -r line; do
       ;;
     *'"method":"notifications/'*) : ;;
     *'"method":"tools/call"'*'"name":"request"'*)
-      req=$(printf '%s' "$line" | sed 's/\\/\\\\/g; s/"/\\&/g')
+      bs=$(printf '\134')
+      req=$(printf '%s' "$line" | sed 's/["\]/'"$bs$bs"'&/g')
       printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"%s"}],"isError":false}}\n' "$id" "$req"
       ;;
     *)

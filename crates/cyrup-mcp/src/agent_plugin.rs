@@ -1778,7 +1778,8 @@ mod tests {
             Some(
                 [
                     "--root".to_owned(),
-                    root.join("x").to_string_lossy().into_owned()
+                    // The text after the variable stays as it is written.
+                    format!("{}/x", root.display())
                 ]
                 .as_slice()
             )

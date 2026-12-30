@@ -6869,10 +6869,10 @@ mod wire_tests {
                 "-c".to_string(),
                 // Two lines on stderr, then exit: the value the override supplied, and whether a
                 // host variable leaked through. `resolveEnv` builds the child's WHOLE environment,
-                // so `HOME` — which this test process has and which a POSIX shell does not invent
-                // for itself the way it invents `PATH` — must not be visible unless the spawn
+                // so `CARGO_PKG_NAME` — which cargo gives this test process and which no shell invents
+                // for itself, as they do `PATH` and, on Windows, `HOME` — must not be visible unless the spawn
                 // merged instead of replacing.
-                "printf '%s\\n%s\\n' \"$FOO\" \"${HOME:-unset}\" 1>&2".to_string(),
+                "printf '%s\\n%s\\n' \"$FOO\" \"${CARGO_PKG_NAME:-unset}\" 1>&2".to_string(),
             ],
             env,
             cwd: Some(dir.path().to_path_buf()),
@@ -7399,23 +7399,22 @@ done
     /// `resources/list` is not merely discarded but never sent — and it is read from the server's
     /// side of the pipe, so nothing on the client side can fake it.
     ///
-    /// `$2` is the `capabilities` object echoed back from `initialize`, with `~` for `"`, which `sh`
-    /// on Windows does not get back out of an argument; `$3`/`$4`/`$5` select the
+    /// `$CAPS` is the `capabilities` object echoed back from `initialize`, a variable because `sh` on
+    /// Windows expands `{…}` in its arguments; `$2`/`$3`/`$4` select the
     /// tools/prompts/resources behaviour. Free of `${`, `$env:` and `{env:` for the same reason
     /// [`TINY_MCP`] is: `args` (which includes the script) go through `interpolateEnvVars`.
     const DISCOVERY_MCP: &str = r#"
 log="$1"
-caps=$(printf '%s' "$2" | tr '~' '"')
-tools="$3"
-prompts="$4"
-resources="$5"
+tools="$2"
+prompts="$3"
+resources="$4"
 while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
   method=$(printf '%s' "$line" | sed -n 's/.*"method":"\([^"]*\)".*/\1/p')
   if [ -n "$method" ]; then printf '%s\n' "$method" >> "$log"; fi
   case "$line" in
     *'"method":"initialize"'*)
-      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"%s","capabilities":%s,"serverInfo":{"name":"fixture","version":"1"},"instructions":"the fixture speaks"}}\n' "$id" "$PV" "$caps"
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"%s","capabilities":%s,"serverInfo":{"name":"fixture","version":"1"},"instructions":"the fixture speaks"}}\n' "$id" "$PV" "$CAPS"
       ;;
     *'"method":"tools/list"'*)
       case "$tools" in
@@ -7473,20 +7472,11 @@ done
         resources: &str,
     ) -> ServerEntry {
         let log = log.to_string_lossy().into_owned();
-        let mut entry = stdio_entry(
-            DISCOVERY_MCP,
-            &[
-                &log,
-                &capabilities.replace('"', "~"),
-                tools,
-                prompts,
-                resources,
-            ],
-        );
-        entry.env = Some(record(&[(
-            "PV",
-            rmcp::model::ProtocolVersion::LATEST.as_str(),
-        )]));
+        let mut entry = stdio_entry(DISCOVERY_MCP, &[&log, tools, prompts, resources]);
+        entry.env = Some(record(&[
+            ("PV", rmcp::model::ProtocolVersion::LATEST.as_str()),
+            ("CAPS", capabilities),
+        ]));
         entry
     }
 
@@ -8439,7 +8429,13 @@ done
     #[tokio::test(flavor = "multi_thread", worker_threads = 1)]
     async fn a_slow_env_command_does_not_hold_the_worker_carrying_the_connect() {
         let mut entry = stdio_entry("exec cat", &[]);
-        entry.env = Some(record(&[("SLOW", "!sleep 1; echo value")]));
+        // `cmd` on Windows, which has no `sleep`.
+        let slow = if cfg!(windows) {
+            "!ping -n 2 127.0.0.1 >nul & echo value"
+        } else {
+            "!sleep 1; echo value"
+        };
+        entry.env = Some(record(&[("SLOW", slow)]));
         let started = std::time::Instant::now();
         let outcome = tokio::time::timeout(
             Duration::from_millis(200),

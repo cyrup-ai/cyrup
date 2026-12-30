@@ -842,10 +842,12 @@ mod tests {
         assert!(
             report.contains(&format!(
                 "- configured session dir: {}",
-                // On Windows, on the current drive.
+                // On Windows, on the current drive, and written with `/`.
                 std::path::absolute("/abs/custom-sessions")
                     .unwrap()
                     .display()
+                    .to_string()
+                    .replace(std::path::MAIN_SEPARATOR, "/")
             )),
             "an explicit per-call sessionDir must be rendered verbatim (resolved): {report}"
         );

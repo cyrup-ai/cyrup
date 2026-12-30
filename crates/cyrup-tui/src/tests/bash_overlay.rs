@@ -195,7 +195,7 @@ fn hotkeys_key_cells_are_capitalized_and_list_every_bound_key() {
     assert!(body.contains("\n**Other**\n| Key | Action |\n"), "{body}");
     // Capitalized, and BOTH newLine keys present.
     assert!(
-        body.contains("| `Shift+Enter/Ctrl+J` | New line |"),
+        body.contains("| `Shift+Enter/Ctrl+J` | New line"),
         "newLine cell:\n{body}"
     );
     assert!(

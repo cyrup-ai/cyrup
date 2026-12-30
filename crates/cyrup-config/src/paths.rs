@@ -680,7 +680,8 @@ mod tests {
             ("../pack", "/proj/pack"),
             ("./a/./b/../c", "/proj/.cyrup/a/c"),
             ("../../../../pack", "/pack"),
-            ("/a/../..", "/"),
+            // Not a one-letter name, which is a drive in Git Bash on Windows.
+            ("/abc/../..", "/"),
             ("  ./spaced  ", "/proj/.cyrup/spaced"),
         ] {
             assert_eq!(
