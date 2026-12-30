@@ -1414,12 +1414,10 @@ async fn a_process_terminal_proof_is_announced_on_the_inter_extension_bus() {
                 }],
                 canonical_session: None,
             };
-            tokio::fs::write(
-                run_dir.process_terminal(),
-                serde_json::to_vec(&proof).expect("encode"),
-            )
-            .await
-            .expect("upgrade sidecar");
+            // As the runner writes it: a plain write could be read half done.
+            crate::background::atomic::write_atomic_json(&run_dir.process_terminal(), &proof)
+                .await
+                .expect("upgrade sidecar");
         })
     };
 
