@@ -265,8 +265,8 @@ mod tests {
             "- active path: src/main.rs",
             "- session file: /tmp/session.jsonl",
             "- transcript: /artifacts/run-1_coder_2_transcript.jsonl",
-            "- output artifact: /artifacts/run-1_coder_2_output.md",
-            "- metadata artifact: /artifacts/run-1_coder_2_meta.json",
+            &format!("- output artifact: {}", artifacts.output_path.display()),
+            &format!("- metadata artifact: {}", artifacts.metadata_path.display()),
             &format!("Warning: {WARNING}"),
         ]
         .join("\n");

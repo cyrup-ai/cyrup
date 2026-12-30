@@ -33,6 +33,7 @@ use crate::exec::testsupport::{base_opts, sample_agent_config};
 /// carry only `criteriaSatisfied` + `residualRisks`, which passed solely because cyrup's
 /// `resolve_effective_for_role` combined LEVELS and dropped the inferred/required evidence set —
 /// the fail-open SUBA-108 closes. Upstream would have rejected the old fixture.
+#[cfg(unix)]
 fn proof_report() -> serde_json::Value {
     json!({
         "criteriaSatisfied": [{ "id": "proof", "status": "satisfied", "evidence": "structured output returned ok true" }],
@@ -50,6 +51,7 @@ fn proof_report() -> serde_json::Value {
 /// `@<file>` task argument is expanded), writes the structured value to the capture path, writes
 /// `report` to the acceptance-report path ONLY when the parent handed one, and ends with `prose`
 /// as its final assistant text.
+#[cfg(unix)]
 fn child(dir: &Path, report: Option<&serde_json::Value>, prose: &str) -> PathBuf {
     let script = dir.join("structured-child.sh");
     let quote = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
@@ -131,6 +133,7 @@ fn read(dir: &Path, name: &str) -> String {
 /// handed the `required` channel, and a `structured_output` value that arrives with no report is
 /// rejected with `MISSING_STRUCTURED_ACCEPTANCE_REPORT_ERROR` — the explicit policy then fails the
 /// run — even though the structured value itself is kept.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_required_structured_acceptance_report_that_never_arrives_rejects_the_run() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -163,6 +166,7 @@ async fn a_required_structured_acceptance_report_that_never_arrives_rejects_the_
 /// call satisfies the criterion although the child's prose carries no report at all — the
 /// structured report is the report. The default channel (`optional`, no `report` key) is used, and
 /// the child is told to put the report in its `structured_output` call, not in a fenced block.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_structured_acceptance_report_satisfies_the_gate_without_any_prose_report() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -193,6 +197,7 @@ async fn a_structured_acceptance_report_satisfies_the_gate_without_any_prose_rep
 /// (`single-execution.part-2.test.ts:2032-2060`): `report: "off"` hands the child no channel —
 /// even a child that would write one cannot — so the fenced prompt is sent and the fenced prose
 /// report is what the gate reads.
+#[cfg(unix)]
 #[tokio::test]
 async fn report_off_keeps_the_fenced_prompt_and_the_prose_report() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -227,6 +232,7 @@ async fn report_off_keeps_the_fenced_prompt_and_the_prose_report() {
 
 /// pi `validateAcceptanceReportMode` (`acceptance.ts:423-430`): `report` without an
 /// `outputSchema` is refused before the child is spawned — the script never runs.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_declared_report_without_an_output_schema_is_refused_before_spawning() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -253,6 +259,7 @@ async fn a_declared_report_without_an_output_schema_is_refused_before_spawning()
 /// A policy whose ONLY key is `report` is still a policy (`explicitAcceptanceRequestsPolicy`,
 /// `acceptance.ts:238-240` @v0.68.0): its level is inferred, and its `required` channel reaches the
 /// child — it must not collapse to "no acceptance policy" (which would be `optional`).
+#[cfg(unix)]
 #[tokio::test]
 async fn a_report_only_policy_still_arms_the_required_channel() {
     let dir = tempfile::tempdir().expect("tempdir");

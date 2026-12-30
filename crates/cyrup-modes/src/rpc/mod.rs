@@ -1112,6 +1112,8 @@ fn prompt_response(
 /// The run-control arms of [`handle`] (`prompt`/`steer`/`follow_up`) — split out so SEAM-158's
 /// [`dispatch_run_control`] can run them without a runtime. `Err` hands back any other command,
 /// with its id, untouched.
+// The large error is the command itself, handed back to a caller that goes on with it.
+#[allow(clippy::result_large_err)]
 async fn handle_run_control(
     session: &AgentSession,
     cmd: SessionCommand,

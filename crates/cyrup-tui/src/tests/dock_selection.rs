@@ -455,7 +455,9 @@ fn a_repaint_under_a_live_selection_keeps_the_cells_and_reads_the_new_text() {
     assert_eq!(selection(&mut app).as_deref(), Some("HOWDY"));
 }
 
-/// A secondary-button press over the dock is not a selection gesture and not a click.
+/// A secondary-button press over the dock is not a selection gesture and not a click. Not on
+/// Windows, where it pastes the clipboard.
+#[cfg(not(windows))]
 #[test]
 fn a_right_click_over_the_prompt_is_unchanged() {
     let (mut app, (x, y)) = app_with_prompt("hello world");

@@ -54,13 +54,17 @@ fn when_both_engines_fail_the_error_names_both_causes() {
 }
 
 /// Set in the child process this test starts under a limited address space.
+#[cfg(all(unix, not(target_os = "macos")))]
 const CHILD_ENV: &str = "CYRUP_EXT_ENGINE_LIMITED_CHILD";
 
 /// The whole path, not the seam: `WasmRuntime::new()` in a process whose address space is limited
 /// to 8 GiB, where the pooling engine cannot be built (the message above is what it reported at
 /// every limit up to 384 GiB). The limit applies to a child of this test, because `RLIMIT_AS` is
 /// per process and lowering it here would take every other test in the binary down with it.
-#[cfg(unix)]
+///
+/// Not on macOS, whose kernel refuses to lower the limit at all (`ulimit -v`: invalid argument), so
+/// no process can be started in this state there.
+#[cfg(all(unix, not(target_os = "macos")))]
 #[tokio::test]
 async fn the_wasm_runtime_starts_under_a_limited_address_space() {
     if std::env::var_os(CHILD_ENV).is_some() {

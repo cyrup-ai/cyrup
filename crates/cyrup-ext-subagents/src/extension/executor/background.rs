@@ -4427,6 +4427,7 @@ mutationTools: apply_patch, notebook_edit\n",
         /// (its runner then meets `serializeHerdrPiLaunch`'s resume refusal, as upstream's does).
         ///
         /// *Gutted by*: `machine: None` at `control.rs`'s revive step, or dropping its fold.
+        #[cfg(unix)]
         #[tokio::test]
         async fn a_revived_agent_that_names_a_machine_is_placed_there() {
             let launch = launch("descriptor-revive-machine", "worker").await;

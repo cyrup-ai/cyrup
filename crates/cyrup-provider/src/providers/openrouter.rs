@@ -40,7 +40,7 @@ use std::sync::Arc;
 const OPENROUTER_IMAGES_CATALOG_JSON: &str = include_str!("catalog/openrouter-images.json");
 
 /// The full openrouter image catalog (1:1 with pi `OPENROUTER_IMAGE_MODELS`). A parse failure
-/// yields an empty catalog (surfaced by the catalog-count test in [`crate::tests::catalog_data`])
+/// yields an empty catalog (surfaced by the catalog-count test in `crate::tests::catalog_data`)
 /// rather than a panic.
 ///
 /// **The `type` discriminant is supplied here, not by the file.** The embedded rows were extracted

@@ -292,9 +292,30 @@ async fn await_marker(path: &std::path::Path) {
 fn blocking_command(started: &std::path::Path, go: &std::path::Path) -> String {
     format!(
         "touch {}; while [ ! -f {} ]; do sleep 0.01; done; echo done",
-        started.display(),
-        go.display()
+        shell_path(started),
+        shell_path(go)
     )
+}
+
+/// `path` as a shell takes it unquoted: on Windows with `/`, since `\` escapes there.
+fn shell_path(path: &std::path::Path) -> String {
+    let path = path.to_string_lossy();
+    if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path.into_owned()
+    }
+}
+
+/// How the managed bin directory shows in a shell's `PATH`. Git's `sh` on Windows writes it in its
+/// own form (`/c/…`, or `/tmp/…`), so only the end is known there.
+fn in_shell_path(bin_dir: &std::path::Path, tmp: &std::path::Path) -> String {
+    if cfg!(windows) {
+        let tail = bin_dir.strip_prefix(tmp.parent().unwrap()).unwrap();
+        format!("/{}", shell_path(tail))
+    } else {
+        bin_dir.to_string_lossy().into_owned()
+    }
 }
 
 /// DRIFT-029 — `abort_bash` must cancel EVERY in-flight command, not just the most recent.
@@ -432,11 +453,11 @@ async fn execute_bash_prepends_agent_bin_dir_to_path() {
         .await
         .expect("printf runs");
     assert_eq!(result.exit_code, Some(0));
-    let bin_dir = fx.agent_dir.join("bin");
+    let bin_dir = in_shell_path(&fx.agent_dir.join("bin"), fx.agent_dir.parent().unwrap());
+    // Git's `sh` puts its own directories in front.
+    let found = result.output.find(&bin_dir);
     assert!(
-        result
-            .output
-            .starts_with(&bin_dir.to_string_lossy().into_owned()),
+        found.is_some_and(|at| at == 0 || cfg!(windows)),
         "expected PATH to start with the managed bin dir {bin_dir:?}, got: {:?}",
         result.output
     );
@@ -989,7 +1010,7 @@ async fn the_agent_loop_bash_tool_also_prepends_the_agent_bin_dir_to_path() {
     let _ = session.prompt("print the path").await.expect("prompt");
     session.wait_for_idle().await;
 
-    let bin_dir = fx.agent_dir.join("bin").to_string_lossy().into_owned();
+    let bin_dir = in_shell_path(&fx.agent_dir.join("bin"), fx.agent_dir.parent().unwrap());
     let saw_bin_dir = session
         .messages()
         .await

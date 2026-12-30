@@ -1172,7 +1172,7 @@ impl Drop for RegisteredDeadline<'_> {
 /// the budget is driven by a [`crate::call_deadline::CallDeadline`] instead, which an open
 /// elicitation prompt pauses and a progress notification restarts. rmcp's own
 /// `reset_timeout_on_progress` is left at its default on purpose; [`crate::call_deadline`]'s module
-/// doc says why, and the expiry lands on the same [`Settled::TimedOut`] arm either way, so the
+/// doc says why, and the expiry lands on the same `Settled::TimedOut` arm either way, so the
 /// error the user sees is unchanged.
 async fn request_on_peer(
     peer: &Peer<RoleClient>,
@@ -2060,6 +2060,10 @@ mod tests {
     ///
     /// It **echoes back the protocol version the client asked for** rather than naming one, so it
     /// negotiates like a real server instead of pinning this test to a version constant.
+    ///
+    /// No two backslashes in a row: `sh` on Windows makes one of them when it reads its arguments.
+    /// And `hang` sleeps in short steps that get none of the pipes, because on Windows a `sleep`
+    /// lives on after its server is killed, and would keep them open.
     const LIVE_ECHO: &str = r#"
 while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
@@ -2095,7 +2099,8 @@ while IFS= read -r line; do
           printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"progressive:done"}],"isError":false}}\n' "$id"
           ;;
         *'"name":"hang"'*)
-          sleep 600
+          i=0
+          while [ "$i" -lt 900 ]; do sleep 0.1 < /dev/null > /dev/null 2>&1; i=$((i+1)); done
           ;;
         *'"name":"boom"'*)
           printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"it went wrong"}],"isError":true}}\n' "$id"
@@ -2109,7 +2114,8 @@ while IFS= read -r line; do
           printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[],"structuredContent":{"ok":true}}}\n' "$id"
           ;;
         *'"name":"request"'*)
-          req=$(printf '%s' "$line" | sed 's/\\/\\\\/g; s/"/\\"/g')
+          bs=$(printf '\134')
+          req=$(printf '%s' "$line" | sed 's/["\]/'"$bs$bs"'&/g')
           printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"%s"}],"isError":false}}\n' "$id" "$req"
           ;;
         *)
@@ -3202,7 +3208,8 @@ done
     /// returned at 4 s.
     ///
     /// The clock is paused once the child is connected, so the minute passes the moment the runtime
-    /// has nothing left to do — which, with a child asleep in `sleep 600`, is at once.
+    /// has nothing left to do — which, with a child asleep, is at once. On Windows the read of the
+    /// child's output is a blocking task, which holds a paused clock, so the minute is a real one.
     #[tokio::test]
     async fn a_tool_call_the_server_never_answers_ends_at_the_sdk_default_timeout() {
         let temp = tempfile::TempDir::new().unwrap();
@@ -3247,7 +3254,9 @@ done
             )),
         );
 
-        tokio::time::pause();
+        if cfg!(not(windows)) {
+            tokio::time::pause();
+        }
         let started = tokio::time::Instant::now();
         let result = crate::proxy::execute_call(
             &ctx,
@@ -3274,7 +3283,8 @@ done
         );
         let elapsed = started.elapsed();
         assert!(
-            elapsed >= Duration::from_secs(60) && elapsed < Duration::from_secs(61),
+            elapsed >= Duration::from_secs(60)
+                && elapsed < Duration::from_secs(if cfg!(windows) { 75 } else { 61 }),
             "the call gave up after {elapsed:?}, not at the SDK's 60 s"
         );
     }

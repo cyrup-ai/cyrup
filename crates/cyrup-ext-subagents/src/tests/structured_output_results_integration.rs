@@ -25,6 +25,7 @@ enum Step {
     Capture(serde_json::Value),
 }
 
+#[cfg(unix)]
 fn child(dir: &Path, steps: &[Step], exit_code: i32) -> PathBuf {
     let script = dir.join("child.sh");
     let quote = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
@@ -96,6 +97,7 @@ async fn run(
 /// JSON.stringify(result.structuredOutput, null, 2)`: a child that answers ONLY through
 /// `structured_output` saves the pretty JSON to its `output` file and delivers it, instead of an
 /// empty file and an empty answer.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_structured_only_answer_is_saved_and_delivered_as_pretty_json() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -147,6 +149,7 @@ async fn a_structured_only_answer_is_saved_and_delivered_as_pretty_json() {
 /// (`fullOutput = stripAcceptanceReport(resolvedOutput.fullOutput)`, `:1583`), which is the saved
 /// JSON; upstream's own tests for the change (`single-execution.part-2`, `async-execution.part-2`
 /// / `part-3`) assert only the file, so the reply assertion here is pinned to that code line.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_bound_output_file_receives_the_structured_result_not_the_closing_prose() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -186,6 +189,7 @@ async fn a_bound_output_file_receives_the_structured_result_not_the_closing_pros
 /// SUBA-197 — with no bound output file nothing is saved, so the reply keeps the child's prose
 /// (upstream's `structuredText ?? fullOutput` is only the SAVE input). Passes at HEAD: the
 /// NON-REGRESSION GUARD for the `output_path` half of the gate — dropping it turns this red.
+#[cfg(unix)]
 #[tokio::test]
 async fn without_a_bound_output_file_the_reply_keeps_the_childs_prose() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -218,6 +222,7 @@ async fn without_a_bound_output_file_the_reply_keeps_the_childs_prose() {
 /// SUBA-126 — upstream measures "blank" after `stripAcceptanceReport` (`execution.ts:1514-1515`,
 /// `subagent-runner.ts:1373-1374`): prose that is nothing but an acceptance-report block still
 /// saves and delivers the structured value, not the machine report.
+#[cfg(unix)]
 #[tokio::test]
 async fn prose_that_is_only_an_acceptance_report_still_delivers_the_structured_value() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -263,6 +268,7 @@ async fn prose_that_is_only_an_acceptance_report_still_delivers_the_structured_v
 /// SUBA-127 — a child whose `structured_output` call was REJECTED is failed with the bounded,
 /// redacted summary of that rejection (pi `formatStructuredOutputRejectionError`), never with the
 /// missing-call error that tells it the tool was not called. The echoed submission is dropped.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_rejected_structured_output_call_fails_with_the_rejection_summary() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -295,6 +301,7 @@ async fn a_rejected_structured_output_call_fails_with_the_rejection_summary() {
 }
 
 /// SUBA-127 — a child that never invoked the tool still gets the missing-call error.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_child_that_never_invokes_structured_output_gets_the_missing_call_error() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -313,6 +320,7 @@ async fn a_child_that_never_invokes_structured_output_gets_the_missing_call_erro
 
 /// SUBA-127 — a valid value produced before a later failure is kept as evidence on the failed
 /// result, and the run's own failure is not re-labeled by the structured check.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_valid_structured_value_survives_a_later_failure() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -358,6 +366,7 @@ fn budget(hard: u32) -> crate::discovery::types::ResolvedToolBudget {
     .expect("some")
 }
 
+#[cfg(unix)]
 fn blocked_child(dir: &Path) -> PathBuf {
     let message = crate::exec::tool_budget::tool_budget_blocked_message(&budget(1), "read", 2);
     child(
@@ -376,6 +385,7 @@ fn blocked_child(dir: &Path) -> PathBuf {
 
 /// SUBA-132 — pi `result.toolBudgetBlocked`: the child's own budget refused a call, so the result
 /// carries the block and a workflow settles the child `budget_exhausted`.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_tool_budget_block_reaches_the_result_and_settles_budget_exhausted() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -398,6 +408,7 @@ async fn a_tool_budget_block_reaches_the_result_and_settles_budget_exhausted() {
 
 /// SUBA-132 — the same text from a child that runs under no budget (or another budget) is ordinary
 /// tool output, not a block.
+#[cfg(unix)]
 #[tokio::test]
 async fn the_blocked_message_counts_only_against_the_childs_own_budget() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -415,6 +426,7 @@ async fn the_blocked_message_counts_only_against_the_childs_own_budget() {
 /// SUBA-135 — pi `preflightLaunchCwd` at the head of the run (`execution.ts:1604`; the runner's
 /// per-step `subagent-runner.ts:1061`): a run whose cwd vanished is refused by name, and nothing is
 /// spawned — the child script would have written `ran` had it been.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_run_into_a_missing_cwd_is_refused_by_name_before_spawning() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -446,6 +458,7 @@ async fn a_run_into_a_missing_cwd_is_refused_by_name_before_spawning() {
 /// SUBA-134 — pi `deriveChildSessionName` threaded through the launch (`child-launch.ts:251`,
 /// `execution.ts` `sessionName`): the REAL spawned child receives the derived name in its env —
 /// this child answers with it — and the result carries the same name as `sessionName`.
+#[cfg(unix)]
 #[tokio::test]
 async fn the_derived_child_session_name_reaches_the_child_env_and_the_result() {
     let dir = tempfile::tempdir().expect("tempdir");

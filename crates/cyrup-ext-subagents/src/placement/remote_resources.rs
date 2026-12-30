@@ -328,7 +328,9 @@ pub fn resources_from_env(
     let roots = crate::paths::Roots::from_lookup(&lookup);
     let resolved = resolve_remote_resources(cwd, &resources, &roots)?;
     // The `configured` acknowledgement, beside the child's other runtime files.
-    if let Some(dir) = get(super::native::RUNTIME_DIR_ENV).filter(|dir| dir.starts_with('/')) {
+    if let Some(dir) =
+        get(super::native::RUNTIME_DIR_ENV).filter(|dir| Path::new(dir).is_absolute())
+    {
         let _ = std::fs::write(
             Path::new(&dir).join("configured.json"),
             resolved.configured_record().to_string(),

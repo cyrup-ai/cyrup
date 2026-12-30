@@ -3616,7 +3616,7 @@ pub trait SetupPanelCallbacks: Send + Sync + 'static {
     ///
     /// Fallible since MCP-589: the config read under every preview fails closed on an unparseable
     /// file, and the panel renders the message through
-    /// [`SetupPanel::format_write_preview_result`] instead of a diff from `{}`.
+    /// `SetupPanel::format_write_preview_result` instead of a diff from `{}`.
     fn preview_imports(&self, imports: &[ImportKind]) -> McpResult<ConfigWritePreview>;
     /// `previewStarterProject()`.
     ///

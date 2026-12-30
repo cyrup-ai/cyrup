@@ -2791,6 +2791,7 @@ async fn inspect_is_both_advertised_and_dispatched() {
 /// the shape under test: `deliver_launch` rejects a launch only for a child that is `!ok`
 /// (`engine.rs:1824`), so a detached child that exited cleanly would resolve normally and never
 /// park the workflow.
+#[cfg(unix)]
 fn write_detaching_child_binary(dir: &std::path::Path) -> PathBuf {
     let script = dir.join("detaching-child.sh");
     std::fs::write(
@@ -2838,6 +2839,7 @@ exit 1\n",
 /// for the status and the run's own `events.jsonl` for the completion line — so nothing here can
 /// pass on an in-memory record the test itself populated. The `reconciledFromDetachedChild` key is
 /// written by exactly one function in the crate.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_detached_workflow_child_reconciles_the_paused_workflow() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -4426,6 +4428,7 @@ async fn an_agent_frontmatter_timeout_above_the_timer_delay_cap_refuses_a_single
 /// shape, so `/subagent-cost` still counts the child that ran before the throw. Before SUBA-163 the
 /// failure arm folded its settlement onto `{}`, which `collect_subagent_cost` reads as no details at
 /// all.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_failed_foreground_workflow_keeps_its_partial_children_for_subagent_cost() {
     let dir = tempfile::tempdir().expect("tempdir");

@@ -3,7 +3,7 @@
 //!
 //! # Production call path
 //!
-//! [`crate::ToolSearchExtension::init`] registers a [`ToolSearchTool`] bound to the session's
+//! `crate::ToolSearchExtension::init` registers a [`ToolSearchTool`] bound to the session's
 //! [`HostServices`]; the agent loop calls [`ToolSearchTool::execute`] when the model calls
 //! `tool_search`.
 

@@ -2133,7 +2133,8 @@ mod tests {
         assert_eq!(with(Some("\t\n")), default);
         assert_eq!(
             with(Some("  /scratch/roots  ")),
-            PathBuf::from("/scratch/roots"),
+            // On Windows, on the current drive.
+            std::path::absolute("/scratch/roots").unwrap(),
             "a configured root is trimmed before it is used"
         );
         // `path.resolve` — a relative value is made absolute ONCE, here, so every consumer reads the

@@ -1,5 +1,5 @@
-//! `xtask` — the repo's own tooling. Three commands, all run by hand (there is no CI here; see
-//! README "Build"):
+//! `xtask` — the repo's own tooling. Three commands, all run by hand: CI
+//! (`.github/workflows/checks.yml`) runs none of them.
 //!
 //! * `gen-catalogs` — regenerate `crates/cyrup-provider/src/providers/catalog/*.json` and
 //!   `catalog_manifest.json` from pi's published catalogs, plus one file from a pinned pi revision
@@ -39,8 +39,8 @@
 //! # The floor stays COMMITTED
 //!
 //! Live-fetched is not runtime-fetched. `providers/catalog/*.json` is `include_str!`-ed into the
-//! binary and reviewed as a diff; `gen-catalogs` is run by hand by a maintainer (there is no CI
-//! here, see README "Build"). The refresh-time path already exists and is
+//! binary and reviewed as a diff; `gen-catalogs` is run by hand by a maintainer, not
+//! by CI. The refresh-time path already exists and is
 //! `cyrup-provider/src/remote_catalog.rs`, hitting the same endpoint per configured provider. A
 //! second one here would duplicate it and still leave the committed floor frozen — and the floor is
 //! exactly what an offline or first-run user prices against, who by definition has no network.

@@ -246,7 +246,7 @@ pub fn resolve_project_root(base: &Path, cwd: &str) -> Result<PathBuf, String> {
             resolved.display()
         ));
     }
-    Ok(std::fs::canonicalize(&resolved).unwrap_or(resolved))
+    Ok(cyrup_core::real_path::canonicalize(&resolved).unwrap_or(resolved))
 }
 
 // ---------------------------------------------------------------------------------------------

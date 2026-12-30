@@ -78,7 +78,10 @@ fn is_spilled_output_read(tool_name: &str, path: &str, cwd: &str) -> bool {
         return false;
     }
     let recorded = cyrup_core::spilled_files::any_recorded(|spill| {
-        common::normalize_path_for_comparison(&spill.to_string_lossy(), cwd) == requested
+        common::same_path(
+            &common::normalize_path_for_comparison(&spill.to_string_lossy(), cwd),
+            &requested,
+        )
     });
     recorded
         && match std::fs::symlink_metadata(&requested) {
@@ -448,7 +451,10 @@ impl PermissionSystemExtension {
         let requested = common::normalize_path_for_comparison(path, cwd);
         SHIPPED_REFERENCE_PAGES.iter().any(|page| {
             let page = self.agent_dir.join(page);
-            common::normalize_path_for_comparison(&page.to_string_lossy(), cwd) == requested
+            common::same_path(
+                &common::normalize_path_for_comparison(&page.to_string_lossy(), cwd),
+                &requested,
+            )
         })
     }
 

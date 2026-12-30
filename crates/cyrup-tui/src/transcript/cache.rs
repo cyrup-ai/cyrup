@@ -129,7 +129,7 @@ impl TranscriptView {
         self.live_lines(width, theme, links).0
     }
 
-    /// [`Self::lines_with`] and the click regions of the blocks pi makes toggle on click while they
+    /// `Self::lines_with` and the click regions of the blocks pi makes toggle on click while they
     /// are still live — a streaming reasoning run, and a tool block that has a result — with their
     /// starts as indices into the returned lines.
     pub(super) fn live_lines(

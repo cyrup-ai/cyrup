@@ -213,13 +213,34 @@ impl FileMutationLocks {
     ///    one. `unwrap_or_else(|_| …)` swallowed every kind, including EACCES on a parent's search
     ///    bit, ELOOP and ENAMETOOLONG.
     async fn key(path: &Path) -> Result<PathBuf, ToolError> {
-        match tokio::fs::canonicalize(path).await {
+        match cyrup_core::real_path::canonicalize_async(path).await {
             Ok(resolved) => Ok(resolved),
             // Pi's `isMissingPathError`: ENOENT / ENOTDIR only. `ErrorKind::NotFound` is ENOENT;
             // ENOTDIR has no stable `ErrorKind` on stable Rust, so it is matched on the raw errno.
-            Err(e) if is_missing_path_error(&e) => Ok(path.to_path_buf()),
+            Err(e) if is_missing_path_error(&e) => Ok(Self::missing_key(path).await),
             Err(e) => Err(error::io_errno(&error::show(path), &e)),
         }
+    }
+
+    /// The key of a file that does not exist yet: its nearest existing directory, resolved, with the
+    /// rest behind it.
+    ///
+    /// `[CYRUP-DELTA]` Pi returns the path as it is. Below a link, or a short name on Windows
+    /// (`C:\Users\RUNNER~1`), that is another key than the file has once the first write created
+    /// it, so a second write did not wait for the first and could be overwritten by it.
+    async fn missing_key(path: &Path) -> PathBuf {
+        for ancestor in path.ancestors().skip(1) {
+            let Ok(rest) = path.strip_prefix(ancestor) else {
+                break;
+            };
+            if ancestor.as_os_str().is_empty() {
+                break;
+            }
+            if let Ok(resolved) = cyrup_core::real_path::canonicalize_async(ancestor).await {
+                return resolved.join(rest);
+            }
+        }
+        path.to_path_buf()
     }
 
     /// How many times [`Self::guard`]'s body has begun executing on THIS instance.
@@ -539,7 +560,10 @@ mod tests {
 
         let dir = tempfile::tempdir().unwrap();
         for round in 0..ROUNDS {
-            let root = dir.path().join(format!("round-{round}"));
+            // From the real path: macOS caps a resolution at 32 links and its temp directory is
+            // itself behind one, which every hop would go through again.
+            let root = cyrup_core::real_path::canonicalize(dir.path()).unwrap();
+            let root = root.join(format!("round-{round}"));
             std::fs::create_dir_all(&root).unwrap();
             let real = root.join("real.txt");
             std::fs::write(&real, b"x").unwrap();
@@ -599,6 +623,20 @@ mod tests {
                  `canonicalize` calls raced on the blocking pool (pi keeps `:34` inside the chain)"
             );
         }
+    }
+
+    /// A file has the same key before and after it is created, also below a link.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_new_file_below_a_link_keeps_its_key_once_it_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("real")).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("real"), dir.path().join("link")).unwrap();
+        let path = dir.path().join("link").join("sub").join("new.txt");
+        let before = FileMutationLocks::key(&path).await.unwrap();
+        std::fs::create_dir(dir.path().join("real").join("sub")).unwrap();
+        std::fs::write(&path, "x").unwrap();
+        assert_eq!(before, FileMutationLocks::key(&path).await.unwrap());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -768,7 +806,8 @@ mod tests {
 
     /// Pi's key helper catches ONLY `ENOENT`/`ENOTDIR` (`isMissingPathError`,
     /// file-mutation-queue.ts:7-14) and returns the resolved path for them. A `write` to a file
-    /// that does not exist yet is exactly that case and must still acquire a lock.
+    /// that does not exist yet is exactly that case and must still acquire a lock, under the key it
+    /// has once it exists ([`FileMutationLocks::missing_key`]).
     #[tokio::test]
     async fn missing_path_falls_back_to_the_resolved_path() {
         let path = unique_path("enoent");
@@ -776,7 +815,13 @@ mod tests {
         let key = FileMutationLocks::key(&path)
             .await
             .expect("ENOENT is Pi's fallback, not an error");
-        assert_eq!(key, path);
+        // The temp directory is itself below a link on macOS, and may be a short name on Windows.
+        let resolved = |path: &Path| {
+            cyrup_core::real_path::canonicalize(path.parent().unwrap())
+                .unwrap()
+                .join(path.file_name().unwrap())
+        };
+        assert_eq!(key, resolved(&path));
         // A path whose PARENT is a regular file is ENOTDIR, Pi's other caught kind.
         let file = unique_path("enotdir-parent");
         std::fs::write(&file, b"x").unwrap();
@@ -784,7 +829,7 @@ mod tests {
         let key = FileMutationLocks::key(&under)
             .await
             .expect("ENOTDIR is Pi's other fallback");
-        assert_eq!(key, under);
+        assert_eq!(key, resolved(&under));
         let _ = std::fs::remove_file(&file);
     }
 
@@ -804,7 +849,7 @@ mod tests {
         // Drop the parent's search bit: `realpath(2)` on anything inside now fails EACCES.
         std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o000)).unwrap();
         // root ignores the mode bits — same as Node for root, so skip rather than assert.
-        if std::fs::canonicalize(&target).is_ok() {
+        if cyrup_core::real_path::canonicalize(&target).is_ok() {
             let _ = std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o755));
             let _ = std::fs::remove_dir_all(&dir);
             return;

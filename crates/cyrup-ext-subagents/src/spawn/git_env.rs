@@ -173,13 +173,13 @@ mod tests {
             std::path::PathBuf::from(String::from_utf8(out.stdout).unwrap().trim())
         };
         assert_eq!(
-            run(false).canonicalize().unwrap(),
-            parent_git_dir.canonicalize().unwrap(),
+            cyrup_core::real_path::canonicalize(run(false)).unwrap(),
+            cyrup_core::real_path::canonicalize(&parent_git_dir).unwrap(),
             "precondition: an inherited GIT_DIR routes git to the parent repository"
         );
         assert_eq!(
-            run(true).canonicalize().unwrap(),
-            child.path().join(".git").canonicalize().unwrap(),
+            cyrup_core::real_path::canonicalize(run(true)).unwrap(),
+            cyrup_core::real_path::canonicalize(child.path().join(".git")).unwrap(),
             "with the filter the child's git resolves its own cwd"
         );
     }

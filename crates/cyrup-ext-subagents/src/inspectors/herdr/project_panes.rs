@@ -627,7 +627,7 @@ fn canonical_runtime_path(value: Option<&str>) -> Option<PathBuf> {
         return None;
     }
     let resolved = PathBuf::from(raw);
-    Some(std::fs::canonicalize(&resolved).unwrap_or(resolved))
+    Some(cyrup_core::real_path::canonicalize(&resolved).unwrap_or(resolved))
 }
 
 /// `projectPaneOwnership` (`:420-425`), widened per the module doc's point 1.
@@ -673,7 +673,7 @@ fn resolve_project_root(requested: &Path) -> Result<PathBuf, ProjectPaneFailure>
     };
     match std::fs::metadata(&resolved) {
         Ok(meta) if meta.is_dir() => {
-            Ok(std::fs::canonicalize(&resolved).unwrap_or_else(|_| resolved.clone()))
+            Ok(cyrup_core::real_path::canonicalize(&resolved).unwrap_or_else(|_| resolved.clone()))
         }
         Ok(_) => Err(ProjectPaneFailure::new(
             ProjectPaneErrorCode::InvalidProjectRoot,
@@ -1369,7 +1369,8 @@ pub async fn handle_herdr_project_pane_action(
         .filter(|cwd| !cwd.as_os_str().is_empty())
         .unwrap_or(deps.cwd.as_path())
         .to_path_buf();
-    let owner_root = std::fs::canonicalize(&deps.cwd).unwrap_or_else(|_| deps.cwd.clone());
+    let owner_root =
+        cyrup_core::real_path::canonicalize(&deps.cwd).unwrap_or_else(|_| deps.cwd.clone());
     let manager = ProjectPaneManager::new(deps.client, ToolCompatibility::Legacy);
     let now_ms = crate::time::now_epoch_millis();
     let panes = deps.panes;
@@ -1607,7 +1608,7 @@ mod tests {
     #[tokio::test]
     async fn project_status_and_close_answer_with_no_herdr_at_all() {
         let dir = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let root = cyrup_core::real_path::canonicalize(dir.path()).unwrap();
 
         for action in [ProjectPaneAction::Status, ProjectPaneAction::Close] {
             let herdr = FakeHerdrClient::always(Err(HerdrErrorCode::Unavailable));
@@ -1678,7 +1679,7 @@ mod tests {
     #[tokio::test]
     async fn project_open_status_close_round_trip() {
         let dir = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let root = cyrup_core::real_path::canonicalize(dir.path()).unwrap();
         let panes = std::sync::Mutex::new(ProjectPaneSnapshots::new());
 
         // ---- open ----
@@ -1807,7 +1808,7 @@ mod tests {
     #[tokio::test]
     async fn ownership_mismatch_refuses_close_and_leaves_the_binding() {
         let dir = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let root = cyrup_core::real_path::canonicalize(dir.path()).unwrap();
         seed_binding(&root, "w1:p5").await;
 
         let herdr =
@@ -1838,7 +1839,7 @@ mod tests {
     #[tokio::test]
     async fn project_close_with_no_binding_still_prunes_the_root_index() {
         let dir = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let root = cyrup_core::real_path::canonicalize(dir.path()).unwrap();
         let other = root.join("other");
         std::fs::create_dir_all(&other).unwrap();
         write_herdr_project_pane_root(&root, &root).await.unwrap();
@@ -1928,7 +1929,7 @@ mod tests {
     #[test]
     fn ownership_verifies_on_either_cwd_and_mismatches_only_when_both_disagree() {
         let dir = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let root = cyrup_core::real_path::canonicalize(dir.path()).unwrap();
         let binding = binding_for(&root, "w1:p5");
 
         let runtime = |cwd: Option<&str>, foreground: Option<&str>| ProjectPaneRuntime {
@@ -1979,7 +1980,7 @@ mod tests {
     #[tokio::test]
     async fn the_two_compatibility_modes_disagree_exactly_where_upstream_does() {
         let dir = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let root = cyrup_core::real_path::canonicalize(dir.path()).unwrap();
         std::fs::create_dir_all(project_pane_dir(&root)).unwrap();
         std::fs::write(project_pane_binding_path(&root), b"{ not json").unwrap();
 
@@ -2024,7 +2025,7 @@ mod tests {
     #[tokio::test]
     async fn an_invalid_pane_response_is_tolerated_only_in_legacy_mode() {
         let dir = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let root = cyrup_core::real_path::canonicalize(dir.path()).unwrap();
         seed_binding(&root, "w1:p5").await;
 
         let herdr = FakeHerdrClient::always(Ok(json!({ "pane": {} })));
@@ -2051,7 +2052,7 @@ mod tests {
     #[tokio::test]
     async fn a_pane_herdr_no_longer_has_is_stale_in_both_modes() {
         let dir = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let root = cyrup_core::real_path::canonicalize(dir.path()).unwrap();
         seed_binding(&root, "w1:p5").await;
 
         let herdr = FakeHerdrClient::always(Err(HerdrErrorCode::NotFound));
@@ -2104,7 +2105,7 @@ mod tests {
     #[tokio::test]
     async fn project_open_focus_on_an_open_pane_focuses_it() {
         let dir = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let root = cyrup_core::real_path::canonicalize(dir.path()).unwrap();
         seed_binding(&root, "w1:p5").await;
         let live = pane_envelope("w1:p5", &root.to_string_lossy(), "idle");
 
@@ -2158,7 +2159,7 @@ mod tests {
     #[tokio::test]
     async fn the_session_start_restore_reads_every_bound_root() {
         let dir = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let root = cyrup_core::real_path::canonicalize(dir.path()).unwrap();
         let bound = root.join("bound");
         let unbound = root.join("unbound");
         std::fs::create_dir_all(&bound).unwrap();
@@ -2187,7 +2188,7 @@ mod tests {
     #[tokio::test]
     async fn the_root_index_is_a_sorted_set_that_deletes_itself_when_empty() {
         let dir = tempfile::tempdir().unwrap();
-        let owner = std::fs::canonicalize(dir.path()).unwrap();
+        let owner = cyrup_core::real_path::canonicalize(dir.path()).unwrap();
         let a = owner.join("a");
         let b = owner.join("b");
 

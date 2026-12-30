@@ -1350,7 +1350,7 @@ async fn a_process_terminal_proof_is_announced_on_the_inter_extension_bus() {
     // `ESRCH` for real rather than by mock. This is what makes run (1)'s short-circuit a real
     // crash rather than a timeout.
     let reaped_pid = {
-        let mut child = std::process::Command::new("/bin/sh")
+        let mut child = std::process::Command::new(if cfg!(windows) { "sh" } else { "/bin/sh" })
             .arg("-c")
             .arg("exit 0")
             .spawn()
@@ -1414,12 +1414,10 @@ async fn a_process_terminal_proof_is_announced_on_the_inter_extension_bus() {
                 }],
                 canonical_session: None,
             };
-            tokio::fs::write(
-                run_dir.process_terminal(),
-                serde_json::to_vec(&proof).expect("encode"),
-            )
-            .await
-            .expect("upgrade sidecar");
+            // As the runner writes it: a plain write could be read half done.
+            crate::background::atomic::write_atomic_json(&run_dir.process_terminal(), &proof)
+                .await
+                .expect("upgrade sidecar");
         })
     };
 

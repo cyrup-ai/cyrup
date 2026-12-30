@@ -77,7 +77,16 @@ fn faux_ok() -> Arc<FauxProvider> {
 
 /// The command every test runs: it writes `sentinel` if — and only if — it reaches a real shell.
 fn sentinel_command(sentinel: &Path) -> String {
-    format!("echo ran > {}", sentinel.display())
+    // `/` also on Windows, where the shell would read `\` as an escape.
+    let sentinel = sentinel.display().to_string();
+    format!(
+        "echo ran > {}",
+        if cfg!(windows) {
+            sentinel.replace('\\', "/")
+        } else {
+            sentinel
+        }
+    )
 }
 
 /// What a `user_bash` handler does when it is invoked.

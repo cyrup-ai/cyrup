@@ -931,6 +931,7 @@ mod tests {
         assert!(scope.async_root.join("orphan").exists());
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_symlinked_async_root_entry_is_never_even_a_candidate() {
         // The FIRST line of defence, and the one the sweep alone can reach: `worker.mjs:63`'s
@@ -974,6 +975,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn an_unsafe_run_path_raises_the_guard_and_deletes_nothing() {
         // pi `:761-766` — the re-`lstat` at commit time, for the tree that WAS a directory when
@@ -1833,6 +1835,7 @@ mod tests {
         );
     }
 
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_discovery_fault_is_reported_instead_of_being_read_as_an_empty_root() {
         // The other half of `scan.rs`'s errno policy, at pass level: an async root whose listing

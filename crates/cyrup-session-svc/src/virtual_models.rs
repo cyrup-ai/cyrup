@@ -35,7 +35,7 @@ use crate::guest_providers::GuestProviderRegistry;
 /// check and never kept; checks are rare (a registration). Never the virtual layer: the registry
 /// calls this while holding its own lock, which that layer reads.
 ///
-/// [`StartupVirtualCatalog`] was this catalog until SEAM-169: a list composed ONCE at build, with
+/// `StartupVirtualCatalog` was this catalog until SEAM-169: a list composed ONCE at build, with
 /// no overlay.
 pub(crate) struct LiveVirtualCatalog {
     guest: Weak<GuestProviderRegistry>,

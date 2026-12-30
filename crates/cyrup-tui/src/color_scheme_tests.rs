@@ -232,6 +232,9 @@ fn an_unheard_or_split_report_never_reaches_the_editor() {
 // ---------------------------------------------------------------------------------------------
 
 /// `terminal_started` / `terminal_stopped` write through the sink they are given.
+/// Not on Windows: a start asks the console whether it can receive the report, and a test has none
+/// (`tests/windows_conpty.rs` covers it).
+#[cfg(not(windows))]
 #[test]
 fn the_terminal_start_and_stop_write_the_mode() {
     let _guard = lock_for_test();
@@ -255,6 +258,9 @@ fn the_terminal_start_and_stop_write_the_mode() {
 /// Entering the alternate screen is pi's `stop()` of the old TUI then `start()` of the new one
 /// (`tui.ts:972-975`, `:923-927`), and leaving it takes the mode down before the screen is left.
 /// FAILS without the `TerminalSetup` hooks: no `2031` sequence is written around the screen.
+/// Not on Windows: a start asks the console whether it can receive the report, and a test has none
+/// (`tests/windows_conpty.rs` covers it).
+#[cfg(not(windows))]
 #[test]
 fn the_alternate_screen_cycles_the_mode_around_enter_and_leave() {
     let _guard = lock_for_test();

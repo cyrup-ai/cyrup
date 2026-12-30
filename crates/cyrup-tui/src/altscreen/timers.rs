@@ -93,7 +93,7 @@ pub(super) fn next_deadline(
 /// (`components/alt-screen-flash.ts:32`, `components/scroll-view.ts:101`,
 /// `tui-alt-screen.ts:969`).
 ///
-/// `area` is the whole frame, as [`super::AltScreen::handle_mouse`] takes it; the viewport the
+/// `area` is the whole frame, as `super::AltScreen::handle_mouse` takes it; the viewport the
 /// document was painted into is derived from it with [`scroll::content_width`] so the rows the
 /// auto-scroll re-resolves the pointer over are the rows the user can see.
 ///

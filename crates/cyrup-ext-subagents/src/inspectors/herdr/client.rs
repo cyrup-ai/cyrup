@@ -1098,6 +1098,7 @@ mod tests {
     /// `cyrup-herdr`'s own `FakeHerdr` is crate-private
     /// (`crates/cyrup-herdr/src/tests/fake_server.rs`), hence the local listener — the same shape
     /// `crate::placement::tests` uses.
+    #[cfg(unix)]
     #[tokio::test]
     async fn the_pane_split_request_line_carries_the_callers_pane_id() {
         use std::sync::Arc;

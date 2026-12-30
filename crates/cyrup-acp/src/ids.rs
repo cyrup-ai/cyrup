@@ -337,26 +337,26 @@ mod tests {
                 message: "cwd must be an absolute path: ".into()
             }
         );
-        let ok = AbsCwd::parse("/tmp/project").unwrap();
-        assert_eq!(ok.as_path(), Path::new("/tmp/project"));
+        let ok = AbsCwd::parse(abs!("/tmp/project")).unwrap();
+        assert_eq!(ok.as_path(), Path::new(abs!("/tmp/project")));
     }
 
     /// ACP-130 — relative resolves against the session cwd, absolute passes through, and `..` is
     /// popped lexically so a tool-call location cannot point above the root by accident.
     #[test]
     fn abs_cwd_resolves_tool_call_locations_against_itself() {
-        let cwd = AbsCwd::parse("/tmp/project").unwrap();
+        let cwd = AbsCwd::parse(abs!("/tmp/project")).unwrap();
         assert_eq!(
             cwd.resolve(Path::new("src/main.rs")),
-            Path::new("/tmp/project/src/main.rs")
+            Path::new(abs!("/tmp/project/src/main.rs"))
         );
         assert_eq!(
-            cwd.resolve(Path::new("/etc/hosts")),
-            Path::new("/etc/hosts")
+            cwd.resolve(Path::new(abs!("/etc/hosts"))),
+            Path::new(abs!("/etc/hosts"))
         );
         assert_eq!(
             cwd.resolve(Path::new("./a/../b")),
-            Path::new("/tmp/project/b")
+            Path::new(abs!("/tmp/project/b"))
         );
     }
 
@@ -462,7 +462,7 @@ mod tests {
     /// outside the session cwd.
     #[test]
     fn the_containment_recheck_holds_without_the_id_validator() {
-        let dir = Path::new("/tmp/project");
+        let dir = Path::new(abs!("/tmp/project"));
         // Every one of these carries a path separator, which is the only way the composed
         // `cyrup-session-<id>.html` can stop being a direct child. A bare `..` is deliberately NOT
         // in the list: it composes `cyrup-session-...html`, an ordinary file name inside `dir`,
@@ -497,7 +497,7 @@ mod tests {
         let ok = AcpSessionId("2026-09-05_abc123".to_string());
         assert_eq!(
             ok.export_path_in(dir).unwrap().as_path(),
-            Path::new("/tmp/project/cyrup-session-2026-09-05_abc123.html")
+            Path::new(abs!("/tmp/project/cyrup-session-2026-09-05_abc123.html"))
         );
     }
 
@@ -507,11 +507,11 @@ mod tests {
     #[test]
     fn export_path_is_always_a_direct_child_of_the_session_cwd() {
         let id = AcpSessionId::parse("my_session").unwrap();
-        let cwd = Path::new("/tmp/project");
+        let cwd = Path::new(abs!("/tmp/project"));
         let path = id.export_path_in(cwd).unwrap();
         assert_eq!(
             path.as_path(),
-            Path::new("/tmp/project/cyrup-session-my_session.html")
+            Path::new(abs!("/tmp/project/cyrup-session-my_session.html"))
         );
         assert_eq!(path.as_path().parent(), Some(cwd));
         // `PathBuf::join` with an absolute component REPLACES the base — the mechanism the whole
@@ -522,10 +522,12 @@ mod tests {
         assert!(id.export_path_in(Path::new("relative")).is_err());
         // A cwd carrying `..` normalises before the parent check, so the check compares like with
         // like instead of failing on a spelling.
-        let normalized = id.export_path_in(Path::new("/tmp/project/sub/..")).unwrap();
+        let normalized = id
+            .export_path_in(Path::new(abs!("/tmp/project/sub/..")))
+            .unwrap();
         assert_eq!(
             normalized.as_path(),
-            Path::new("/tmp/project/cyrup-session-my_session.html")
+            Path::new(abs!("/tmp/project/cyrup-session-my_session.html"))
         );
     }
 }

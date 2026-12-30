@@ -12,7 +12,7 @@
 //! > with 404 and issues no refresh_token), so a 401/403 from mint means the session is dead and
 //! > the user must sign in again.
 //!
-//! So [`OAuthAuth::refresh`] does not refresh anything at auth.meta.com: it re-runs the mint with
+//! So `OAuthAuth::refresh` does not refresh anything at auth.meta.com: it re-runs the mint with
 //! the stored identity token, and the ordinary refresh path in [`crate::auth::resolve`] drives it
 //! when the day-lived key expires.
 //!
@@ -20,39 +20,39 @@
 //!
 //! | this module | `meta.ts` |
 //! |---|---|
-//! | [`CLIENT_ID`] / [`DEVICE_AUTHORIZATION_URL`] / [`DEVICE_TOKEN_URL`] / [`API_KEY_MINT_URL`] / [`API_KEY_LIFETIME_MS`] / [`REQUEST_TIMEOUT`] | `:19-26` |
-//! | [`MetaOAuth::send`] | `requestSignal` and the three `fetch` calls, `:36-38` |
-//! | [`read_json`] | `readJson`, `:40-47` |
-//! | [`error_detail`] | `errorDetail`, `:49-55` |
-//! | [`trusted_http_url`] | `trustedHttpUrl`, `:57-67` |
-//! | [`positive_number`] | `positiveNumber`, `:69-71` |
-//! | [`DeviceAuthorization`] / [`parse_device_authorization`] / [`MetaOAuth::start_device_authorization`] | `DeviceAuthorization`, `startDeviceAuthorization`, `:28-34`, `:73-100` |
-//! | [`classify_token_reply`] / [`IdentityTokenPoller`] / [`MetaOAuth::poll_for_identity_token`] | `pollForIdentityToken`, `:102-143` |
-//! | [`MetaOAuth::mint_api_key`] | `mintApiKey`, `:145-174` |
-//! | [`MetaOAuth::run_login`] | `loginMeta`, `:176-194` |
+//! | [`CLIENT_ID`] / `DEVICE_AUTHORIZATION_URL` / `DEVICE_TOKEN_URL` / `API_KEY_MINT_URL` / `API_KEY_LIFETIME_MS` / `REQUEST_TIMEOUT` | `:19-26` |
+//! | `MetaOAuth::send` | `requestSignal` and the three `fetch` calls, `:36-38` |
+//! | `read_json` | `readJson`, `:40-47` |
+//! | `error_detail` | `errorDetail`, `:49-55` |
+//! | `trusted_http_url` | `trustedHttpUrl`, `:57-67` |
+//! | `positive_number` | `positiveNumber`, `:69-71` |
+//! | `DeviceAuthorization` / `parse_device_authorization` / `MetaOAuth::start_device_authorization` | `DeviceAuthorization`, `startDeviceAuthorization`, `:28-34`, `:73-100` |
+//! | `classify_token_reply` / `IdentityTokenPoller` / `MetaOAuth::poll_for_identity_token` | `pollForIdentityToken`, `:102-143` |
+//! | `MetaOAuth::mint_api_key` | `mintApiKey`, `:145-174` |
+//! | `MetaOAuth::run_login` | `loginMeta`, `:176-194` |
 //! | `impl OAuthAuth for MetaOAuth` | `metaOAuth`, `:196-208` |
 //!
-//! The poll loop (`pollOAuthDeviceCodeFlow`, `:103`) is [`super::device_code`]'s existing port; this
+//! The poll loop (`pollOAuthDeviceCodeFlow`, `:103`) is `super::device_code`'s existing port; this
 //! flow needed no change to it.
 //!
 //! ## Mechanism divergences (Rust forces these; behaviour is unchanged)
 //!
 //! * **No ambient `fetch`.** Requests go through `reqwest`, built by
 //!   [`crate::stream::sse::build_client_for_target`] so they honour the same proxy policy as
-//!   provider traffic, and the three endpoints are struct fields ([`MetaOAuth::with_endpoints`])
-//!   because a test has no global `fetch` to stub. Production uses [`MetaOAuth::new`].
-//! * **`AbortSignal` is [`CancelToken`].** `AbortSignal.any([AbortSignal.timeout(30s), signal])`
-//!   (`:36-38`) is [`reqwest::RequestBuilder::timeout`] raced against [`CancelToken::cancelled`].
+//!   provider traffic, and the three endpoints are struct fields (`MetaOAuth::with_endpoints`)
+//!   because a test has no global `fetch` to stub. Production uses `MetaOAuth::new`.
+//! * **`AbortSignal` is `CancelToken`.** `AbortSignal.any([AbortSignal.timeout(30s), signal])`
+//!   (`:36-38`) is [`reqwest::RequestBuilder::timeout`] raced against `CancelToken::cancelled`.
 //!   A timed-out request fails with reqwest's text where pi's fails with the platform's
 //!   `TimeoutError` text; neither is a stable contract.
-//! * **No `signal` on [`OAuthAuth::refresh`].** pi's `refresh(credential, signal)` re-mints under
+//! * **No `signal` on `OAuthAuth::refresh`.** pi's `refresh(credential, signal)` re-mints under
 //!   the caller's signal; the trait has no parameter for one, so the trait method calls
-//!   [`MetaOAuth::mint_api_key`] with `None` (the same note [`super::kimi_coding`] carries).
+//!   `MetaOAuth::mint_api_key` with `None` (the same note `super::kimi_coding` carries).
 //! * **`JSON.stringify(json)`** in the invalid-device-response message is the classifier apis'
 //!   emulation of it (`json_stringify`, PROV-110): `serde_json` alone would keep integer-like keys
 //!   in insertion order, keep an integer past 2^53 exact and print a float with no fraction as
 //!   `1.0`, where JS hoists the keys, rounds the integer and prints `1`.
-//! * **`new URL(value).href`** is [`super::kimi_coding::trusted_http_url`] — pi's `meta.ts:57-67`
+//! * **`new URL(value).href`** is `super::kimi_coding::trusted_http_url` — pi's `meta.ts:57-67`
 //!   is a copy of `kimi-coding.ts:58-68` @f1b2e77f5, and cyrup keeps one Rust copy of the pair
 //!   rather than three; see that function for the normalization it does and does not model.
 

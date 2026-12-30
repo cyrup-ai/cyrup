@@ -136,7 +136,7 @@ async fn list_prints_the_roster_plain_and_as_json() {
         rows.iter().any(|r| r[0] == "(unnamed)"),
         "a nameless session prints `(unnamed)`: {text:?}"
     );
-    let work = scratch.work().canonicalize().expect("canonical work dir");
+    let work = cyrup_core::real_path::canonicalize(scratch.work()).expect("canonical work dir");
     let own = rows
         .iter()
         .find(|r| r[0] == "cyrup-intercom-cli")

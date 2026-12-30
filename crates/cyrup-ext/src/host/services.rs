@@ -98,7 +98,9 @@ pub const DENIED_MODEL_CALLS: &str =
 /// class [`GuestState::last_wait_touch`]'s doc describes. Not a Pi-derived value (Pi has no analogous
 /// host-side epoch budget at all): deliberately generous relative to `epoch::DEFAULT_TICK` (5ms) to
 /// absorb scheduler jitter without ever mistaking a real wait for a stale one.
-const STALE_WAIT_TOUCH_GAP: std::time::Duration = std::time::Duration::from_millis(20);
+/// 20 ms was not enough for that: a busy CI machine paused longer between the wait and the check,
+/// and a guest denied its ticks there is trapped. Small against the real budget of 5 s.
+const STALE_WAIT_TOUCH_GAP: std::time::Duration = std::time::Duration::from_millis(60);
 
 /// Result of a capability-scoped `exec.run` (mirrors the WIT `exec-result`; 1:1 with Pi `ExecResult`,
 /// exec.ts:23-28). `killed` is true when the host SIGTERM/SIGKILLed the process on a timeout/abort.
@@ -1139,7 +1141,7 @@ pub trait HostServices: Send + Sync {
     /// of; the settled message carries its own `usage`.
     ///
     /// This is the NATIVE tier's door (a native holds the backend via
-    /// [`crate::Extension::set_host_services`]) and the backend of the WASM tier's
+    /// `crate::Extension::set_host_services`) and the backend of the WASM tier's
     /// `models.stream` / `models.stream-simple` imports, which add the `modelCalls` capability gate
     /// and the guest-owned [`crate::host::ModelStreams`] table on top.
     ///
@@ -3316,6 +3318,13 @@ impl GuestState {
         }
     }
 
+    /// Whether [`Self::note_dialog_wait`] was called since the last
+    /// [`Self::arm_epoch_deadline_estimate`]. It does not depend on how much time went by.
+    #[cfg(test)]
+    pub(crate) fn has_recorded_dialog_wait(&self) -> bool {
+        self.first_wait_started.lock().is_ok_and(|g| g.is_some())
+    }
+
     /// Atomically take (reset) the wait batch recorded by [`Self::note_dialog_wait`] and compute how
     /// many epoch ticks to forgive — the `epoch_deadline_callback` (`live.rs`) calls this exactly
     /// once per deadline-reached event.
@@ -3759,7 +3768,10 @@ mod tests {
     #[test]
     fn take_dialog_extra_ticks_anchors_to_the_first_wait_in_a_batch() {
         let s = state();
-        s.arm_epoch_deadline_estimate(20);
+        // Measured from here, so that a sleep which a busy machine stretches moves the expected
+        // value along with the real one.
+        let armed = std::time::Instant::now();
+        s.arm_epoch_deadline_estimate(200);
         std::thread::sleep(std::time::Duration::from_millis(10));
         let first = std::time::Instant::now();
         // First dialog in the batch blocks ~15ms, then `note_dialog_wait` runs right after it
@@ -3774,11 +3786,15 @@ mod tests {
         s.note_dialog_wait(second); // second dialog — should NOT move the anchor
 
         let forgiven = s.take_dialog_extra_ticks();
-        // Remaining budget computed from `first` (~90ms / 18 ticks) must be used, not from the
-        // second call's later start (~70ms / 14 ticks) — i.e. `forgiven` skews toward the larger,
-        // first-anchored value.
+        // What was left of the budget at `first`, not the smaller rest at the second call's start,
+        // which is at least 15ms / 3 ticks later.
+        let tick = crate::host::epoch::DEFAULT_TICK;
+        let left_at = |at: std::time::Instant| {
+            let left = (tick * 200).saturating_sub(at.duration_since(armed));
+            u64::try_from(left.as_millis().div_ceil(tick.as_millis())).unwrap()
+        };
         assert!(
-            forgiven >= 15,
+            forgiven >= left_at(first) && forgiven > left_at(second) + 1,
             "must anchor to the FIRST wait in the batch, got {forgiven} ticks"
         );
     }

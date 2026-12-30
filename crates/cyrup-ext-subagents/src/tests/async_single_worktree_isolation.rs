@@ -269,12 +269,12 @@ async fn an_isolated_single_step_runs_in_a_worktree_and_a_shared_one_does_not() 
     );
     assert_eq!(
         toplevel_of(&isolated.cwd),
-        isolated.cwd.canonicalize().expect("the worktree exists"),
+        cyrup_core::real_path::canonicalize(&isolated.cwd).expect("the worktree exists"),
         "the child's cwd must be its OWN work tree's root, not the source repository's"
     );
     assert_eq!(
-        shared.cwd.canonicalize().expect("the repo exists"),
-        repo.path().canonicalize().expect("the repo exists"),
+        cyrup_core::real_path::canonicalize(&shared.cwd).expect("the repo exists"),
+        cyrup_core::real_path::canonicalize(repo.path()).expect("the repo exists"),
         "a child that did not ask for isolation must still run in the shared cwd"
     );
 }
@@ -316,8 +316,8 @@ async fn a_sequential_chain_step_with_worktree_true_is_isolated_independently() 
     let seen = observer.observed();
     assert_eq!(seen.len(), 3, "{seen:?}");
     assert_eq!(
-        seen[0].cwd.canonicalize().unwrap(),
-        repo.path().canonicalize().unwrap(),
+        cyrup_core::real_path::canonicalize(&seen[0].cwd).unwrap(),
+        cyrup_core::real_path::canonicalize(repo.path()).unwrap(),
         "the un-isolated step stays in the shared cwd"
     );
     assert!(seen[1].cwd.starts_with(base.path()), "{seen:?}");

@@ -143,7 +143,10 @@ fn steering_follow_up_and_the_dequeue_hint_all_render_in_pi_s_order() {
     // `↳ ${dequeueHint} …` (`interactive-mode.ts:3988`) — the stock `app.message.dequeue` binding
     // is `alt+up` (`core/keybindings.ts:102-105`), title-cased by `keyDisplayText` and — on macOS
     // only — with `alt` rewritten to `option` (`keybinding-hints.ts:13`).
-    let expected = if cfg!(target_os = "macos") {
+    // On Windows and under WSL the key is `alt+q`.
+    let expected = if crate::KeybindingPlatform::current().windows_keybindings {
+        "↳ Alt+Q to edit all queued messages"
+    } else if cfg!(target_os = "macos") {
         "↳ Option+Up to edit all queued messages"
     } else {
         "↳ Alt+Up to edit all queued messages"

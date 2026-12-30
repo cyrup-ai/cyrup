@@ -38,7 +38,7 @@
 //! # One [`Line`] is one display row
 //! This is the invariant the whole §B-5 scroll model rests on, and it is upstream's too — its
 //! document is a `string[]` of rows, and `ScrollView` slices it by index. Four consumers here read
-//! the document that way and **none of them wrap**: [`super::AltScreen::draw`] paints
+//! the document that way and **none of them wrap**: `super::AltScreen::draw` paints
 //! `doc.iter().skip(top).take(height)` into a `Paragraph` with no `.wrap()`, [`super::exit::repaint`]
 //! writes `document[row]` per terminal line, [`super::selection`] addresses a caret as (row, column)
 //! into it, and [`super::scroll`] takes `doc.len()` as the content height. A logical line wider than

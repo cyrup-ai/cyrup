@@ -3978,8 +3978,9 @@ mod tests {
         assert_eq!(
             prefix,
             format!(
-                "[Read from: {0}/notes.md]\n[Write to: {0}/out.md]\n\n",
-                chain_dir.path().display()
+                "[Read from: {}]\n[Write to: {}]\n\n",
+                chain_dir.path().join("notes.md").display(),
+                chain_dir.path().join("out.md").display()
             )
         );
         assert_eq!(suffix, "\n\n---\nPrevious step output:\nprev text");
@@ -4013,7 +4014,10 @@ mod tests {
         );
         assert_eq!(
             prefix,
-            format!("[Read from: {}/present.md]\n\n", chain_dir.path().display()),
+            format!(
+                "[Read from: {}]\n\n",
+                chain_dir.path().join("present.md").display()
+            ),
             "only the existing read may be emitted"
         );
 
@@ -4051,10 +4055,10 @@ mod tests {
             ("~/", h.clone()),
             ("~/file", h.join("file")),
             ("/abs/path", PathBuf::from("/abs/path")),
-            ("rel/path", PathBuf::from("/chain/rel/path")),
+            ("rel/path", chain.join("rel/path")),
             // NOT expanded upstream.
-            ("~user/file", PathBuf::from("/chain/~user/file")),
-            ("~notahome", PathBuf::from("/chain/~notahome")),
+            ("~user/file", chain.join("~user/file")),
+            ("~notahome", chain.join("~notahome")),
         ];
         for (input, expected) in cases {
             assert_eq!(

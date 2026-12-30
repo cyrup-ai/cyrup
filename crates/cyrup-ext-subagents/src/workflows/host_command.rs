@@ -259,7 +259,9 @@ pub fn normalize_workflow_host_command_params(
             let has_control = output
                 .chars()
                 .any(|c| (c as u32) <= 0x1f || c as u32 == 0x7f);
+            // `/x` has no drive on Windows, so it is not absolute there, though node says it is.
             if Path::new(output).is_absolute()
+                || Path::new(output).has_root()
                 || has_traversal
                 || has_control
                 || output.len() > MAX_OUTPUT_PATH_BYTES
@@ -847,7 +849,11 @@ async fn run_and_drain(
     DrainedCommand {
         timed_out,
         stopped,
-        exit_code: exit_status.and_then(|status| status.code()),
+        // A command that was ended from here has none. Unix reports the signal instead, and Windows
+        // the code that the kill itself gave it.
+        exit_code: exit_status
+            .filter(|_| !(cfg!(windows) && (timed_out || stopped)))
+            .and_then(|status| status.code()),
         spawn_error: wait_error,
         cleanup_error,
         stdout: stdout_text,
@@ -1223,6 +1229,12 @@ mod tests {
         );
     }
 
+    /// Writes `out` to stdout and `err` to stderr, both without a line end.
+    #[cfg(unix)]
+    const BOTH_STREAMS: &str = "printf 'out'; printf 'err' >&2";
+    #[cfg(windows)]
+    const BOTH_STREAMS: &str = "<nul set /p =out& <nul 1>&2 set /p =err& exit 0";
+
     /// Happy path: exit 0, bounded previews, the capture written to the DEFAULT path plainly at
     /// mode 0600, and a clean group sweep.
     #[tokio::test]
@@ -1231,7 +1243,7 @@ mod tests {
         let output = dir.path().join("outputs/host/key.log");
         let result = execute_workflow_host_command(
             "gate",
-            &params("printf 'out'; printf 'err' >&2", 30_000, None),
+            &params(BOTH_STREAMS, 30_000, None),
             dir.path(),
             &output,
             None,

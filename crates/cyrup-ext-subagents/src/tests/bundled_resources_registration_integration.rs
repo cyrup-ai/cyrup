@@ -64,9 +64,10 @@ async fn the_bundled_pi_subagents_skill_reaches_the_session_resource_registry() 
 
     let agg = host.aggregate_resources(&CancelToken::new()).await;
     assert!(
-        agg.skill_paths
-            .iter()
-            .any(|p| p.path.ends_with("skills/pi-subagents/SKILL.md")),
+        agg.skill_paths.iter().any(|p| p
+            .path
+            .replace('\\', "/")
+            .ends_with("skills/pi-subagents/SKILL.md")),
         "the extension must contribute its bundled SKILL.md: {:?}",
         agg.skill_paths
     );

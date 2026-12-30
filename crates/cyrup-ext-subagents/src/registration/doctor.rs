@@ -1619,7 +1619,7 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn binary_resolution_fails_when_resolved_absolute_path_does_not_exist() {
         let resolved = SpawnCommand {
-            binary: PathBuf::from("/definitely/does/not/exist/anywhere/cyrup-fake"),
+            binary: std::env::temp_dir().join("definitely/does/not/exist/cyrup-fake"),
             base_args: Vec::new(),
         };
         let check = check_binary_resolution_for(&resolved).await;
@@ -1635,7 +1635,7 @@ mod tests {
         let true_path = std::env::var_os("PATH")
             .and_then(|path| {
                 std::env::split_paths(&path)
-                    .map(|dir| dir.join("true"))
+                    .map(|dir| dir.join(format!("true{}", std::env::consts::EXE_SUFFIX)))
                     .find(|candidate| candidate.is_file())
             })
             .unwrap_or_else(|| PathBuf::from("/usr/bin/true"));
@@ -1656,7 +1656,7 @@ mod tests {
         let false_path = std::env::var_os("PATH")
             .and_then(|path| {
                 std::env::split_paths(&path)
-                    .map(|dir| dir.join("false"))
+                    .map(|dir| dir.join(format!("false{}", std::env::consts::EXE_SUFFIX)))
                     .find(|candidate| candidate.is_file())
             })
             .unwrap_or_else(|| PathBuf::from("/usr/bin/false"));

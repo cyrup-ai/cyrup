@@ -507,7 +507,13 @@ fn llama_keys_read_every_namespace_its_own_ids_live_in() {
         "ctrl+s",
         "the `tui.input.*` rebind reached the overlay"
     );
-    assert_eq!(keys.key_text(crate::ui::Binding::EditorUndo), "alt+z");
+    // The key is named as it is written on the keyboard of the machine.
+    let alt_z = if cfg!(target_os = "macos") {
+        "option+z"
+    } else {
+        "alt+z"
+    };
+    assert_eq!(keys.key_text(crate::ui::Binding::EditorUndo), alt_z);
     assert_eq!(keys.key_text(crate::ui::Binding::SelectCancel), "ctrl+q");
 }
 

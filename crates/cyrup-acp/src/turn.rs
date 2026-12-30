@@ -1901,7 +1901,7 @@ mod tests {
             let answers = Answers::default();
             let (handle, actor) = TurnActor::<Recorder>::new(
                 SessionId::new("s1"),
-                AbsCwd::parse("/tmp/cyrup-acp-turn-tests").expect("absolute"),
+                AbsCwd::parse(abs!("/tmp/cyrup-acp-turn-tests")).expect("absolute"),
                 Arc::clone(&agent) as Arc<dyn TurnAgent>,
                 Box::new(sink.clone()),
             );
@@ -2340,8 +2340,9 @@ mod tests {
     /// business (`ACP-121`), and two producers means the client sees each chunk twice.
     #[test]
     fn the_status_arms_have_exactly_one_producer() {
-        let mut ledger =
-            ToolCallLedger::new(AbsCwd::parse("/tmp/cyrup-acp-turn-tests").expect("absolute"));
+        let mut ledger = ToolCallLedger::new(
+            AbsCwd::parse(abs!("/tmp/cyrup-acp-turn-tests")).expect("absolute"),
+        );
         let events = [
             AgentSessionEvent::AutoRetryStart {
                 attempt: 1,
@@ -3279,7 +3280,7 @@ mod tests {
         let answers = Answers::default();
         let (handle, actor) = TurnActor::<Recorder>::new(
             SessionId::new("s1"),
-            AbsCwd::parse("/tmp/cyrup-acp-turn-tests").expect("absolute"),
+            AbsCwd::parse(abs!("/tmp/cyrup-acp-turn-tests")).expect("absolute"),
             Arc::new(FakeAgent::new(Box::pin(futures::stream::pending()))) as Arc<dyn TurnAgent>,
             Box::new(Recording::default()),
         );
@@ -3380,7 +3381,7 @@ mod tests {
         let after = snapshot_through(&fs, &secret, named.clone()).await;
         assert_eq!(after.before, None, "the After read is denied as well");
 
-        let mut ledger = ToolCallLedger::new(AbsCwd::parse("/work").expect("absolute"));
+        let mut ledger = ToolCallLedger::new(AbsCwd::parse(abs!("/work")).expect("absolute"));
         ledger.announce(crate::ledger::Announce {
             id: "w1".into(),
             class: crate::ledger::ToolClass::Mutation,

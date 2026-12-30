@@ -37,7 +37,7 @@
 //!   drag and release alone on purpose, `components/editor.ts:656-658`), its rules, the footer,
 //!   the working band, extension widgets, queued messages, blank rows, and a selector row that is
 //!   not an item. [`App::handle_dock_pointer`] answers `None`, the report falls through to
-//!   [`crate::altscreen::AltScreen::handle_mouse`], and the selection starts there, on the cells
+//!   `crate::altscreen::AltScreen::handle_mouse`, and the selection starts there, on the cells
 //!   the last frame painted (`altscreen/selection.rs`). No [`Gesture`] is recorded, so the drag
 //!   and the release belong to the selection as well.
 //!

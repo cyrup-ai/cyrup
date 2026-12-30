@@ -559,7 +559,8 @@ mod tests {
         assert_eq!(
             roots,
             vec![
-                PathBuf::from("/srv/subagent-sessions"),
+                // On Windows, on the current drive.
+                std::path::absolute("/srv/subagent-sessions").unwrap(),
                 PathBuf::from("/home/u/.pi/agent/sessions/abc123"),
             ]
         );
@@ -583,12 +584,10 @@ mod tests {
             "`path.resolve` resolves a relative default against the process cwd"
         );
         // pi's `new Set`: the same root reached from both rungs is listed once.
+        let shared = std::path::absolute("/srv/sessions/abc").unwrap();
         assert_eq!(
-            trusted_session_roots(
-                Some(Path::new("/srv/sessions/abc")),
-                Some(Path::new("/srv/sessions/abc.jsonl")),
-            ),
-            vec![PathBuf::from("/srv/sessions/abc")]
+            trusted_session_roots(Some(&shared), Some(&shared.with_extension("jsonl")),),
+            vec![shared.clone()]
         );
     }
     use crate::background::RunState;
@@ -1024,14 +1023,19 @@ mod tests {
     /// test fails against that behavior on all three branches.
     #[test]
     fn format_configured_session_dir_prefers_requested_then_default_then_not_configured() {
+        // On Windows, on the current drive, and written with `/`.
+        let on_this_drive = |path: &str| {
+            let path = std::path::absolute(path).unwrap().display().to_string();
+            path.replace(std::path::MAIN_SEPARATOR, "/")
+        };
         assert_eq!(
             format_configured_session_dir(Some("/abs/requested"), Some(Path::new("/abs/default"))),
-            "/abs/requested",
+            on_this_drive("/abs/requested"),
             "an explicit per-call sessionDir must win over the configured default"
         );
         assert_eq!(
             format_configured_session_dir(None, Some(Path::new("/abs/default"))),
-            "/abs/default",
+            on_this_drive("/abs/default"),
             "with no per-call override, the configured default_session_dir must be used"
         );
         assert_eq!(
@@ -1044,7 +1048,7 @@ mod tests {
         // fall through exactly like an absent one.
         assert_eq!(
             format_configured_session_dir(Some(""), Some(Path::new("/abs/default"))),
-            "/abs/default"
+            on_this_drive("/abs/default")
         );
     }
 

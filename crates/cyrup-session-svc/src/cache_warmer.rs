@@ -623,7 +623,7 @@ impl CacheWarmer {
     /// Upstream has no such short-circuit — `sdk.ts:409-411` @v1.0.4 hands `start` whatever model
     /// the `streamFn` was called with, and `start` answers for itself: a model with no
     /// `promptCache` stops with `"cache lifetime unavailable"`. This exists because cyrup resolves
-    /// the catalog row BEFORE `start` (the warm needs an owned [`Model`], not a [`ModelRef`]), so
+    /// the catalog row BEFORE `start` (the warm needs an owned [`Model`], not a `ModelRef`), so
     /// the unresolvable case has to be named here instead. It carries upstream's reason for the
     /// same situation rather than [`Self::cancel`]'s `"inactive"`, which would tell a user on a
     /// virtual-model selection nothing at all and is not a reason the guide documents.

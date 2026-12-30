@@ -152,7 +152,7 @@ pub struct ExtensionOverlay {
     /// against.
     painted: Option<Rect>,
     /// Where the component asked for the cursor last paint — see
-    /// [`InteractiveOverlay::cursor_cell`].
+    /// `InteractiveOverlay::cursor_cell`.
     cursor: Option<(u16, u16)>,
 }
 

@@ -54,7 +54,11 @@ and four that each gained more than 40,000 lines:
 
 ## Install
 
-You need a stable Rust toolchain, 1.96 or newer. Nothing else: no Node, no Python, no runtime
+Releases with programs for macOS, Linux and Windows attached are on the
+[releases page](https://github.com/cyrup-ai/cyrup/releases). Compare a download with `SHA256SUMS`, as
+[Install](docs/guide/getting-started/install.md) shows.
+
+To build it yourself, you need a stable Rust toolchain, 1.96 or newer. Nothing else: no Node, no Python, no runtime
 alongside the binary.
 
 ```sh
@@ -319,8 +323,9 @@ cargo doc --workspace --no-deps                        # every lib and bin; rust
 ```
 
 Run clippy. The no-panic policy is expressed as `[workspace.lints.clippy]` denials, and clippy tool
-lints do not fire under `cargo build` or `cargo test`. There is no CI in this repository, so nothing
-runs these for you. All three clippy surfaces are at zero findings; the three commands above are
+lints do not fire under `cargo build` or `cargo test`. CI (`.github/workflows/checks.yml`)
+runs them on each pull request, and the tests on Windows, Linux and macOS. It does not run
+`feature-matrix` or the integration suite, so run those yourself. All three clippy surfaces are at zero findings; the three commands above are
 three different surfaces, because `--workspace` reaches neither `cyrup-ext-sdk` (it compiles to
 `wasm32-wasip2`) nor `cyrup-it` (it is behind `required-features`). The gated-harness one needs
 `--all-targets`: without it, `cyrup-it`'s dependency-free lib is the only thing linted and its nine

@@ -559,7 +559,8 @@ fn release_spawn_lock(lock_path: &Path) {
     let _ = std::fs::remove_file(lock_path);
 }
 
-/// `process.kill(pid, 0)` liveness (`spawn.ts:253,356`) via `nix::sys::signal::kill(pid, None)`.
+/// `process.kill(pid, 0)` liveness (`spawn.ts:253,356`) via `nix::sys::signal::kill(pid, None)`,
+/// and off Unix via the list of running processes.
 fn pid_alive(pid: i32) -> bool {
     #[cfg(unix)]
     {
@@ -567,8 +568,11 @@ fn pid_alive(pid: i32) -> bool {
     }
     #[cfg(not(unix))]
     {
-        let _ = pid;
-        false
+        // As the bare `catch` above: a pid that cannot be probed counts as gone.
+        u32::try_from(pid)
+            .ok()
+            .and_then(cyrup_core::process_list::is_running)
+            .unwrap_or(false)
     }
 }
 
@@ -855,8 +859,8 @@ mod tests {
         relative_agent_dir.push(dir.path().strip_prefix("/").unwrap());
         assert!(relative_agent_dir.is_relative());
         assert_eq!(
-            cwd.join(&relative_agent_dir).canonicalize().unwrap(),
-            dir.path().canonicalize().unwrap(),
+            cyrup_core::real_path::canonicalize(cwd.join(&relative_agent_dir)).unwrap(),
+            cyrup_core::real_path::canonicalize(dir.path()).unwrap(),
             "the relative agent dir names the tempdir from this process's cwd"
         );
 
@@ -878,7 +882,7 @@ mod tests {
         let mut lines = out.lines();
         assert_eq!(
             Path::new(lines.next().unwrap()),
-            intercom_dir.canonicalize().unwrap(),
+            cyrup_core::real_path::canonicalize(intercom_dir).unwrap(),
             "cwd is getIntercomDirPath(agentDir)"
         );
         assert_eq!(lines.next(), Some("found-relative-arg"));
@@ -887,8 +891,8 @@ mod tests {
         let handed = Path::new(lines.next().unwrap());
         assert!(handed.is_absolute(), "{}", handed.display());
         assert_eq!(
-            handed.canonicalize().unwrap(),
-            dir.path().canonicalize().unwrap()
+            cyrup_core::real_path::canonicalize(handed).unwrap(),
+            cyrup_core::real_path::canonicalize(dir.path()).unwrap()
         );
     }
 

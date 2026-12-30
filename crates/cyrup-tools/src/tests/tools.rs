@@ -1878,10 +1878,15 @@ async fn bash_bin_dir_prepended_to_path() {
         .await
         .unwrap();
     let text = first_text(&r);
-    assert!(
-        text.starts_with(&bin.to_string_lossy().into_owned()),
-        "PATH was: {text}"
-    );
+    if cfg!(windows) {
+        // Git's `sh` writes paths in its own form and puts its own directories in front.
+        assert!(text.contains("/managed-bin:"), "PATH was: {text}");
+    } else {
+        assert!(
+            text.starts_with(&bin.to_string_lossy().into_owned()),
+            "PATH was: {text}"
+        );
+    }
 }
 
 // gap #4 — an explicit but missing shellPath yields the `Custom shell path not found` error,

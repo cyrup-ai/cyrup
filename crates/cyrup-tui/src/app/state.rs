@@ -222,7 +222,7 @@ pub struct AppState {
     /// [`AppState::cursor_positioned_but_hidden`].
     pub(crate) overlay_cursor_cell: Option<(u16, u16)>,
     /// Where each region sat in the last frame painted — the rectangles a pointer report is resolved
-    /// against. Written by [`render`](crate::app::render) (inline) and by the alternate screen's
+    /// against. Written by [`render`] (inline) and by the alternate screen's
     /// layout step; all-zero until the first draw.
     pub(crate) regions: super::Regions,
     /// A press on the dock that has not been released, and the last click, for counting

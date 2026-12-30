@@ -5,14 +5,14 @@
 //! `{state, questions}` wrapped in the service's envelope, the reply is `{answers, usage}` wrapped in
 //! the service's envelope, and each answer is already a probability — nothing is computed here but
 //! the shape. Two services serve it: TypeSafe itself, OpenRouter and llama.cpp's `llama-server`
-//! (`POST <base>/systemone`, [`super::typesafe_system_one`]), and Cloudflare Workers AI
-//! (`POST <base>/run`, [`super::cloudflare_workers_ai_system_one`]). A [`SystemOneTransport`] is
+//! (`POST <base>/systemone`, `super::typesafe_system_one`), and Cloudflare Workers AI
+//! (`POST <base>/run`, `super::cloudflare_workers_ai_system_one`). A `SystemOneTransport` is
 //! the difference between them.
 //!
 //! **`bool` is `noul` on the wire.** pi's public question and answer type is `bool`; System One
-//! calls it `noul`. [`wire_request`] sends each question as `{type, instructions, criteria}` with a
+//! calls it `noul`. `wire_request` sends each question as `{type, instructions, criteria}` with a
 //! bool's `type` spelled `noul` (`wire_question`, where the PROV-156 delta on extra members is
-//! recorded); [`parse_answers`] reads a `noul` answer's `noul` member as the bool's
+//! recorded); `parse_answers` reads a `noul` answer's `noul` member as the bool's
 //! `probability` (pi `wireRequest`, `parseAnswers`). llama.cpp's server accepts exactly
 //! `choice`, `score` and `noul` (`parse_questions`, `tools/server/server-decision.cpp:137-207`
 //! @b11436) and answers a noul with `{"type": "noul", "noul": <p(true)>}` (`format_answer`,

@@ -90,6 +90,8 @@ mod tests {
         );
     }
 
+    /// Windows says "not found" for this, so there it gets the message of a missing folder.
+    #[cfg(unix)]
     #[test]
     fn a_path_through_a_file_could_not_be_accessed() {
         let dir = tempfile::tempdir().expect("tempdir");

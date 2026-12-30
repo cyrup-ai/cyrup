@@ -43,7 +43,7 @@
 //! at `:188`).
 //!
 //! # The mouse dispatcher and what reaches it
-//! [`AltScreen::handle_mouse`] is the `match` that offers a
+//! `AltScreen::handle_mouse` is the `match` that offers a
 //! [`ratatui::crossterm::event::MouseEvent`] to [`wheel::route`], [`scrollbar_drag::route`] and
 //! [`selection::route`] in upstream's order (`tui-alt-screen.ts:564-575`). It is called from
 //! `app/input.rs`'s `InputEvent::Mouse` arm; [`mouse::map_reader_event`] produces that event from a
@@ -59,7 +59,7 @@
 //! is the track and scrolling does not move it); and [`scrollbar_drag::cancel`] from the
 //! `FocusLost` arm (`:548-549`) and from both ends of the alternate-screen excursion (`:260-261`,
 //! `:301-302`). Both are wired
-//! ([`AltScreen::handle_mouse`] and [`AltScreen::handle_focus_lost`]).
+//! (`AltScreen::handle_mouse` and [`AltScreen::handle_focus_lost`]).
 //!
 //! A press the application's own docked components did not act on reaches [`selection::route`]
 //! even when it is outside the document: it anchors a selection on [`screen::ScreenRows`], the
@@ -89,7 +89,7 @@
 //! [`crate::AppState`] editor's, which no renderer here may hold (rule 2 below).
 //!
 //! [`mouse::MouseSetup`] is owned by [`AltScreen`] too: armed by [`AltScreen::enter`] immediately
-//! after `terminal::AltTerminal::enter` and disarmed by [`AltScreen::stop`] immediately before its
+//! after `terminal::AltTerminal::enter` and disarmed by `AltScreen::stop` immediately before its
 //! `leave`, which is where pi writes the same two sequences (`tui-alt-screen.ts:293`, `:306`).
 //! Its reader-side half is already live and needs no owner:
 //! `mouse::map_reader_event` is what `Event::Mouse` maps to in `app/input_reader.rs`, gated on a
@@ -139,7 +139,7 @@
 //! autowrap-back + `\r\n` that close the repaint — upstream's `:322-327` with the rows put back.
 //! `AltTerminal::leave` and `TerminalSetup::leave` take the rendered document as a
 //! `&[ratatui::text::Line<'static>]` parameter, the way [`prompt_nav`] takes the same cache rather
-//! than holding it (rule 2 below), and [`AltScreen::stop`] threads it down.
+//! than holding it (rule 2 below), and `AltScreen::stop` threads it down.
 //!
 //! `preserve_screen` is decided PER TEARDOWN, by whoever calls `App::stop_fullscreen`. The live
 //! mode switch (`app/mode_switch.rs`, `install_renderer`'s `Regular` arm) always passes `false`,
@@ -757,7 +757,7 @@ impl<B: Backend> AltScreen<B> {
     }
 
     /// The whole frame, in the fullscreen terminal's current geometry — the [`Rect`]
-    /// [`Self::handle_mouse`] and [`Self::tick`] are addressed in.
+    /// `Self::handle_mouse` and [`Self::tick`] are addressed in.
     ///
     /// A zero-sized rect when the backend cannot answer, which every consumer already absorbs:
     /// [`scroll::content_width`] saturates, [`scroll::update_layout`] clamps, and a hit test against
@@ -906,7 +906,7 @@ impl<B: Backend> AltScreen<B> {
     }
 
     /// Hand the terminal's image capabilities and the transcript's graphics gate back — §B-12,
-    /// pi's `:330-333`. Call AFTER [`Self::stop`], which is upstream's position.
+    /// pi's `:330-333`. Call AFTER `Self::stop`, which is upstream's position.
     ///
     /// [`images::ImageLifecycle`]'s own `Drop` restores the process-global on the un-taken paths,
     /// but it cannot reach the transcript — so without this call an iterm2 session that entered
@@ -1141,7 +1141,7 @@ impl<B: Backend> AltScreen<B> {
         self.handle_mouse_under(ev, area, Modal::Absent)
     }
 
-    /// [`Self::handle_mouse`] while an overlay may be open: with [`Modal::Open`] or
+    /// `Self::handle_mouse` while an overlay may be open: with [`Modal::Open`] or
     /// [`Modal::Under`] the report can only reach the text selection. The scrollbar, the wheel and
     /// (under the overlay) the indicator belong to the screen beneath the modal, not to the user.
     pub(crate) fn handle_mouse_under(
@@ -1294,7 +1294,7 @@ impl<B: Backend> AltScreen<B> {
         self.prefix_rows
     }
 
-    /// [`Self::stop`], leaving the first `skip_rows` rows of the document out of the repaint.
+    /// `Self::stop`, leaving the first `skip_rows` rows of the document out of the repaint.
     ///
     /// Pi's `switchTuiMode` re-renders the shared containers on the incoming renderer, so the
     /// header is on screen once whichever renderer is live. cyrup's inline renderer keeps an

@@ -4,7 +4,7 @@
 //! (`packages/coding-agent/src/core/system-prompt.ts:121-180` @v1.0.0): the prompt as ORDERED, NAMED
 //! sections — an untagged `preamble`, then `tools`, `rules`, `docs`, `addendum`, `project_context`,
 //! `skills` and `cwd`, each wrapped in a tag of its own name — which is the form the transcript
-//! stores (`SystemMessage.sections`) and diffs ([`diff_system_prompt_sections`]).
+//! stores (`SystemMessage.sections`) and diffs (`diff_system_prompt_sections`).
 //! [`SystemPromptBuilder::build`] is pi's `buildSystemPrompt`: the same sections rendered through
 //! `getSystemMessageText`, so the text a caller reads is the text the model is sent.
 //!
@@ -370,7 +370,7 @@ impl SystemPromptBuilder {
     /// Every output-affecting field of [`PromptInputs`] must be hashed here or a future cache
     /// would serve a stale prompt. That explicitly includes
     /// [`cyrup_resources::SkillPointer::disable_model_invocation`], which
-    /// [`super::skills_inject::emit_skills_section`] uses to drop a skill from the prompt entirely.
+    /// `super::skills_inject::emit_skills_section` uses to drop a skill from the prompt entirely.
     pub fn inputs_fingerprint(&self, inp: &PromptInputs) -> u64 {
         let mut h = rustc_hash::FxHasher::default();
         opt_str_hash(&mut h, &inp.custom_prompt);

@@ -347,7 +347,7 @@ mod tests {
     ///
     /// It empties nothing, because the premise was wrong in a way one live catalog was too small to
     /// show. A count here is a property of the COMMITTED file under `providers/catalog/`, not of
-    /// the endpoint: `gen-catalogs` is run by hand, there is no CI (see `xtask`'s module docs), and
+    /// the endpoint: `gen-catalogs` is run by hand and not by CI (see `xtask`'s module docs), and
     /// the file changes only when a maintainer regenerates and reviews the diff. A launch upstream
     /// cannot turn this red. A regeneration can, and that is the moment the roster SHOULD be
     /// looked at — the refresh that closed PROV-071 moved openrouter 271 -> 393, amazon-bedrock

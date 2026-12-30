@@ -249,7 +249,7 @@ fn manifest_override_exclude_drops_matching_source() {
     let names: Vec<String> = m
         .skills
         .iter()
-        .map(|p| p.to_string_lossy().to_string())
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
         .collect();
     assert!(
         names.iter().any(|n| n.ends_with("skills/public/SKILL.md")),
@@ -284,7 +284,7 @@ fn manifest_override_force_include_and_force_exclude() {
     let names: Vec<String> = m
         .skills
         .iter()
-        .map(|p| p.to_string_lossy().to_string())
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
         .collect();
     assert!(
         names.iter().any(|n| n.ends_with("skills/b/SKILL.md")),
@@ -376,7 +376,7 @@ fn manifest_plain_dir_override_excludes_subdir() {
     let names: Vec<String> = m
         .skills
         .iter()
-        .map(|p| p.to_string_lossy().to_string())
+        .map(|p| p.to_string_lossy().replace('\\', "/"))
         .collect();
     assert!(
         names.iter().any(|n| n.ends_with("skills/public/SKILL.md")),

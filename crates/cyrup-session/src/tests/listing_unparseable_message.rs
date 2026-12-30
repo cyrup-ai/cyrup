@@ -24,10 +24,12 @@ use tempfile::TempDir;
 ///      blocks, cyrup's per-role `de_user_content` rejects the array (`message.rs:552`),
 ///   3. a legacy pre-v3 `hookMessage`-role message (`migrate.rs:29-32`), which never parses.
 fn write_session(dir: &std::path::Path, cwd: &str) -> std::path::PathBuf {
+    // As a JSON string: a Windows path has backslashes.
+    let cwd = serde_json::to_string(cwd).unwrap();
     let path = dir.join("2026-01-01T00-00-00-000Z_0193f0e1-0000-7000-8000-000000000001.jsonl");
     let lines = [
         format!(
-            r#"{{"type":"session","version":3,"id":"0193f0e1-0000-7000-8000-000000000001","timestamp":"2026-01-01T00:00:00.000Z","cwd":"{cwd}"}}"#
+            r#"{{"type":"session","version":3,"id":"0193f0e1-0000-7000-8000-000000000001","timestamp":"2026-01-01T00:00:00.000Z","cwd":{cwd}}}"#
         ),
         r#"{"type":"message","id":"aaaaaaa1","parentId":null,"timestamp":"2026-01-01T00:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"typed hello"}],"timestamp":1767225601000}}"#
             .to_string(),
@@ -110,10 +112,10 @@ fn first_message_falls_back_to_an_untyped_user_entry() {
     let dir = tmp.path().join("sessions");
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("2026-01-01T00-00-00-000Z_0193f0e1-0000-7000-8000-000000000002.jsonl");
-    let cwd_s = cwd.display().to_string();
+    let cwd_s = serde_json::to_string(&cwd.display().to_string()).unwrap();
     let lines = [
         format!(
-            r#"{{"type":"session","version":3,"id":"0193f0e1-0000-7000-8000-000000000002","timestamp":"2026-01-01T00:00:00.000Z","cwd":"{cwd_s}"}}"#
+            r#"{{"type":"session","version":3,"id":"0193f0e1-0000-7000-8000-000000000002","timestamp":"2026-01-01T00:00:00.000Z","cwd":{cwd_s}}}"#
         ),
         r#"{"type":"message","id":"bbbbbbb1","parentId":null,"timestamp":"2026-01-01T00:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"only untyped"},{"type":"videoRef","url":"file:///clip.mp4"}],"timestamp":1767225601000}}"#
             .to_string(),

@@ -34,4 +34,7 @@
 disallowed-methods = [
   { path = "std::env::set_var", reason = "mutating the process environment races every concurrent reader (this is why it is `unsafe` in edition 2024). Pass the value instead: `SubagentExtensionConfig::{roots, spawn_command, env_overrides}`, `RunOptions::{spawn_command, child_env}`, `RunnerOverrides`, `paths::Roots::{from_lookup, sandboxed}`, `cyrup_config::paths::cyrup_home_dir_from`, or an `env_overlay` on the child's `Command`" },
   { path = "std::env::remove_var", reason = "same as `set_var`. To prove a variable ABSENT, inject the lookup: the crate's `&dyn Fn(&str) -> Option<OsString>` seams answer `None` for an unset key, which is what `SubagentExtensionConfig::env_overrides` is for" },
+  { path = "std::fs::canonicalize", reason = "on Windows it answers `\\\\?\\C:\\…`, which git refuses and which equals no path another program reports. Use `cyrup_core::real_path::canonicalize`" },
+  { path = "std::path::Path::canonicalize", reason = "as `std::fs::canonicalize`" },
+  { path = "tokio::fs::canonicalize", reason = "as `std::fs::canonicalize`. Use `cyrup_core::real_path::canonicalize_async`" },
 ]

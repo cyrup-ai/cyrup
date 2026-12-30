@@ -925,7 +925,7 @@ fn expand_context_path(file_path: &str) -> PathBuf {
 
 /// pi `canonicalDirectory` (`:123-129`): `realpath`, else `path.resolve`.
 fn canonical_directory(dir: &Path) -> PathBuf {
-    std::fs::canonicalize(dir)
+    cyrup_core::real_path::canonicalize(dir)
         .unwrap_or_else(|_| std::path::absolute(dir).unwrap_or_else(|_| dir.to_path_buf()))
 }
 

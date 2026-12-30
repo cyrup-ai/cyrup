@@ -238,7 +238,7 @@ impl<B: Backend> App<B> {
     /// The exit clear — pi's `ProcessTerminal.stop()` program-status leg
     /// (`tui/src/terminal.ts:464-476`). Answers from the PROCESS-GLOBAL armed bit, so a status this
     /// process set is always taken back down; forgets the remembered status too, because this is a
-    /// real exit and not the suspend half (see [`App::suspend_program_status`]).
+    /// real exit and not the suspend half (see `App::suspend_program_status`).
     pub fn clear_program_status_on_exit(&mut self) {
         crate::program_status::clear_program_status_on_exit();
     }

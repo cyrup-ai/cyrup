@@ -16,7 +16,7 @@ use crate::identifier::{CodemodeIdentifier, to_codemode_identifier};
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ToolDeclaration {
     /// Tools are called as `tools.<id>(args)` where `<id>` is
-    /// [`to_codemode_identifier`](crate::identifier::to_codemode_identifier) of this name. Globals
+    /// [`to_codemode_identifier`] of this name. Globals
     /// are called as `<name>(args)`, or `<namespace>.<member>` to group them into one object.
     pub name: String,
     /// [CYRUP-DELTA] The identifier scripts call a tool by when it is not

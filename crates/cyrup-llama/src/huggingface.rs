@@ -300,7 +300,7 @@ pub async fn find_huggingface_token(env: &BTreeMap<String, String>) -> Option<St
 /// name one file, which happens whenever `HF_TOKEN_PATH` is `$HF_HOME/token` or `HF_HOME` is
 /// `$XDG_CACHE_HOME/huggingface`. Returning the list makes that effect something a test can
 /// assert, so dropping the `contains` check below turns
-/// [`crate::tests::huggingface::token_file_candidates_drop_duplicates_keeping_the_first_position`]
+/// `crate::tests::huggingface::token_file_candidates_drop_duplicates_keeping_the_first_position`
 /// red instead of passing silently.
 pub(crate) fn token_file_candidates(
     env: &BTreeMap<String, String>,

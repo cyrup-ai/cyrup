@@ -5,7 +5,7 @@
 //!
 //! pi keeps two copies of the transport: `llama-cpp-classify.ts` carries its own `post`
 //! (`:227-271`), and `classifier-shared.ts` `postClassifierRequest` serves the System One apis and
-//! `openai-decisions`. The two differ in exactly three places, which [`post_classifier_request`]
+//! `openai-decisions`. The two differ in exactly three places, which `post_classifier_request`
 //! keeps and the llama.cpp api's own `post` does not:
 //!
 //! * an absent or empty api key fails the request at once, `No API key for provider: <id>`
@@ -21,8 +21,8 @@
 //! unchanged by the move: it passes its own label.
 //!
 //! `noRetryStatuses` (`postClassifierRequest`'s sixth parameter) is carried as
-//! [`post_classifier_request`]'s `no_retry_statuses` and reaches the retry loop through
-//! [`ProviderRetry::no_retry_statuses`] (pi `retryProviderRequest`'s `noRetryStatuses` option,
+//! `post_classifier_request`'s `no_retry_statuses` and reaches the retry loop through
+//! `ProviderRetry::no_retry_statuses` (pi `retryProviderRequest`'s `noRetryStatuses` option,
 //! `utils/provider-retry.ts:7-8`, `:121` @f1b2e77f5). Only `openai-decisions` passes one
 //! (`[504]`, PROV-147); the System One apis and llama.cpp pass none.
 

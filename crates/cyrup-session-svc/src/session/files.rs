@@ -238,7 +238,10 @@ fn pi_hint_char_boundary(s: &str, max: usize) -> usize {
 /// `true` when two paths point at the same session file. Compares canonicalized paths when both
 /// resolve (handling `..`/symlinks), else falls back to a lexical compare.
 fn same_file(a: &Path, b: &Path) -> bool {
-    match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+    match (
+        cyrup_core::real_path::canonicalize(a),
+        cyrup_core::real_path::canonicalize(b),
+    ) {
         (Ok(ca), Ok(cb)) => ca == cb,
         _ => a == b,
     }

@@ -1557,9 +1557,11 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "dashmap",
+ "dunce",
  "futures-core",
  "serde",
  "serde_json",
+ "sysinfo",
  "thiserror 2.0.18",
  "tokio",
  "tokio-stream",
@@ -1851,6 +1853,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "base64 0.22.1",
+ "cyrup-config",
  "cyrup-core",
  "cyrup-ext",
  "cyrup-ext-subagents",
@@ -2105,6 +2108,7 @@ dependencies = [
  "tokio-util",
  "unicode-normalization",
  "unicode-segmentation",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

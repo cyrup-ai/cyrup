@@ -101,7 +101,7 @@ fn codemode_sandbox_factory() -> Arc<dyn cyrup_codemode_runtime::tool::SandboxFa
 ///    fan-out-authorized child that passed neither. Since SUBA-232 it builds for EVERY subagent
 ///    child (`CYRUP_SUBAGENT_CHILD=1`), whose own `bg_wait` it registers (pi
 ///    `subagent-prompt-runtime.ts:520` @ad11b7ab loads the runtime into every child). All observed
-///    by [`tests::llama_child_probe`]: its `plain` arm loads `[llama.cpp, subagent-prompt-runtime,
+///    by `tests::llama_child_probe`: its `plain` arm loads `[llama.cpp, subagent-prompt-runtime,
 ///    mcp]`, its `fanout` arm adds `subagents`, and its `structured` arm adds the
 ///    `structured_output` tool instead (EXT-101). A process that is not a subagent child attaches
 ///    this only when it carries one of the other halves' variables.

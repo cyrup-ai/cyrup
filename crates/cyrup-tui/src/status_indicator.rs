@@ -113,7 +113,7 @@ impl RetryCountdown {
 /// object — even `{}` — the frame stops going through the spinner colour function and is drawn
 /// exactly as given (`:85`; upstream documents it as "Custom frames are rendered verbatim",
 /// `core/extensions/types.ts:117`, and again at `:162`), so an extension can colour its own glyphs.
-/// [`StatusIndicator::lines_at`] reads `Option::is_some` for exactly that.
+/// `StatusIndicator::lines_at` reads `Option::is_some` for exactly that.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkingIndicator {
     frames: Vec<String>,
@@ -255,7 +255,7 @@ impl StatusIndicator {
     }
 
     /// The retry message at the band's current phase, or `None` when no backoff is counting down —
-    /// the same string [`Self::lines`] renders, for the transcript status line that mirrors it.
+    /// the same string `Self::lines` renders, for the transcript status line that mirrors it.
     pub fn retry_message(&self) -> Option<String> {
         let elapsed = self.started.map(|s| s.elapsed()).unwrap_or_default();
         self.retry.map(|r| r.message_at(elapsed))

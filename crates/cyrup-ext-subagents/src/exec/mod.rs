@@ -2669,21 +2669,14 @@ mod tests {
         use crate::runner::{AgentRunnerConfig, ExternalCliRunner};
 
         let dir = tempfile::tempdir().expect("tempdir");
-        let script = dir.path().join("echo-prompt.sh");
-        std::fs::write(&script, "#!/bin/sh\ncat\n").expect("write script");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
-                .expect("chmod");
-        }
+        let script = testsupport::write_sh_script(&dir.path().join("echo-prompt.sh"), "cat\n");
 
         let mut agent = sample_agent_config("m1", &["m2"]);
         agent.system_prompt_body = "be brief".to_string();
         agent.runner = Some(AgentRunnerConfig::ExternalCli(ExternalCliRunner {
             adapter: None,
-            command: script.display().to_string(),
-            args: Vec::new(),
+            command: script.binary.display().to_string(),
+            args: script.base_args.clone(),
             prompt_delivery_stdin: false,
             capabilities: None,
         }));
@@ -2742,20 +2735,13 @@ mod tests {
         use crate::runner::{AgentRunnerConfig, ExternalCliRunner};
 
         let dir = tempfile::tempdir().expect("tempdir");
-        let script = dir.path().join("echo-prompt.sh");
-        std::fs::write(&script, "#!/bin/sh\ncat\n").expect("write script");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
-                .expect("chmod");
-        }
+        let script = testsupport::write_sh_script(&dir.path().join("echo-prompt.sh"), "cat\n");
 
         let mut agent = sample_agent_config("m1", &[]);
         agent.runner = Some(AgentRunnerConfig::ExternalCli(ExternalCliRunner {
             adapter: None,
-            command: script.display().to_string(),
-            args: Vec::new(),
+            command: script.binary.display().to_string(),
+            args: script.base_args.clone(),
             prompt_delivery_stdin: false,
             capabilities: None,
         }));
@@ -2882,25 +2868,14 @@ mod tests {
         ];
         std::fs::write(dir.path().join("child.ndjson"), lines.join("\n") + "\n")
             .expect("write the child's output");
-        let script = dir.path().join("child.sh");
-        std::fs::write(
-            &script,
-            "#!/bin/sh\ncat \"$(dirname \"$0\")/child.ndjson\"\n",
-        )
-        .expect("write script");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
-                .expect("chmod");
-        }
+        let script = testsupport::write_sh_script(
+            &dir.path().join("child.sh"),
+            "cat \"$(dirname \"$0\")/child.ndjson\"\n",
+        );
 
         let agent = sample_agent_config("m1", &[]);
         let mut opts = base_opts(dir.path(), &["m1"]);
-        opts.spawn_command = Some(crate::spawn::SpawnCommand {
-            binary: script,
-            base_args: Vec::new(),
-        });
+        opts.spawn_command = Some(script);
         opts.include_progress = Some(true);
 
         let result = run_sync(&agent, "run the script", &opts).await;
@@ -3076,6 +3051,7 @@ mod tests {
     /// SUBA-167 — upstream `passes an explicit model and effort to a real launch`
     /// (`test/unit/claude-code-adapter.test.ts:305-323` @v0.76.1), driven through `run_sync`: the
     /// launch's model as typed becomes `--model <base> --effort <level>` at the END of the argv.
+    #[cfg(unix)]
     #[tokio::test]
     async fn run_sync_passes_a_claude_code_launch_model_and_effort_to_the_cli() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -3112,6 +3088,7 @@ mod tests {
     /// SUBA-167 — with no launch model, the agent's own `thinking:` is the level
     /// (`resolveClaudeCodeThinking(thinkingOverride, a.thinking)`, `async-execution.ts:1104`
     /// @v0.76.1), and a `subagents.defaultModel` fill on the agent never becomes `--model`.
+    #[cfg(unix)]
     #[tokio::test]
     async fn run_sync_maps_a_claude_code_agents_thinking_to_effort_and_keeps_a_default_model_out() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -3137,6 +3114,7 @@ mod tests {
     /// anything spawns. Control: the same agent with no launcher really spawns.
     ///
     /// Mutation killed: removing the backstop (the fake child runs and writes its marker).
+    #[cfg(unix)]
     #[tokio::test]
     async fn run_sync_refuses_a_launcher_agent_outside_its_runner() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -3170,6 +3148,7 @@ mod tests {
     /// SUBA-167 — an unusable request refuses the run BEFORE anything is spawned, the probes
     /// included (upstream's `AsyncStartValidationError`, `async-execution.ts:1114-1116` @v0.76.1);
     /// so does an override on a saved machine (`assertClaudeCodeOverrideIsLocal`, `:893-896`).
+    #[cfg(unix)]
     #[tokio::test]
     async fn run_sync_refuses_an_unusable_claude_code_override_before_anything_spawns() {
         let dir = tempfile::tempdir().expect("tempdir");

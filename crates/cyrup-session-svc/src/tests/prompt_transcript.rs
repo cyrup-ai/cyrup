@@ -130,7 +130,14 @@ async fn a_prompt_pi_wrote_is_replaced_not_repeated() {
         "one cwd section, not pi's and cyrup's:\n{sent}"
     );
     assert!(
-        sent.contains(&format!("<cwd>\n{}\n</cwd>", fx.cwd.display())),
+        // The prompt writes a Windows path with `/`, as pi does.
+        sent.contains(&format!(
+            "<cwd>\n{}\n</cwd>",
+            fx.cwd
+                .display()
+                .to_string()
+                .replace(std::path::MAIN_SEPARATOR, "/")
+        )),
         "and it is this session's cwd, not pi's `/pi/work`:\n{sent}"
     );
     assert_eq!(

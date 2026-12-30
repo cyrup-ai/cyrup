@@ -107,6 +107,18 @@ pub(crate) fn key_event(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::NONE)
 }
 
+/// The key that undoes on this system: `tui.editor.undo` is another key on Windows and under WSL.
+pub(crate) fn undo_key() -> KeyEvent {
+    let platform = crate::KeybindingPlatform::current();
+    if platform.win32 {
+        KeyEvent::new(KeyCode::Char('z'), KeyModifiers::CONTROL)
+    } else if platform.windows_keybindings {
+        KeyEvent::new(KeyCode::Char('z'), KeyModifiers::ALT)
+    } else {
+        KeyEvent::new(KeyCode::Char('-'), KeyModifiers::CONTROL)
+    }
+}
+
 /// `Ctrl` + `code` as an [`InputEvent`].
 pub(crate) fn ctrl(code: KeyCode) -> InputEvent {
     InputEvent::Key(KeyEvent::new(code, KeyModifiers::CONTROL))

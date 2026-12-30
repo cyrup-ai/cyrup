@@ -20,6 +20,28 @@ use cyrup_core::{CancelToken, ModelId};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
+/// Write `body` as a shell script at `path`, and the program and arguments that run it. Windows
+/// cannot start a script by its first line, so there `sh` gets it as an argument.
+pub(crate) fn write_sh_script(path: &std::path::Path, body: &str) -> crate::spawn::SpawnCommand {
+    std::fs::write(path, format!("#!/bin/sh\n{body}")).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        crate::spawn::SpawnCommand {
+            binary: path.to_path_buf(),
+            base_args: Vec::new(),
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        crate::spawn::SpawnCommand {
+            binary: std::path::PathBuf::from("sh"),
+            base_args: vec![path.to_string_lossy().replace('\\', "/")],
+        }
+    }
+}
+
 pub(crate) fn sample_agent_config(model: &str, fallback: &[&str]) -> AgentConfig {
     AgentConfig {
         launcher: None,
@@ -272,6 +294,7 @@ pub(crate) fn write_mcp_fixture(
 /// followed by every token AFTER `--no-chrome` — the override tail and nothing else (the fixed
 /// argv carries `{"mcpServers":{}}`, which a shell cannot safely re-embed in JSON). It touches
 /// `marker` on ANY invocation, probes included, so a test can prove nothing ran at all.
+#[cfg(unix)]
 pub(crate) fn write_fake_claude(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
     use std::os::unix::fs::PermissionsExt as _;
     let script = dir.join("fake-claude.sh");

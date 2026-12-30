@@ -759,7 +759,7 @@ mod tests {
     #[test]
     fn shared_session_dir_filters_locals_and_lists_globals_flat_like_pi() {
         let tmp = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        let root = cyrup_core::real_path::canonicalize(tmp.path()).unwrap();
         let shared = root.join("shared-sessions");
         let here = root.join("project-here");
         let other = root.join("project-other");
@@ -819,7 +819,7 @@ mod tests {
     #[test]
     fn default_session_dir_walks_projects_and_never_filters() {
         let tmp = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(tmp.path()).unwrap();
+        let root = cyrup_core::real_path::canonicalize(tmp.path()).unwrap();
         let agent_dir = root.join("agent");
         let here = root.join("project-here");
         let other = root.join("project-other");
@@ -851,8 +851,8 @@ mod tests {
     /// One session file: a v3 header line, which is all the listing scanner needs.
     fn write_session(dir: &std::path::Path, id: &str, cwd: &std::path::Path) {
         let line = format!(
-            "{{\"type\":\"session\",\"version\":3,\"id\":\"{id}\",\"timestamp\":\"2026-01-01T00:00:00.000Z\",\"cwd\":\"{}\"}}\n",
-            cwd.to_string_lossy()
+            "{{\"type\":\"session\",\"version\":3,\"id\":\"{id}\",\"timestamp\":\"2026-01-01T00:00:00.000Z\",\"cwd\":{}}}\n",
+            serde_json::to_string(&cwd.to_string_lossy()).unwrap()
         );
         std::fs::write(
             dir.join(format!("2026-01-01T00-00-00-000Z_{id}.jsonl")),

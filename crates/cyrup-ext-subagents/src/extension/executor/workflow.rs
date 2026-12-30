@@ -2438,6 +2438,12 @@ mod tests {
         );
     }
 
+    /// Writes `out` to stdout and `err` to stderr, both without a line end.
+    #[cfg(unix)]
+    const BOTH_STREAMS: &str = "printf 'out'; printf 'err' >&2";
+    #[cfg(windows)]
+    const BOTH_STREAMS: &str = "<nul set /p =out& <nul 1>&2 set /p =err& exit 0";
+
     /// The happy path, end to end through the real runner: a passing command settles `passed`, and
     /// its capture lands at the DEFAULT destination this host minted — under the workflow's own
     /// run directory, not under the request cwd, because the script named no `output` and the
@@ -2449,16 +2455,12 @@ mod tests {
         let run_dir = dir.path().join("wf");
         std::fs::create_dir_all(&cwd).expect("cwd");
         std::fs::create_dir_all(&run_dir).expect("run dir");
-        let host = host_granting(
-            cwd.clone(),
-            run_dir.clone(),
-            &[("gate", "printf 'out'; printf 'err' >&2")],
-        );
+        let host = host_granting(cwd.clone(), run_dir.clone(), &[("gate", BOTH_STREAMS)]);
 
         let result = host
             .host_command(
                 "gate",
-                host_params("printf 'out'; printf 'err' >&2", 30_000, None),
+                host_params(BOTH_STREAMS, 30_000, None),
                 CancelToken::new(),
             )
             .await
@@ -2721,6 +2723,7 @@ mod managed_workflow_worktree_tests {
     }
 
     /// A scripted child that appends its own working directory to `record` and settles cleanly.
+    #[cfg(unix)]
     fn write_cwd_recording_child(dir: &std::path::Path, record: &std::path::Path) -> PathBuf {
         let script = dir.join("cwd-recording-child.sh");
         std::fs::write(
@@ -2857,6 +2860,7 @@ exit 0\n",
     /// **Gutting mutation this fails on:** delete the `admit` override. Both children then launch
     /// against the dirty repository, the record file appears, and the `recorded` assertion fires —
     /// which is `SUBA-149`'s own failure mode with the loud half removed.
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_dirty_source_fails_the_whole_batch_before_any_child_launches() {
         let repo = make_repo();
@@ -2933,6 +2937,7 @@ return await runs.all([
     ///
     /// **Gutting mutation this fails on:** delete the `admit` override. `plain` then launches and
     /// the `record.exists()` assertion fires.
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn one_childs_dirty_source_stops_a_sibling_that_wanted_no_isolation() {
         let repo = make_repo();
@@ -3002,6 +3007,7 @@ return await runs.all([
     /// `ForegroundRunRequest` (replace it with `WorktreeRequest::Shared`), which is the pre-fix
     /// behaviour. The child's recorded `pwd` becomes the workflow's shared cwd and both asserts
     /// fire.
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_workflow_child_with_worktree_true_runs_in_a_managed_worktree() {
         let repo = make_repo();
@@ -3033,20 +3039,17 @@ return await runs.all([
         let recorded = std::fs::read_to_string(&record).expect("the child recorded its cwd");
         let child_cwd = PathBuf::from(recorded.trim());
         assert!(
+            // By the real path too: the worktree is gone by now, so its own path cannot be resolved,
+            // and macOS's temp directory is behind a link.
             child_cwd.starts_with(base.path())
-                || child_cwd.canonicalize().is_ok_and(
-                    |real| real.starts_with(base.path().canonicalize().unwrap_or_default())
-                ),
+                || child_cwd.starts_with(cyrup_core::real_path::canonicalize(base.path()).unwrap()),
             "the child must run under the managed worktree base dir {}, not {}",
             base.path().display(),
             child_cwd.display()
         );
         assert_ne!(
-            child_cwd
-                .canonicalize()
-                .unwrap_or_else(|_| child_cwd.clone()),
-            repo.path()
-                .canonicalize()
+            cyrup_core::real_path::canonicalize(&child_cwd).unwrap_or_else(|_| child_cwd.clone()),
+            cyrup_core::real_path::canonicalize(repo.path())
                 .unwrap_or_else(|_| repo.path().to_path_buf()),
             "the child must NOT share the workflow's working directory"
         );
@@ -3054,6 +3057,7 @@ return await runs.all([
 
     /// THE CONTROL: a workflow child WITHOUT `worktree: true` still runs in the workflow's shared
     /// cwd and allocates nothing.
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_workflow_child_without_worktree_stays_in_the_shared_cwd() {
         let repo = make_repo();
@@ -3083,11 +3087,8 @@ return await runs.all([
         let recorded = std::fs::read_to_string(&record).expect("the child recorded its cwd");
         let child_cwd = PathBuf::from(recorded.trim());
         assert_eq!(
-            child_cwd
-                .canonicalize()
-                .unwrap_or_else(|_| child_cwd.clone()),
-            repo.path()
-                .canonicalize()
+            cyrup_core::real_path::canonicalize(&child_cwd).unwrap_or_else(|_| child_cwd.clone()),
+            cyrup_core::real_path::canonicalize(repo.path())
                 .unwrap_or_else(|_| repo.path().to_path_buf()),
             "a child that did not ask for isolation runs where the workflow does"
         );

@@ -43,7 +43,7 @@ impl WarningSink {
     /// because pi's `ctx.ui.notify` is only reachable through a live context. Cyrup splits those:
     /// "is a host backend attached at all" is `host_services.get()`, which is the direct analog of
     /// pi's `runtimeContext != null` and is what is checked here. The `hasUI` half is NOT
-    /// re-imposed: cyrup's [`HostServices::notify`] is already a fire-and-forget effect whose
+    /// re-imposed: cyrup's `HostServices::notify` is already a fire-and-forget effect whose
     /// default implementation is a no-op and whose live implementation routes to whatever sink the
     /// active mode installed, so a headless host drops it on its own — and re-adding the check
     /// would suppress the warning in modes (e.g. RPC) that DO surface notifications.

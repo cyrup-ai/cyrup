@@ -70,7 +70,7 @@ fn print_mode_still_reports_a_broken_models_json_on_stderr() {
 fn open_pty() -> (OwnedFd, OwnedFd) {
     let mut controller: libc::c_int = -1;
     let mut terminal: libc::c_int = -1;
-    let size = libc::winsize {
+    let mut size = libc::winsize {
         ws_row: 40,
         ws_col: 120,
         ws_xpixel: 0,
@@ -84,8 +84,9 @@ fn open_pty() -> (OwnedFd, OwnedFd) {
             &raw mut controller,
             &raw mut terminal,
             std::ptr::null_mut(),
-            std::ptr::null(),
-            &raw const size,
+            // Apple's `openpty` takes these two as `*mut`, and Linux's as `*const`.
+            std::ptr::null_mut(),
+            &raw mut size,
         )
     };
     assert_eq!(rc, 0, "openpty: {}", std::io::Error::last_os_error());

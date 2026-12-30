@@ -572,7 +572,7 @@ mod tests {
         );
         assert_eq!(
             normalize_path_with_home("~/team-skills", Some(home)),
-            "/tmp/home-fixture/team-skills"
+            home.join("team-skills").to_string_lossy()
         );
     }
 
@@ -633,6 +633,11 @@ mod tests {
         }
     }
 
+    /// `/x` as an absolute path, which on Windows takes a drive: the current one, as node does.
+    fn on_this_drive(path: &str) -> PathBuf {
+        std::path::absolute(path).unwrap_or_else(|_| PathBuf::from(path))
+    }
+
     /// `resolvePath` (paths.ts:81-85) is `normalizePath` PLUS the base-relative join, which is what
     /// `getPackageIdentity`'s `local:` arm depends on (package-manager.ts:1686-1687).
     #[test]
@@ -640,11 +645,11 @@ mod tests {
         let home = Path::new("/tmp/home-fixture");
         assert_eq!(
             resolve_path_from_base_with_home("./pack", Path::new("/proj/.cyrup"), Some(home)),
-            PathBuf::from("/proj/.cyrup/pack")
+            on_this_drive("/proj/.cyrup/pack")
         );
         assert_eq!(
             resolve_path_from_base_with_home("pack", Path::new("/home/u/.cyrup/agent"), Some(home)),
-            PathBuf::from("/home/u/.cyrup/agent/pack")
+            on_this_drive("/home/u/.cyrup/agent/pack")
         );
     }
 
@@ -654,15 +659,15 @@ mod tests {
         let base = Path::new("/proj/.cyrup");
         assert_eq!(
             resolve_path_from_base_with_home("/abs/pack", base, Some(home)),
-            PathBuf::from("/abs/pack")
+            on_this_drive("/abs/pack")
         );
         assert_eq!(
             resolve_path_from_base_with_home("~/pack", base, Some(home)),
-            PathBuf::from("/tmp/home-fixture/pack")
+            on_this_drive("/tmp/home-fixture/pack")
         );
         assert_eq!(
             resolve_path_from_base_with_home("file:///abs/pack", base, Some(home)),
-            PathBuf::from("/abs/pack")
+            on_this_drive("/abs/pack")
         );
     }
 
@@ -675,12 +680,13 @@ mod tests {
             ("../pack", "/proj/pack"),
             ("./a/./b/../c", "/proj/.cyrup/a/c"),
             ("../../../../pack", "/pack"),
-            ("/a/../..", "/"),
+            // Not a one-letter name, which is a drive in Git Bash on Windows.
+            ("/abc/../..", "/"),
             ("  ./spaced  ", "/proj/.cyrup/spaced"),
         ] {
             assert_eq!(
                 resolve_path_from_base_with_home(input, base, None),
-                PathBuf::from(expected),
+                on_this_drive(expected),
                 "{input}"
             );
         }

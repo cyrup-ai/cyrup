@@ -736,15 +736,9 @@ fn resolve_agent_markdown_path(dir: Option<&Path>, agent_name: Option<&str>) -> 
     let dir = dir?;
     let name = agent_name.filter(|n| !n.is_empty())?;
 
-    let root = common::lexical_normalize(&dir.display().to_string());
-    let leaf = format!("{name}.md");
-    let candidate = if leaf.starts_with('/') {
-        common::lexical_normalize(&leaf)
-    } else {
-        common::lexical_normalize(&common::join_paths(&root, &leaf))
-    };
-    let prefix = format!("{}/", root.trim_end_matches('/'));
-    if candidate.starts_with(&prefix) {
+    let root = common::resolve_against("", &dir.display().to_string(), cfg!(windows));
+    let candidate = common::resolve_against(&format!("{name}.md"), &root, cfg!(windows));
+    if candidate != root && common::is_path_within_directory(&candidate, &root) {
         Some(PathBuf::from(candidate))
     } else {
         None

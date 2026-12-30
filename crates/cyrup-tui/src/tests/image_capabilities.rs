@@ -97,7 +97,9 @@ fn known_no_image_terminals_and_conservative_default() {
     assert!(!jb.hyperlinks);
 
     // Unknown terminal: conservative — no images, OSC-8 off, truecolor only if COLORTERM hinted it.
-    let unknown = detect_capabilities_from(env_of(&[("TERM", "xterm-256color")]), false);
+    // A Windows console is known to show truecolor, so this asks as another platform.
+    let unknown =
+        detect_capabilities_on_platform(env_of(&[("TERM", "xterm-256color")]), false, false);
     assert_eq!(unknown.images, None);
     assert!(
         !unknown.hyperlinks,
