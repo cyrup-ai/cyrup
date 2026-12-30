@@ -51,6 +51,7 @@ use crate::HeaderMap;
 use crate::error::ProviderError;
 use crate::utils::error_body::normalize_error_body;
 use crate::utils::provider_retry::{ProviderRetry, is_retryable_provider_error, retry_delay_ms};
+use crate::utils::simple_options::MIN_ANSWER_TOKENS;
 use bytes::Bytes;
 use cyrup_core::CancelToken;
 
@@ -393,6 +394,60 @@ async fn read_error_body(resp: reqwest::Response) -> String {
     normalize_error_body(&resp.text().await.unwrap_or_default())
 }
 
+/// The shortest answer limit worth asking again for, and the least a thinking budget may be.
+const MIN_AFFORDABLE_TOKENS: u64 = 1024;
+
+/// Lower `body`'s answer limit to what the account can pay for, when a 402 says how much that is.
+/// Answers whether the request changed and is worth sending again (`PROV-169`).
+///
+/// `[CYRUP-DELTA]` — OpenRouter reserves the price of the WHOLE allowed answer before it starts, and
+/// a request allows the model's maximum (`PROV-069`). An account with enough for a normal answer is
+/// then refused with `You requested up to 128000 tokens, but can only afford 26027`. pi returns that
+/// error; the same request with the smaller limit is answered.
+///
+/// A twentieth is held back because the prompt is priced again on the second attempt. A thinking
+/// budget must stay under the limit, so it shrinks with it and leaves room for the answer itself.
+fn fit_to_balance(body: &mut serde_json::Value, message: &str) -> bool {
+    let Some(affordable) = affordable_tokens(message) else {
+        return false;
+    };
+    let limit = affordable - affordable / 20;
+    let Some(field) = ["max_tokens", "max_completion_tokens", "max_output_tokens"]
+        .into_iter()
+        .find(|field| {
+            body.get(field)
+                .and_then(serde_json::Value::as_u64)
+                .is_some()
+        })
+    else {
+        return false;
+    };
+    if limit < MIN_AFFORDABLE_TOKENS || body[field].as_u64().is_none_or(|asked| asked <= limit) {
+        return false;
+    }
+    for budget in ["/thinking/budget_tokens", "/reasoning/max_tokens"] {
+        let Some(budget) = body.pointer_mut(budget) else {
+            continue;
+        };
+        let room = limit - MIN_ANSWER_TOKENS.min(limit);
+        if budget.as_u64().is_some_and(|asked| asked > room) {
+            if room < MIN_AFFORDABLE_TOKENS {
+                return false;
+            }
+            *budget = room.into();
+        }
+    }
+    body[field] = limit.into();
+    true
+}
+
+/// The `N` of `can only afford N`.
+fn affordable_tokens(message: &str) -> Option<u64> {
+    let (_, rest) = message.split_once("can only afford ")?;
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    digits.parse().ok()
+}
+
 /// Open the request and return a cancel-aware stream of decoded SSE frames.
 ///
 /// Errors before the stream opens (transport failure, non-2xx HTTP, cancellation during connect)
@@ -407,9 +462,12 @@ async fn read_error_body(resp: reqwest::Response) -> String {
 ///
 /// Neither this nor Pi retries a stream that fails *after* the head: at that point tokens have
 /// already been delivered to the caller.
+///
+/// One refusal is answered rather than returned, once and outside that budget: a prepaid balance too
+/// small for the answer length the request allows (`fit_to_balance`).
 pub async fn open_sse(
     client: &reqwest::Client,
-    req: SseRequest,
+    mut req: SseRequest,
     cancel: CancelToken,
     on_request: Option<OnRequest>,
     on_response: Option<OnResponse>,
@@ -421,6 +479,7 @@ pub async fn open_sse(
 
     let max_retries = retry.max_retries;
     let mut retries_remaining = max_retries;
+    let mut fitted_to_balance = false;
     let resp = loop {
         let attempt = send_once(client, &req, &cancel).await;
 
@@ -454,14 +513,24 @@ pub async fn open_sse(
                 // (see `ProviderRetry::no_retry_statuses`), so this is the shared policy kept in
                 // one shape rather than a live branch here.
                 if retries_remaining == 0 || !retryable || retry.refuses_status(Some(code)) {
+                    let headers = resp.headers().clone();
+                    let message = read_error_body(resp).await;
+                    if code == 402
+                        && !fitted_to_balance
+                        && let Some(body) = req.body.as_mut()
+                        && fit_to_balance(body, &message)
+                    {
+                        fitted_to_balance = true;
+                        continue;
+                    }
                     // Terminal: observe the response that is actually returned, then surface its
                     // (bounded) body.
                     if let Some(cb) = &on_response {
-                        cb(code, resp.headers());
+                        cb(code, &headers);
                     }
                     return Err(ProviderError::Http {
                         status: code,
-                        message: read_error_body(resp).await,
+                        message,
                     });
                 }
                 // Headers must be cloned before the body is consumed.
@@ -1329,5 +1398,138 @@ mod tests {
             .collect()
             .await;
         assert!(frames.is_empty(), "expected no frames, got {frames:?}");
+    }
+
+    // ------------------------------------------------------------ PROV-169 (prepaid balance) ---
+
+    const CAN_AFFORD: &str = r#"{"error":{"message":"This request requires more credits, or fewer max_tokens. You requested up to 128000 tokens, but can only afford 26027. To increase, visit https://openrouter.ai/settings/credits","code":402}}"#;
+
+    /// Answer each connection with the next of `script`, returning the JSON bodies received.
+    async fn spawn_recording_server(
+        script: Vec<(&'static str, &'static str)>,
+    ) -> (String, tokio::task::JoinHandle<Vec<serde_json::Value>>) {
+        let listener = TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind loopback");
+        let addr = listener.local_addr().expect("local addr");
+        let handle = tokio::spawn(async move {
+            let mut bodies = Vec::new();
+            for (status_line, answer) in script {
+                let (mut sock, _) = listener.accept().await.expect("accept");
+                let mut raw = Vec::new();
+                let body = loop {
+                    let mut chunk = [0u8; 2048];
+                    let read = sock.read(&mut chunk).await.expect("read");
+                    assert_ne!(read, 0, "the request ended early");
+                    raw.extend_from_slice(&chunk[..read]);
+                    let text = String::from_utf8_lossy(&raw);
+                    if let Some((_, body)) = text.split_once("\r\n\r\n")
+                        && let Ok(body) = serde_json::from_str(body)
+                    {
+                        break body;
+                    }
+                };
+                bodies.push(body);
+                let reply = format!(
+                    "{status_line}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{answer}",
+                    answer.len()
+                );
+                let _ = sock.write_all(reply.as_bytes()).await;
+                let _ = sock.flush().await;
+            }
+            bodies
+        });
+        (format!("http://{addr}/v1/stream"), handle)
+    }
+
+    async fn post(url: &str, body: serde_json::Value) -> Result<FrameStream, ProviderError> {
+        let client = build_client_with_proxy(None, Some(5_000)).expect("client");
+        open_sse(
+            &client,
+            SseRequest::post_json(url, body),
+            CancelToken::new(),
+            None,
+            None,
+            ProviderRetry::NONE,
+        )
+        .await
+    }
+
+    #[tokio::test]
+    async fn a_balance_too_small_for_the_limit_is_asked_again_within_it() {
+        let (url, server) = spawn_recording_server(vec![
+            ("HTTP/1.1 402 Payment Required", CAN_AFFORD),
+            ("HTTP/1.1 200 OK", "data: hello\n\n"),
+        ])
+        .await;
+        let body = serde_json::json!({"model": "m", "max_tokens": 128_000});
+        let frames: Vec<_> = post(&url, body).await.expect("answered").collect().await;
+        assert_eq!(frames.len(), 1);
+        let asked = server.await.expect("server");
+        assert_eq!(
+            asked,
+            [
+                serde_json::json!({"model": "m", "max_tokens": 128_000}),
+                serde_json::json!({"model": "m", "max_tokens": 24_726}),
+            ]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_second_refusal_is_returned_not_retried() {
+        let (url, server) = spawn_recording_server(vec![
+            ("HTTP/1.1 402 Payment Required", CAN_AFFORD),
+            (
+                "HTTP/1.1 402 Payment Required",
+                "but can only afford 9000 now",
+            ),
+        ])
+        .await;
+        let body = serde_json::json!({"max_completion_tokens": 128_000});
+        let err = expect_err(post(&url, body).await, "402");
+        assert_eq!(err.to_string(), "http 402: but can only afford 9000 now");
+        assert_eq!(server.await.expect("server").len(), 2);
+    }
+
+    #[test]
+    fn a_thinking_budget_shrinks_with_the_limit() {
+        let mut body = serde_json::json!({
+            "max_tokens": 128_000,
+            "thinking": {"type": "enabled", "budget_tokens": 64_000},
+        });
+        assert!(fit_to_balance(&mut body, "can only afford 10000."));
+        assert_eq!(body["max_tokens"], 9_500);
+        assert_eq!(body["thinking"]["budget_tokens"], 9_500 - 1_024);
+    }
+
+    #[test]
+    fn a_request_that_cannot_be_made_to_fit_is_left_alone() {
+        let thinking = serde_json::json!({
+            "max_tokens": 128_000,
+            "thinking": {"type": "enabled", "budget_tokens": 64_000},
+        });
+        for (body, message) in [
+            // Too little for any useful answer, or for thinking and an answer.
+            (
+                serde_json::json!({"max_tokens": 128_000}),
+                "can only afford 40",
+            ),
+            (thinking, "can only afford 1500"),
+            // Nothing to lower: the limit already fits, or none was sent.
+            (
+                serde_json::json!({"max_tokens": 500}),
+                "can only afford 26027",
+            ),
+            (serde_json::json!({"model": "m"}), "can only afford 26027"),
+            // A refusal that names no amount.
+            (
+                serde_json::json!({"max_tokens": 128_000}),
+                "Insufficient credits",
+            ),
+        ] {
+            let mut changed = body.clone();
+            assert!(!fit_to_balance(&mut changed, message), "{message}: {body}");
+            assert_eq!(changed, body);
+        }
     }
 }
