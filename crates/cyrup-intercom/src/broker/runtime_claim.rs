@@ -149,10 +149,8 @@ enum PidProbe {
 /// partition the session graph: exactly the split-brain this whole module exists to prevent.
 ///
 /// So the non-Unix arm takes the same limb a live-but-unsignalable pid takes — upstream re-throws
-/// every outcome that is not `ESRCH` (`:18`), and "no probe exists" is certainly not `ESRCH`. This
-/// matches the sibling `check_pid_liveness` in
-/// `cyrup-ext-subagents/src/background/reconcile.rs`, which reports `Liveness::Unknown` rather than
-/// `Dead` on non-Unix for the same reason. The cost is that a pid file left by a SIGKILLed Windows
+/// every outcome that is not `ESRCH` (`:18`), and "no probe exists" is certainly not `ESRCH`.
+/// The cost is that a pid file left by a SIGKILLed Windows
 /// broker wedges intercom until it is deleted; the error text says so. A loud, one-command wedge is
 /// the correct trade against a silent fabric split.
 fn probe_pid(pid: i32) -> PidProbe {
