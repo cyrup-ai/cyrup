@@ -48,6 +48,8 @@ pub struct HarnessHost {
     factory: Arc<SessionFactory>,
     root: SessionsRoot,
     builds: AtomicUsize,
+    /// The names of the MCP servers that each build was asked for.
+    servers: Mutex<Vec<Vec<String>>>,
     /// `(nth build, reason)` for every `session_shutdown` any built runtime emitted.
     shutdowns: Arc<Mutex<Vec<(usize, String)>>>,
     /// The same for every `session_start`.
@@ -61,6 +63,11 @@ impl HarnessHost {
     /// host is the only seam between the manager and the factory.
     pub fn builds(&self) -> usize {
         self.builds.load(Ordering::SeqCst)
+    }
+
+    /// The names of the MCP servers that each build was asked for, in the order of the builds.
+    pub fn servers(&self) -> Vec<Vec<String>> {
+        self.servers.lock().unwrap().clone()
     }
 
     /// Every `session_shutdown{reason}` observed so far, tagged with the runtime that emitted it.
@@ -87,6 +94,11 @@ impl AcpHost for HarnessHost {
     ) -> BoxFuture<'a, Result<Arc<AgentSessionRuntime>, AcpError>> {
         Box::pin(async move {
             let nth = self.builds.fetch_add(1, Ordering::SeqCst);
+            let names = req.mcp_servers.iter().filter_map(|server| match server {
+                cyrup_acp::McpServer::Stdio(stdio) => Some(stdio.name.clone()),
+                _ => None,
+            });
+            self.servers.lock().unwrap().push(names.collect());
             // `BinaryAcpHost::build_runtime` verbatim (`crates/cyrup/src/acp_host.rs:100-108`):
             // unannounced, at the cwd the CLIENT named, not the factory's base cwd.
             let runtime = AgentSessionRuntime::create_unannounced_at(
@@ -242,6 +254,7 @@ impl Harness {
             // and `session/load` look in a directory nothing writes to.
             root: SessionsRoot(agent_dir.path().join("sessions")),
             builds: AtomicUsize::new(0),
+            servers: Mutex::new(Vec::new()),
             shutdowns: Arc::new(Mutex::new(Vec::new())),
             starts: Arc::new(Mutex::new(Vec::new())),
         });

@@ -1064,6 +1064,11 @@ pub struct ServerEntry {
         skip_serializing_if = "Option::is_none"
     )]
     pub literal_env: Option<bool>,
+    /// [`Self::args`], [`Self::env`] and [`Self::headers`] are used **verbatim**: no `!` command and
+    /// no interpolation. Set for a server that the host gave a session ([`McpDirs::with_host_servers`]):
+    /// its values are values, not a user's configuration. Never read from or written to a file.
+    #[serde(skip)]
+    pub literal: bool,
     /// Protocol-revision negotiation. `undefined` and `"legacy"` are **byte-identical** on the
     /// wire — both send no `versionNegotiation` — and any other value throws
     /// `` `Invalid MCP protocolVersion: ${…}` `` at connect time.
@@ -3057,6 +3062,7 @@ pub fn merge_entry(base: Option<&ServerEntry>, over: &ServerEntry) -> ServerEntr
         http_transport,
         plugin_data_dir,
         literal_env,
+        literal,
         protocol_version,
         disabled,
     } = over;
@@ -3096,6 +3102,7 @@ pub fn merge_entry(base: Option<&ServerEntry>, over: &ServerEntry) -> ServerEntr
         http_transport: http_transport.or(base_entry.http_transport),
         plugin_data_dir: plugin_data_dir.clone().or(base_entry.plugin_data_dir),
         literal_env: literal_env.or(base_entry.literal_env),
+        literal: *literal || base_entry.literal,
         protocol_version: protocol_version.clone().or(base_entry.protocol_version),
         disabled: disabled.or(base_entry.disabled),
     }
@@ -4252,8 +4259,33 @@ impl ConfigContext {
     ///    [`LoadedConfig::project_servers`] for the five routes. It is collected here and nowhere
     ///    else, because only the loader knows which file a surviving definition came from; by the
     ///    time the merge is done that information is gone.
+    ///
+    /// The host's servers ([`McpDirs::with_host_servers`]) go on top of what the files say, and are
+    /// no project servers: the host answers for them, not the checkout.
     #[must_use]
     pub fn load(&self) -> LoadedConfig {
+        let mut loaded = if self.dirs.reads_files() {
+            self.load_files()
+        } else {
+            LoadedConfig {
+                config: McpConfig::default(),
+                diagnostics: Vec::new(),
+                project_servers: IndexMap::new(),
+                project_server_policy: ProjectServerPolicy::default(),
+            }
+        };
+        for (name, entry) in self.dirs.host_servers() {
+            let _ = loaded.project_servers.shift_remove(name);
+            let _ = loaded
+                .config
+                .mcp_servers
+                .insert(name.clone(), entry.clone());
+        }
+        loaded
+    }
+
+    /// What the files say.
+    fn load_files(&self) -> LoadedConfig {
         let mut diagnostics = Vec::new();
         let mut project_servers: IndexMap<String, ProjectServerSource> = IndexMap::new();
         let mut project_server_policy = ProjectServerPolicy::Ask;
@@ -6670,6 +6702,41 @@ mod tests {
         loaded
             .project_servers
             .retain(|name, _| loaded.config.mcp_servers.contains_key(name));
+        assert!(loaded.project_servers.is_empty());
+    }
+
+    /// The host's servers are in every load. One takes the place of a server of the same name, whole,
+    /// and is then no project server that the user is asked about. Without files they are all.
+    #[test]
+    fn the_hosts_servers_go_on_top_of_the_files_or_stand_alone() {
+        let fixture = Fixture::new();
+        fixture.write(
+            &fixture.project_path(),
+            r#"{"mcpServers":{"both":{"command":"project","args":["x"]},"theirs":{"command":"p"}}}"#,
+        );
+        let sent = ServerEntry {
+            command: Some("host".into()),
+            literal: true,
+            ..ServerEntry::default()
+        };
+        let host = IndexMap::from([("both".to_string(), sent.clone())]);
+
+        let mut ctx = fixture.context();
+        ctx.dirs = ctx.dirs.with_host_servers(host);
+        let loaded = ctx.load();
+        assert_eq!(loaded.config.mcp_servers.get("both"), Some(&sent));
+        assert!(loaded.config.mcp_servers.contains_key("theirs"));
+        assert_eq!(
+            loaded.project_servers.keys().collect::<Vec<_>>(),
+            ["theirs"]
+        );
+
+        ctx.dirs = ctx.dirs.without_files();
+        let loaded = ctx.load();
+        assert_eq!(
+            loaded.config.mcp_servers.keys().collect::<Vec<_>>(),
+            ["both"]
+        );
         assert!(loaded.project_servers.is_empty());
     }
 

@@ -5182,7 +5182,13 @@ impl ConnectionBuilder {
             .args
             .iter()
             .flatten()
-            .map(|arg| crate::credentials::interpolate_env_vars(arg, &self.env))
+            .map(|arg| {
+                if entry.literal {
+                    arg.clone()
+                } else {
+                    crate::credentials::interpolate_env_vars(arg, &self.env)
+                }
+            })
             .collect();
 
         // Step 3 — MCP-103, NOT PORTED. Upstream:

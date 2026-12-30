@@ -78,6 +78,7 @@
 //! **What it costs.** One `read_dir` of the root per listing, and a session buried two levels down
 //! is still invisible. Nothing in cyrup's layout writes one.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
@@ -85,7 +86,7 @@ use std::time::SystemTime;
 use agent_client_protocol::v1::schema::{
     CloseSessionRequest, CloseSessionResponse, ContentBlock, ContentChunk, DeleteSessionRequest,
     DeleteSessionResponse, ListSessionsRequest, ListSessionsResponse, LoadSessionRequest,
-    LoadSessionResponse, Meta, NewSessionRequest, NewSessionResponse, PromptRequest,
+    LoadSessionResponse, McpServer, Meta, NewSessionRequest, NewSessionResponse, PromptRequest,
     PromptResponse, ResumeSessionRequest, ResumeSessionResponse, SessionId,
     SessionInfo as AcpSessionInfo, SessionUpdate, SetSessionConfigOptionRequest,
     SetSessionConfigOptionResponse, SetSessionModeRequest, SetSessionModeResponse,
@@ -123,6 +124,8 @@ pub struct RuntimeRequest {
     /// Which session to attach to: `New` for `session/new`, `Resume(path)` for `session/load` and
     /// for the `session/prompt` restore path.
     pub target: SessionTarget,
+    /// The MCP servers that the client gave this session, besides the ones cyrup is configured with.
+    pub mcp_servers: Vec<McpServer>,
 }
 
 /// The session-building capability that lives in the `cyrup` **binary** and cannot be reached from
@@ -1384,6 +1387,9 @@ pub struct SessionManager {
     /// title); never interleaved, where the auto-title reads "no name" and then overwrites the
     /// user's. Upstream's `titleUpdateQueue` (`session.ts:428-441`) serialises the same two.
     title_lock: tokio::sync::Mutex<()>,
+    /// The MCP servers each session of this connection was last given. A `session/prompt` for a
+    /// session that is no longer live opens it again, and names no servers.
+    servers: Mutex<HashMap<SessionId, Vec<McpServer>>>,
 }
 
 /// The per-session plumbing [`SessionManager::install`] spawns and [`SessionManager::install`]
@@ -1550,6 +1556,7 @@ impl SessionManager {
             client: Arc::new(OnceLock::new()),
             bound: Mutex::new(None),
             title_lock: tokio::sync::Mutex::new(()),
+            servers: Mutex::new(HashMap::new()),
         }
     }
 
@@ -1994,10 +2001,12 @@ impl SessionManager {
         id: &SessionId,
         target: SessionTarget,
         cwd: AbsCwd,
+        mcp_servers: Vec<McpServer>,
     ) -> Result<Arc<AgentSessionRuntime>, AcpFailure> {
         let request = RuntimeRequest {
             cwd: cwd.clone(),
             target,
+            mcp_servers: mcp_servers.clone(),
         };
         let runtime = self
             .host
@@ -2012,6 +2021,7 @@ impl SessionManager {
             title_pending: false,
         })
         .await;
+        self.remember_servers(id, mcp_servers);
         self.set_last_cwd(cwd).await;
         Ok(runtime)
     }
@@ -2054,6 +2064,7 @@ impl SessionManager {
                             id,
                             SessionTarget::Resume(stored.file.path().to_path_buf()),
                             cwd,
+                            self.remembered_servers(id),
                         )
                         .await?;
                     // `ACP-300` — the build branch only, never the live short-circuit above
@@ -2142,6 +2153,7 @@ impl SessionManager {
             .build_runtime(&RuntimeRequest {
                 cwd: cwd.clone(),
                 target: SessionTarget::New,
+                mcp_servers: req.mcp_servers.clone(),
             })
             .await
             .map_err(AcpFailure::from)?;
@@ -2156,6 +2168,7 @@ impl SessionManager {
             .await
         {
             Ok(outcome) => {
+                self.remember_servers(&id, req.mcp_servers.clone());
                 self.install(LiveSession {
                     id,
                     runtime,
@@ -2294,7 +2307,9 @@ impl SessionManager {
     /// [`AcpFailure::InvalidParams`] for a non-absolute cwd (`cwd must be an absolute path: <p>`,
     /// byte-for-byte) or an unknown id, and whatever the build failure classifies as.
     pub async fn prepare_load(&self, req: &LoadSessionRequest) -> Result<LoadOutcome, AcpFailure> {
-        let (session, cwd) = self.reopen(&req.session_id, &req.cwd).await?;
+        let (session, cwd) = self
+            .reopen(&req.session_id, &req.cwd, &req.mcp_servers)
+            .await?;
         let replay = replay_updates(&session.replay_items().await, &cwd, self.features());
         // `ACP-062` / `ACP-064` — the same one-read surface `session/new` advertises, so a client
         // that reloads a session is not left with a stale mode list from the session it left.
@@ -2321,7 +2336,9 @@ impl SessionManager {
         &self,
         req: &ResumeSessionRequest,
     ) -> Result<LoadOutcome<ResumeSessionResponse>, AcpFailure> {
-        let (session, _) = self.reopen(&req.session_id, &req.cwd).await?;
+        let (session, _) = self
+            .reopen(&req.session_id, &req.cwd, &req.mcp_servers)
+            .await?;
         let (modes, options) =
             crate::config_options::session_surface(&session, self.features()).await;
         Ok(LoadOutcome {
@@ -2336,10 +2353,14 @@ impl SessionManager {
 
     /// Put the stored session `id` in the live slot, at `cwd`. The half that `session/load` and
     /// `session/resume` share; see [`SessionManager::prepare_load`].
+    ///
+    /// It always builds a runtime, also for the session that is live. So this is how an open session
+    /// goes on with another list of MCP servers: the client resumes it with the new one.
     async fn reopen(
         &self,
         id: &SessionId,
         cwd: &Path,
+        mcp_servers: &[McpServer],
     ) -> Result<(Arc<AgentSession>, AbsCwd), AcpFailure> {
         // `ACP-211` — first statement. A relative cwd performs no filesystem
         // work at all, which is what the unit's verify asserts.
@@ -2359,6 +2380,7 @@ impl SessionManager {
                     id,
                     SessionTarget::Resume(file.path().to_path_buf()),
                     cwd.clone(),
+                    mcp_servers.to_vec(),
                 )
             })
             .await?;
@@ -2460,7 +2482,28 @@ impl SessionManager {
         req: &CloseSessionRequest,
     ) -> Result<HandlerOutcome<CloseSessionResponse>, AcpFailure> {
         let _ = self.retire(&req.session_id).await;
+        self.remember_servers(&req.session_id, Vec::new());
         Ok(HandlerOutcome::plain(CloseSessionResponse::new()))
+    }
+
+    /// Note the MCP servers of `id`, for [`Self::remembered_servers`].
+    fn remember_servers(&self, id: &SessionId, servers: Vec<McpServer>) {
+        if let Ok(mut known) = self.servers.lock() {
+            if servers.is_empty() {
+                known.remove(id);
+            } else {
+                known.insert(id.clone(), servers);
+            }
+        }
+    }
+
+    /// The MCP servers that the client last gave `id`.
+    fn remembered_servers(&self, id: &SessionId) -> Vec<McpServer> {
+        self.servers
+            .lock()
+            .ok()
+            .and_then(|known| known.get(id).cloned())
+            .unwrap_or_default()
     }
 
     /// Take `id` out of the live slot, stop it, and return the path of its file. `None` when it is
@@ -2630,6 +2673,7 @@ impl SessionManager {
         // BEFORE anything touches the file. Its own `session_file()` is the authoritative path for
         // that case; `find_stored` is the fallback for a session that is merely on disk.
         let live_path = self.retire(&req.session_id).await;
+        self.remember_servers(&req.session_id, Vec::new());
 
         let file = live_path
             .and_then(|path| SessionFile::resolve(&root, &path).ok())

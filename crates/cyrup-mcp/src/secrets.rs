@@ -419,7 +419,7 @@ pub fn resolve_stdio_env(
     resolve_env(
         entry.env.as_deref(),
         server_name,
-        entry.literal_env == Some(true),
+        entry.literal || entry.literal_env == Some(true),
         base,
     )
 }
@@ -502,13 +502,14 @@ pub fn resolve_http_secrets(
     env: &EnvFn,
 ) -> McpResult<ResolvedHttpSecrets> {
     // Step 3.
-    let mut headers: Vec<(String, String)> =
+    let headers = if entry.literal {
+        entry.headers.as_deref().cloned()
+    } else {
         resolve_command_secrets_record(entry.headers.as_deref(), |key| {
             format!("MCP server \"{server_name}\" HTTP header \"{key}\"")
         })?
-        .unwrap_or_default()
-        .into_iter()
-        .collect::<Vec<(String, String)>>();
+    };
+    let mut headers: Vec<(String, String)> = headers.unwrap_or_default().into_iter().collect();
 
     // Step 4.
     let command_bearer = entry
@@ -761,6 +762,29 @@ mod tests {
             err,
             "Failed to resolve MCP server \"srv\" HTTP header \"X-Token\": command exited with code 4"
         );
+    }
+
+    #[test]
+    fn a_literal_entry_keeps_its_headers_and_env() {
+        let entry = ServerEntry {
+            literal: true,
+            env: Some(
+                [("B".to_string(), "!exit 4".to_string())]
+                    .into_iter()
+                    .collect(),
+            ),
+            ..http_entry(&[("X-Token", "!exit 4"), ("X-Var", "${HOME}")])
+        };
+        let http = resolve_http_secrets(&entry, "srv", &env_of(&[])).unwrap();
+        assert_eq!(
+            http.headers,
+            [
+                ("X-Token".to_string(), "!exit 4".to_string()),
+                ("X-Var".to_string(), "${HOME}".to_string()),
+            ]
+        );
+        let env = resolve_stdio_env(&entry, "srv", &HashMap::new()).unwrap();
+        assert_eq!(env.get("B").map(String::as_str), Some("!exit 4"));
     }
 
     #[test]

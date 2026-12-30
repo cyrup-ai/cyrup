@@ -109,6 +109,8 @@ cyrup-tool-search = { workspace = true }
 # session of every mode, so `mcp_extension_for_env` attaches unconditionally and `--no-extensions`
 # reaches it through `NativeExtension::is_ambient() -> true` rather than through the gate.
 cyrup-mcp = { workspace = true }
+# The MCP servers of one session, by name and in order, as `cyrup_mcp::config::McpConfig` has them.
+indexmap = { workspace = true }
 # The ACP front-end (gap-analysis 15, the `pi-acp` port): `AppMode::Acp`'s implementation, reached
 # from `crate::run::run_acp_dispatch`. Its `AcpHost` trait is implemented HERE
 # (`crate::acp_host::BinaryAcpHost`) rather than in the library, because `session_launch::build_factory`

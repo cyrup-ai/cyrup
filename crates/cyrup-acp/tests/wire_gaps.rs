@@ -25,6 +25,65 @@ use support::{
     updates_of, wait_for,
 };
 
+/// The MCP servers of a request reach the build of its session. An open session goes on with another
+/// list when it is resumed with one, and one that was closed by another session is opened again with
+/// the servers it had.
+#[test]
+fn a_session_keeps_the_mcp_servers_it_was_last_given() {
+    in_local_set(|| async {
+        let mut h = Harness::start(vec![faux_assistant_message(
+            vec![faux_text("hello")],
+            StopReason::Stop,
+        )])
+        .await;
+        let cwd = h.cwd.path().to_string_lossy().into_owned();
+        let server = |name: &str| json!({"name": name, "command": "x", "args": [], "env": []});
+        let mut ask = async |method: &str, params: serde_json::Value| {
+            let id = h.client.request(method, params).await;
+            let frames = h.client.drain_until(|v| is_response_to(v, id)).await;
+            let answer = frames[index_of_response(&frames, id)].clone();
+            assert!(answer.get("error").is_none(), "{method}: {answer}");
+            answer["result"].clone()
+        };
+
+        ask(
+            "initialize",
+            json!({"protocolVersion": 1, "clientCapabilities": {}}),
+        )
+        .await;
+        let new = ask(
+            "session/new",
+            json!({"cwd": cwd, "mcpServers": [server("a")]}),
+        )
+        .await;
+        let session = new["sessionId"].clone();
+        let prompt = json!({"sessionId": session, "prompt": [{"type": "text", "text": "hi"}]});
+        ask("session/prompt", prompt).await;
+        ask(
+            "session/resume",
+            json!({"sessionId": session, "cwd": cwd, "mcpServers": [server("a"), server("b")]}),
+        )
+        .await;
+        ask("session/new", json!({"cwd": cwd, "mcpServers": []})).await;
+        ask(
+            "session/set_mode",
+            json!({"sessionId": session, "modeId": "off"}),
+        )
+        .await;
+
+        let names = |list: &[&str]| list.iter().map(ToString::to_string).collect::<Vec<_>>();
+        assert_eq!(
+            h.host.servers(),
+            [
+                names(&["a"]),
+                names(&["a", "b"]),
+                names(&[]),
+                names(&["a", "b"])
+            ]
+        );
+    });
+}
+
 /// **ACP-212** — `session/load` on the ALREADY-LIVE id still rebuilds, still evicts the outgoing
 /// runtime, and still re-advertises the command menu.
 ///

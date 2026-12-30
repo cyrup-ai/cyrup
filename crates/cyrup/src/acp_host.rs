@@ -11,20 +11,99 @@
 //! gains `SessionFactory::build`'s typed errors instead, which is what
 //! `cyrup_acp::AcpFailure::classify` is written against.
 
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use cyrup_acp::{AcpError, AcpHost, AgentSessionRuntime, BoxFuture, RuntimeRequest, SessionsRoot};
+use cyrup_acp::{
+    AcpError, AcpHost, AgentSessionRuntime, BoxFuture, McpServer, Meta, RuntimeRequest,
+    SessionsRoot,
+};
 use cyrup_config::AppMode;
+use cyrup_mcp::config::{ServerEntry, StringRecord};
 use cyrup_sdk::core::CancelToken;
 use cyrup_session_svc::SessionFactory;
 
+use crate::session_launch::McpServers;
+
+/// Builds the factory of one session, for its directory and the MCP servers that the client gave it.
+pub type BuildFactory =
+    Box<dyn Fn(&Path, McpServers) -> anyhow::Result<Arc<SessionFactory>> + Send + Sync>;
+
+/// The client's MCP servers as cyrup's own entries.
+///
+/// The values are used as they are: a client sends what the server has to get, not a configuration
+/// with `${VAR}` or `!command` in it. Environment variables come on top of cyrup's own.
+///
+/// `_meta.cyrup.requestTimeoutMs` on a server is how long one of its calls may go without an answer
+/// or progress, in milliseconds. Without it that is a minute, as for any other server.
+///
+/// An SSE server is skipped, as `mcpCapabilities` says that cyrup has no SSE.
+fn mcp_servers(servers: &[McpServer]) -> McpServers {
+    let record = |pairs: Vec<(&String, &String)>| -> Option<StringRecord> {
+        (!pairs.is_empty()).then(|| {
+            pairs
+                .into_iter()
+                .map(|(name, value)| (name.clone(), value.clone()))
+                .collect()
+        })
+    };
+    let timeout = |meta: &Option<Meta>| {
+        meta.as_ref()
+            .and_then(|meta| meta.get("cyrup"))
+            .and_then(|cyrup| cyrup.get("requestTimeoutMs"))
+            .and_then(serde_json::Value::as_f64)
+    };
+    servers
+        .iter()
+        .filter_map(|server| match server {
+            McpServer::Stdio(stdio) => Some((
+                stdio.name.clone(),
+                ServerEntry {
+                    command: Some(stdio.command.to_string_lossy().into_owned()),
+                    args: Some(stdio.args.clone()),
+                    env: record(
+                        stdio
+                            .env
+                            .iter()
+                            .map(|var| (&var.name, &var.value))
+                            .collect(),
+                    ),
+                    request_timeout_ms: timeout(&stdio.meta),
+                    literal: true,
+                    ..ServerEntry::default()
+                },
+            )),
+            McpServer::Http(http) => Some((
+                http.name.clone(),
+                ServerEntry {
+                    url: Some(http.url.clone()),
+                    headers: record(
+                        http.headers
+                            .iter()
+                            .map(|header| (&header.name, &header.value))
+                            .collect(),
+                    ),
+                    request_timeout_ms: timeout(&http.meta),
+                    literal: true,
+                    ..ServerEntry::default()
+                },
+            )),
+            // Not the entry itself, whose headers can be secret.
+            _ => {
+                tracing::warn!("skipped an MCP server of a kind that cyrup does not have");
+                None
+            }
+        })
+        .collect()
+}
+
 /// The `cyrup` binary's [`AcpHost`].
 ///
-/// Holds only what building a runtime needs: the (already-constructed, cheap) factory, the sessions
+/// Holds only what building a runtime needs: how to build a factory (which is cheap), the sessions
 /// root the CLI > env > settings ladder resolved, and the cancel token the signal watcher fires.
 pub struct BinaryAcpHost {
-    factory: Arc<SessionFactory>,
+    factory: BuildFactory,
     sessions_root: SessionsRoot,
     cancel: CancelToken,
     /// What the ONE shutdown watcher tears down, re-pointed by each [`AcpHost::runtime_ready`].
@@ -52,15 +131,10 @@ fn claim_watcher(armed: &AtomicBool) -> bool {
 }
 
 impl BinaryAcpHost {
-    /// Build the host. `factory` is constructed in `main` **without** creating a session — that is
-    /// the whole point of `ACP-003`'s lazy build, and it is why `main`'s ACP arm does not call
-    /// [`crate::session_launch::launch`].
+    /// Build the host. `main` creates no session — that is the whole point of `ACP-003`'s lazy
+    /// build, and it is why its ACP arm does not call [`crate::session_launch::launch`].
     #[must_use]
-    pub fn new(
-        factory: Arc<SessionFactory>,
-        sessions_root: SessionsRoot,
-        cancel: CancelToken,
-    ) -> Self {
+    pub fn new(factory: BuildFactory, sessions_root: SessionsRoot, cancel: CancelToken) -> Self {
         Self {
             factory,
             sessions_root,
@@ -90,22 +164,13 @@ impl AcpHost for BinaryAcpHost {
             // project, and a `session/list` scoped to the client's cwd would come back empty for a
             // session it had just created.
             //
-            // # CYRUP-DELTA — the cwd reaches the session but not the native extensions
-            //
-            // **What differs.** `crate::session_launch::attach_native_extensions` bakes
-            // `session_cwd` into each built-in at *factory construction* time, so a second
-            // `session/new` with a different cwd gets a runtime whose services and session file are
-            // correctly rebound but whose native extensions are still pointed at the first project.
-            //
-            // **What it costs.** A client that opens a **second** project on the same ACP
-            // connection gets the first project's permission policy, MCP servers and flux state.
-            // The first project is unaffected, which is the common case. This is a **pre-existing
-            // defect independent of ACP** — `AgentSessionRuntime::switch_session` with a
-            // `cwd_override` has the same hole today (gap-analysis 15 §1) — and closing it means a
-            // new `SessionFactory` per cwd, which is a change in this crate, not in `cyrup-acp`.
-            // Recorded here because this is the function that would carry the fix.
+            // The factory is this session's own, because the built-in extensions are made with it
+            // and keep the directory, and the MCP servers, that they are made with. With one factory
+            // for the connection a second project had the first one's permission policy and servers.
+            let factory = (self.factory)(req.cwd.as_path(), mcp_servers(&req.mcp_servers))
+                .map_err(|error| AcpError::Host(format!("{error:#}")))?;
             AgentSessionRuntime::create_unannounced_at(
-                Arc::clone(&self.factory),
+                factory,
                 req.target.clone(),
                 Some(req.cwd.as_path().to_path_buf()),
             )
@@ -149,7 +214,44 @@ impl AcpHost for BinaryAcpHost {
 mod tests {
     use std::sync::atomic::AtomicBool;
 
-    use super::claim_watcher;
+    use super::{claim_watcher, mcp_servers};
+
+    /// The values go through as they are, and the time limit comes from `_meta`.
+    #[test]
+    fn a_clients_servers_keep_their_values() {
+        let servers: Vec<cyrup_acp::McpServer> = serde_json::from_value(serde_json::json!([
+            {
+                "name": "files",
+                "command": "/opt/files",
+                "args": ["--root", "${HOME}"],
+                "env": [{ "name": "TOKEN", "value": "!not-a-command" }],
+                "_meta": { "cyrup": { "requestTimeoutMs": 600000 } }
+            },
+            {
+                "type": "http",
+                "name": "docs",
+                "url": "https://docs.example/mcp",
+                "headers": [{ "name": "X-Key", "value": "$KEY" }]
+            },
+            { "type": "sse", "name": "old", "url": "https://old.example/sse", "headers": [] }
+        ]))
+        .unwrap();
+        let entries = mcp_servers(&servers);
+        assert_eq!(entries.keys().collect::<Vec<_>>(), ["files", "docs"]);
+
+        let files = entries.get("files").unwrap();
+        assert!(files.literal);
+        assert_eq!(files.command.as_deref(), Some("/opt/files"));
+        assert_eq!(files.args.as_deref().unwrap(), ["--root", "${HOME}"]);
+        assert_eq!(files.env.as_ref().unwrap()["TOKEN"], "!not-a-command");
+        assert_eq!(files.request_timeout_ms, Some(600_000.0));
+
+        let docs = entries.get("docs").unwrap();
+        assert!(docs.literal);
+        assert_eq!(docs.url.as_deref(), Some("https://docs.example/mcp"));
+        assert_eq!(docs.headers.as_ref().unwrap()["X-Key"], "$KEY");
+        assert_eq!(docs.request_timeout_ms, None);
+    }
 
     /// One watcher per CONNECTION, not per runtime. `runtime_ready` fires on every `session/new`
     /// and every `session/load`; before this, each of those spawned a watcher of its own and one

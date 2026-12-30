@@ -132,7 +132,32 @@ Everything the terminal interface gives you, inside the editor:
   warnings and startup information as notices, and one that announces support for compaction sees
   a compaction start, finish or fail. Other editors get both as text, as before.
 - **Terminal output streamed live** as commands run, not just at the end.
+- **The editor's MCP servers.** cyrup connects to the stdio and HTTP servers that the editor sends
+  with a session, see [below](#mcp-servers).
 - **Cancellation** that actually stops the run, wired to the editor's stop button.
+
+## MCP servers
+
+A session has the MCP servers that the editor sends with it, and the ones from your own
+MCP configuration files, such as `~/.cyrup/agent/mcp.json` and `.mcp.json` in the project. If both name a server alike, the editor's is used. Its values are
+used exactly as they are sent: no `${VAR}` and no `!command` is resolved in them. cyrup has no
+support for servers over SSE.
+
+For the authors of an editor:
+
+- **Only your servers.** Start cyrup with `CYRUP_NO_MCP_FILES=1`, and it reads no MCP file at all,
+  neither the user's nor the project's.
+- **A longer time limit.** cyrup ends a call that got neither an answer nor progress for a minute.
+  A server can have another limit, in milliseconds, in its `_meta`:
+
+  ```json
+  { "name": "build", "command": "/opt/build-mcp", "args": [], "env": [],
+    "_meta": { "cyrup": { "requestTimeoutMs": 3600000 } } }
+  ```
+
+- **Another list for an open session.** Send `session/resume` for it with the new list. The
+  conversation goes on, a server that is no longer in the list is stopped, and a new one is started.
+  Do it between two prompts, because it ends the one that is running.
 
 ## Troubleshooting
 

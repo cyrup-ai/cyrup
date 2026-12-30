@@ -904,9 +904,9 @@ async fn run() -> anyhow::Result<i32> {
     // Here that is stronger than a `require_model: false`: `launch` is not called at all, because
     // `ACP-003` requires the runtime to be built lazily on `session/new` (the host must announce
     // after `initialize` settles, so a `session_start` handler sees `has_ui` and the client's
-    // advertised capabilities). Only the FACTORY is built here, which is cheap — `build_factory`
-    // constructs a `SessionFactory` and touches no session — and `cyrup::acp_host::BinaryAcpHost`
-    // does the rest when the client asks for it.
+    // advertised capabilities). Not even the factory is built here: it carries the project's
+    // directory and the MCP servers, which the client names with each session.
+    // `cyrup::acp_host::BinaryAcpHost` builds both when the client asks for one.
     //
     // No trust PROMPT callback is supplied, for the same SEAM-065 reason as the hosts below: pi's
     // `resolveProjectTrusted` reads the saved-decision tier for every host and only the prompt is
@@ -927,18 +927,22 @@ async fn run() -> anyhow::Result<i32> {
         }
         diagnostics::report(&settings_diagnostics);
         let sessions_root = cyrup_acp::SessionsRoot(dirs.session_dir.clone());
-        let factory = session_launch::build_factory(
-            provider,
-            config,
-            settings_store.clone(),
-            auth_store.clone(),
-            &dirs,
-            models_json.clone(),
-            None,
-        )?;
         timings::print_timings();
         let host: Arc<dyn cyrup_acp::AcpHost> = Arc::new(cyrup::acp_host::BinaryAcpHost::new(
-            factory,
+            Box::new(move |cwd, mcp_servers| {
+                let mut config = config.clone();
+                config.cwd = cwd.to_path_buf();
+                session_launch::build_factory_with_mcp_servers(
+                    provider.clone(),
+                    config,
+                    settings_store.clone(),
+                    auth_store.clone(),
+                    &dirs,
+                    models_json.clone(),
+                    None,
+                    mcp_servers,
+                )
+            }),
             sessions_root,
             cancel.clone(),
         ));

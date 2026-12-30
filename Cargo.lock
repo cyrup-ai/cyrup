@@ -1449,6 +1449,7 @@ dependencies = [
  "cyrup-tui",
  "futures",
  "image",
+ "indexmap 2.14.0",
  "libc",
  "ratatui",
  "serde",

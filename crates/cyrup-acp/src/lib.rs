@@ -130,6 +130,7 @@ pub use cyrup_session::layout::SessionsRoot;
 /// See [`BoxFuture`]. The runtime [`AcpHost::build_runtime`] produces.
 pub use cyrup_session_svc::AgentSessionRuntime;
 
+pub use agent_client_protocol::v1::schema::{McpServer, Meta};
 pub use commands::{
     BUILTIN_STOP_REASON, BUILTINS, Builtin, available_commands, available_commands_update,
     dispatch, intercept, merge_commands, prompt_to_user_input,

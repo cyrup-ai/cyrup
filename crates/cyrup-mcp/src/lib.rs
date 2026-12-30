@@ -167,7 +167,7 @@ pub mod trace;
 pub mod ui;
 
 pub use errors::{CleanupErrors, McpError, McpResult};
-pub use extension::{EXTENSION_ID, McpExtension, mcp_extension_for_env};
+pub use extension::{EXTENSION_ID, McpExtension, dirs_for_env, mcp_extension_for_env};
 pub use state::McpState;
 
 // -------------------------------------------------------------------------------------------------
