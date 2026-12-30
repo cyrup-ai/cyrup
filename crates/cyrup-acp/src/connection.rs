@@ -220,6 +220,14 @@ impl ClientView {
     #[must_use]
     pub fn from_request(req: &InitializeRequest) -> Self {
         let caps = &req.client_capabilities;
+        let meta_flag = |name: &str| {
+            caps.meta
+                .as_ref()
+                .and_then(|m| m.get(name))
+                .and_then(serde_json::Value::as_bool)
+                .unwrap_or(false)
+        };
+        let session = caps.session.as_ref();
         Self {
             protocol_version: clamp_protocol_version(req.protocol_version),
             auth_terminal: caps.auth.terminal,
@@ -227,23 +235,16 @@ impl ClientView {
             // `"terminal-auth": 1` does NOT qualify. Reproducing the strictness matters — it is the
             // difference between emitting a legacy `_meta` shim to a client that asked for it and
             // emitting it to one that merely mentioned the key.
-            terminal_auth_meta: caps
-                .meta
-                .as_ref()
-                .and_then(|m| m.get("terminal-auth"))
-                .and_then(serde_json::Value::as_bool)
-                .unwrap_or(false),
+            terminal_auth_meta: meta_flag("terminal-auth"),
             terminal: caps.terminal,
             // `.form`, not `.is_some()` — see the field's doc.
             elicitation: caps.elicitation.as_ref().is_some_and(|e| e.form.is_some()),
-            features: caps
-                .session
-                .as_ref()
-                .map_or_else(ClientFeatures::default, |session| ClientFeatures {
-                    notices: session.notices.is_some(),
-                    compaction: session.compaction.is_some(),
-                    config_options: session.config_options.is_some(),
-                }),
+            features: ClientFeatures {
+                notices: session.is_some_and(|s| s.notices.is_some()),
+                compaction: session.is_some_and(|s| s.compaction.is_some()),
+                config_options: session.is_some_and(|s| s.config_options.is_some()),
+                terminal_output: meta_flag("terminal_output"),
+            },
         }
     }
 }

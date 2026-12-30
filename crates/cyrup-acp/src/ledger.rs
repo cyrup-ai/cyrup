@@ -570,6 +570,8 @@ pub struct UpdatePatch {
 pub struct ToolCallLedger {
     cwd: AbsCwd,
     open: HashMap<ToolCallId, ToolCallStream>,
+    /// Whether the client reads `_meta.terminal_output` ([`Self::with_terminals`]).
+    terminals: bool,
 }
 
 impl ToolCallLedger {
@@ -579,7 +581,24 @@ impl ToolCallLedger {
         Self {
             cwd,
             open: HashMap::new(),
+            terminals: true,
         }
+    }
+
+    /// Whether a command's output goes out as the `terminal_*` `_meta` or as plain content.
+    ///
+    /// # [CYRUP-DELTA] — a client that never asked for the `_meta` gets text (`ACP-307`)
+    ///
+    /// **What differs.** Upstream sends the `_meta` to everyone. It is a convention of Zed's, not of
+    /// the protocol, and a client says it reads it with `clientCapabilities._meta.terminal_output`.
+    /// For any other client the command's output was in no field it knows, so its row stayed empty.
+    ///
+    /// **What it costs.** Such a client gets the whole preview with each update instead of the new
+    /// part, because the protocol replaces a call's content rather than adding to it.
+    #[must_use]
+    pub fn with_terminals(mut self, terminals: bool) -> Self {
+        self.terminals = terminals;
+        self
     }
 
     /// The session cwd every path is resolved against.
@@ -650,7 +669,7 @@ impl ToolCallLedger {
         if let Some(raw_input) = raw_input {
             call = call.raw_input(raw_input);
         }
-        if class.is_terminal() {
+        if class.is_terminal() && self.terminals {
             call = call
                 .content(vec![ToolCallContent::Terminal(Terminal::new(
                     TerminalId::new(id.0.clone()),
@@ -743,9 +762,24 @@ impl ToolCallLedger {
         let StreamBody::Terminal(appender) = &mut stream.body else {
             return None;
         };
-        let meta = terminal_delta_meta(id, appender.push(output));
+        let push = appender.push(output);
         let before = stream.status;
         stream.status.advance();
+        if !self.terminals {
+            let grew = push != Push::Nothing && !output.is_empty();
+            if !grew && stream.status == before {
+                return None;
+            }
+            let mut fields = ToolCallUpdateFields::new().status(ToolCallStatus::InProgress);
+            if grew {
+                fields = fields.content(vec![ToolCallContent::from(output.to_string())]);
+            }
+            return Some(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+                id.clone(),
+                fields,
+            )));
+        }
+        let meta = terminal_delta_meta(id, push);
         if meta.is_empty() && stream.status == before {
             return None;
         }
@@ -812,8 +846,14 @@ impl ToolCallLedger {
             ToolCallStatus::Completed
         };
         let mut fields = ToolCallUpdateFields::new().status(status);
-        if lost && !output.is_empty() {
+        if (lost || !self.terminals) && !output.is_empty() {
             fields = fields.content(vec![ToolCallContent::from(output.to_string())]);
+        }
+        if !self.terminals {
+            return Some(SessionUpdate::ToolCallUpdate(ToolCallUpdate::new(
+                id.clone(),
+                fields,
+            )));
         }
         Some(SessionUpdate::ToolCallUpdate(
             ToolCallUpdate::new(id.clone(), fields).meta(meta),

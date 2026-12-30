@@ -1869,6 +1869,7 @@ mod tests {
                 notices: true,
                 compaction: false,
                 config_options: false,
+                terminal_output: false,
             });
             let notice = serde_json::to_value(&notice).unwrap();
             assert_eq!(notice["sessionUpdate"], json!("notice"));

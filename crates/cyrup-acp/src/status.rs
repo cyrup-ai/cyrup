@@ -40,6 +40,9 @@ pub struct ClientFeatures {
     /// config option. The mode list says the same for clients from before config options, so this
     /// one does not get it: it would show the level twice.
     pub config_options: bool,
+    /// `clientCapabilities._meta.terminal_output`: the client reads a command's output from the
+    /// `terminal_*` `_meta`. Any other client gets it as the call's text.
+    pub terminal_output: bool,
 }
 
 /// How serious a [`Status::Note`] is.
@@ -198,6 +201,7 @@ mod tests {
         notices: true,
         compaction: true,
         config_options: false,
+        terminal_output: false,
     };
 
     fn wire(status: &Status, features: ClientFeatures) -> serde_json::Value {
@@ -234,11 +238,13 @@ mod tests {
             notices: false,
             compaction: true,
             config_options: false,
+            terminal_output: false,
         };
         let only_notices = ClientFeatures {
             notices: true,
             compaction: false,
             config_options: false,
+            terminal_output: false,
         };
         assert_eq!(
             wire(&Status::note(Severity::Info, "Retrying"), only_compaction),

@@ -239,3 +239,44 @@ fn a_client_with_config_options_gets_no_modes() {
         });
     }
 }
+
+/// `ACP-307` — the output of a command is in the call's own text, unless the client reads the
+/// `terminal_*` `_meta`, which then has it instead.
+#[test]
+fn a_commands_output_is_where_the_client_reads_it() {
+    for reads_meta in [false, true] {
+        in_local_set(|| async move {
+            let command = json!({"command": "echo from-the-command"});
+            let mut h = Harness::start(vec![
+                faux_assistant_message(vec![faux_tool_call("bash", command)], StopReason::ToolUse),
+                says("ok"),
+            ])
+            .await;
+            let caps = json!({"_meta": {"terminal_output": reads_meta}});
+            let params = json!({"protocolVersion": 1, "clientCapabilities": caps});
+            let id = h.client.request("initialize", params).await;
+            h.client.response_to(id).await;
+            let cwd = h.cwd.path().to_path_buf();
+            let params = json!({"cwd": cwd, "mcpServers": []});
+            let (frames, id) = open(&mut h, "session/new", params).await;
+            let session = frames[index_of_response(&frames, id)]["result"]["sessionId"].clone();
+
+            let frames = prompt(&mut h, session.as_str().unwrap()).await;
+            let updates = updates_of(&frames, "tool_call_update");
+            let last = &updates.last().unwrap()["params"]["update"];
+            assert_eq!(last["status"], "completed", "{}", dump(&frames));
+            let text = last["content"][0]["content"]["text"].as_str();
+            let has = |v: &Value| v.to_string().contains("from-the-command");
+            assert_eq!(
+                text.is_some_and(|t| t.contains("from-the-command")),
+                !reads_meta
+            );
+            assert_eq!(
+                updates.iter().any(|u| has(&u["params"]["update"]["_meta"])),
+                reads_meta,
+                "{}",
+                dump(&frames)
+            );
+        });
+    }
+}

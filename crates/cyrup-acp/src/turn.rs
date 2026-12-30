@@ -1215,6 +1215,7 @@ impl<R: PromptReply> TurnActor<R> {
         sink: Box<dyn TurnSink>,
     ) -> (TurnHandle<R>, Self) {
         let (tx, rx) = mpsc::unbounded_channel();
+        let features = sink.features();
         (
             TurnHandle { tx },
             Self {
@@ -1224,7 +1225,7 @@ impl<R: PromptReply> TurnActor<R> {
                 turn: Turn::Idle,
                 // `ACP-130` — the ledger resolves every tool-call location against the session
                 // cwd, so it is constructed with it rather than reaching for a process-wide one.
-                ledger: ToolCallLedger::new(cwd),
+                ledger: ToolCallLedger::new(cwd).with_terminals(features.terminal_output),
                 rx,
                 events: None,
                 admitting: None,
@@ -2278,6 +2279,7 @@ mod tests {
             notices: true,
             compaction: true,
             config_options: false,
+            terminal_output: false,
         };
         let mut open = None;
         let mut wire = |ev: &AgentSessionEvent| {

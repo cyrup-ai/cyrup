@@ -833,7 +833,7 @@ pub fn replay_updates(
     // A fresh ledger per replay: ids are the persisted ones, and the announce/finish pairing is
     // what `ACP-215`'s "both updates carry the same toolCallId" rests on. The cwd is the ledger's
     // because `ACP-130` resolves every emitted path against it.
-    let mut ledger = ToolCallLedger::new(cwd.clone());
+    let mut ledger = ToolCallLedger::new(cwd.clone()).with_terminals(features.terminal_output);
     let mut out = Vec::new();
     for item in items {
         let ReplayItem::Message(message) = item else {
@@ -4651,10 +4651,14 @@ mod tests {
     #[test]
     fn a_replayed_bash_result_is_a_terminal_and_an_exit() {
         let cwd = AbsCwd::parse("/proj/a").unwrap();
+        let features = ClientFeatures {
+            terminal_output: true,
+            ..ClientFeatures::default()
+        };
         let out = replay_updates(
             &[tool_result("sh1", "bash", "hello\n", false, None)],
             &cwd,
-            ClientFeatures::default(),
+            features,
         );
         let json: Vec<Value> = out.iter().map(json_of).collect();
         assert_eq!(json.len(), 2);
@@ -4669,7 +4673,7 @@ mod tests {
         let empty = replay_updates(
             &[tool_result("sh2", "bash", "", false, None)],
             &cwd,
-            ClientFeatures::default(),
+            features,
         );
         let empty_json = json_of(&empty[1]);
         assert!(
@@ -4681,11 +4685,26 @@ mod tests {
         let failed = replay_updates(
             &[tool_result("sh3", "bash", "boom", true, None)],
             &cwd,
-            ClientFeatures::default(),
+            features,
         );
         let failed_json = json_of(&failed[1]);
         assert_eq!(failed_json["status"], "failed");
         assert_eq!(failed_json["_meta"]["terminal_exit"]["exit_code"], 1);
+    }
+
+    /// `ACP-307` — for any other client the same output is the call's text.
+    #[test]
+    fn a_replayed_bash_result_is_text_for_a_client_without_terminal_output() {
+        let out = replay_updates(
+            &[tool_result("sh1", "bash", "hello\n", false, None)],
+            &AbsCwd::parse("/proj/a").unwrap(),
+            ClientFeatures::default(),
+        );
+        let json: Vec<Value> = out.iter().map(json_of).collect();
+        assert!(json.iter().all(|u| u.get("_meta").is_none()), "{json:?}");
+        assert!(json[0].get("content").is_none(), "{json:?}");
+        assert_eq!(json[1]["content"][0]["content"]["text"], "hello\n");
+        assert_eq!(json[1]["status"], "completed");
     }
 
     /// ACP-217's shape, as far as a unit test can reach it: the outcome carries the replay, the
