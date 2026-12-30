@@ -163,7 +163,7 @@ impl ProcOps for LocalProc {
         // Declared AFTER `child` on purpose: locals drop in reverse declaration order, so an
         // abandoned future runs this `killpg` while `child` is still un-reaped and the pid is still
         // ours. See [`KillTreeOnDrop`] for why `kill_on_drop` alone leaves the group behind.
-        let mut kill_guard = KillTreeOnDrop::arm(child.id());
+        let mut kill_guard = KillTreeOnDrop::arm(&child);
 
         if let Some(command) = stdin_command
             && let Some(mut stdin) = child.stdin.take()
@@ -207,11 +207,11 @@ impl ProcOps for LocalProc {
             tokio::select! {
                 biased;
                 _ = cancel.cancelled(), if pending.is_none() => {
-                    send_sigkill_tree(&mut child);
+                    send_sigkill_tree(&mut child, &kill_guard);
                     pending = Some(ExitStatus::Killed);
                 }
                 _ = &mut timeout_fut, if pending.is_none() => {
-                    send_sigkill_tree(&mut child);
+                    send_sigkill_tree(&mut child, &kill_guard);
                     pending = Some(ExitStatus::TimedOut);
                 }
                 _ = &mut idle_grace, if idle_armed => {

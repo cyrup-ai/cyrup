@@ -43,6 +43,15 @@ inline-images = ["dep:image"]
 [target."cfg(unix)".dependencies]
 libc = { workspace = true }
 
+# The job object that holds a shell and everything it starts (`ops/local/job.rs`). Lock-neutral:
+# `Cargo.lock` already pins `windows-sys 0.61.2`.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+] }
+
 [dev-dependencies]
 # Test-only: `validate_tool_call` is the exact schema gate the agent preflight runs between
 # `Tool::prepare_arguments` and `Tool::execute` (cyrup-agent/src/agent.rs). `src/tests/tools.rs`

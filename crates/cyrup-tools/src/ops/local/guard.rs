@@ -50,7 +50,8 @@ pub(super) struct KillTreeOnDrop {
 
 #[cfg(unix)]
 impl KillTreeOnDrop {
-    pub(super) fn arm(pid: Option<u32>) -> Self {
+    pub(super) fn arm(child: &tokio::process::Child) -> Self {
+        let pid = child.id();
         // Pi `bash.ts:108`: `if (child.pid) trackDetachedChildPid(child.pid);` — the `if` is why
         // this is keyed off the `Option` rather than a placeholder pid.
         if let Some(pid) = pid {
@@ -92,35 +93,55 @@ impl Drop for KillTreeOnDrop {
     }
 }
 
-/// Windows has no process-group primitive that matches `setsid`; [`build_command`] installs none
-/// there either, so the guard degrades to `kill_on_drop`'s single-pid behaviour — the same shape
-/// the non-unix arm of [`send_sigkill_tree`] already documents.
+/// Windows has no process group that matches `setsid`; a [`Job`] takes its place. Dropping the armed
+/// guard ends the job, where `kill_on_drop` would end only the shell itself.
 ///
-/// The registry half is NOT degraded: Pi tracks on every platform (`bash.ts:108` is outside any
-/// platform check, and its `killProcessTree` has a `taskkill /F /T` arm — `shell.ts:203-212` — that
-/// kills a tree without needing a process group).
+/// The registry half is the same as on unix: Pi tracks on every platform (`bash.ts:108` is outside
+/// any platform check, and its `killProcessTree` has a `taskkill /F /T` arm — `shell.ts:203-212` —
+/// that kills a tree without needing a process group).
 ///
-/// [`build_command`]: crate::ops::local::command::build_command
-/// [`send_sigkill_tree`]: crate::ops::local::signal::send_sigkill_tree
+/// [`Job`]: super::job::Job
 #[cfg(not(unix))]
 pub(super) struct KillTreeOnDrop {
+    #[cfg(windows)]
+    job: Option<super::job::Job>,
     tracked: Option<u32>,
 }
 
 #[cfg(not(unix))]
 impl KillTreeOnDrop {
-    pub(super) fn arm(pid: Option<u32>) -> Self {
-        if let Some(pid) = pid {
+    pub(super) fn arm(child: &tokio::process::Child) -> Self {
+        let tracked = child.id();
+        if let Some(pid) = tracked {
             track_detached_child_pid(pid);
         }
-        Self { tracked: pid }
+        Self {
+            #[cfg(windows)]
+            job: super::job::Job::holding(child),
+            tracked,
+        }
     }
-    pub(super) fn disarm(&mut self) {}
+
+    /// End everything in the job now, for a cancel or a timeout.
+    pub(super) fn terminate(&self) {
+        #[cfg(windows)]
+        if let Some(job) = &self.job {
+            job.terminate();
+        }
+    }
+
+    pub(super) fn disarm(&mut self) {
+        #[cfg(windows)]
+        {
+            self.job = None;
+        }
+    }
 }
 
 #[cfg(not(unix))]
 impl Drop for KillTreeOnDrop {
     fn drop(&mut self) {
+        self.terminate();
         if let Some(pid) = self.tracked {
             untrack_detached_child_pid(pid);
         }
