@@ -1,0 +1,130 @@
+name: Release
+
+# A tag such as `v0.2.0` builds cyrup for every system and publishes it. A pull request that changes
+# this file, and a run by hand, build the same files and publish nothing.
+on:
+  push:
+    tags: ["v*"]
+  pull_request:
+    paths: [.github/workflows/release.yml]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  RUSTUP_TOOLCHAIN: 1.100.1
+  CARGO_TERM_COLOR: always
+
+jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: version
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "$GITHUB_REF_TYPE" = tag ] && [ "$GITHUB_REF_NAME" != "v$version" ]; then
+            echo "::error::The tag is $GITHUB_REF_NAME, but Cargo.toml says $version."
+            exit 1
+          fi
+          if ! grep -q "^## $version\b" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md has no section for $version."
+            exit 1
+          fi
+
+  build:
+    name: ${{ matrix.target }}
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: aarch64-apple-darwin, os: macos-15 }
+          - { target: x86_64-apple-darwin, os: macos-15-intel }
+          # The oldest Linux that a build runs on is the one it was made on (glibc 2.39).
+          - { target: aarch64-unknown-linux-gnu, os: ubuntu-24.04-arm }
+          - { target: x86_64-unknown-linux-gnu, os: ubuntu-24.04 }
+          - { target: x86_64-pc-windows-msvc, os: windows-2025 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    defaults:
+      run:
+        shell: bash
+    env:
+      NAME: cyrup-${{ needs.version.outputs.version }}-${{ matrix.target }}
+      TARGET: ${{ matrix.target }}
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --target "$TARGET"
+      - run: cargo build --release --locked -p cyrup --bin cyrup --target "$TARGET"
+      - name: Pack
+        run: |
+          mkdir -p "dist/$NAME"
+          cp LICENSE README.md CHANGELOG.md ACKNOWLEDGEMENTS.md "dist/$NAME/"
+          cd dist
+          if [ "$RUNNER_OS" = Windows ]; then
+            cp "../target/$TARGET/release/cyrup.exe" "$NAME/"
+            7z a -tzip "$NAME.zip" "$NAME" > /dev/null
+          else
+            cp "../target/$TARGET/release/cyrup" "$NAME/"
+            tar czf "$NAME.tar.gz" "$NAME"
+          fi
+          rm -r "$NAME"
+      - name: Try the packed program
+        run: |
+          mkdir try && cd try
+          if [ "$RUNNER_OS" = Windows ]; then 7z x "../dist/$NAME.zip" > /dev/null; else tar xzf "../dist/$NAME.tar.gz"; fi
+          said=$("./$NAME/cyrup" --version)
+          echo "$said"
+          [[ "$said" == *"$VERSION"* ]]
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.NAME }}
+          path: dist/*
+          if-no-files-found: error
+          # They are compressed already.
+          compression-level: 0
+
+  publish:
+    name: Checksums and release
+    needs: [version, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Checksums
+        run: |
+          cd dist
+          test "$(ls | wc -l)" = 5
+          sha256sum cyrup-* > SHA256SUMS
+          cat SHA256SUMS
+          # The section of this version, without its heading.
+          awk -v heading="## $VERSION" 'index($0, heading) == 1 { on = 1; next } /^## / { on = 0 } on' ../CHANGELOG.md > ../notes.md
+          test -s ../notes.md
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: SHA256SUMS
+          path: dist/SHA256SUMS
+      - name: Publish
+        if: github.ref_type == 'tag'
+        run: gh release create "$GITHUB_REF_NAME" --verify-tag --title "cyrup $VERSION" --notes-file notes.md dist/*
