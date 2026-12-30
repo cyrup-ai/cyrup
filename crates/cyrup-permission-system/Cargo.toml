@@ -23,6 +23,8 @@ include = [
 workspace = true
 
 [dependencies]
+# The drive forms of Git's shell on Windows (`/c/…`), read as the file tools read them.
+cyrup-config = { workspace = true }
 cyrup-core = { workspace = true }
 cyrup-ext = { workspace = true }
 # P-5 (port doc §4 / reconciliation §2): the child→parent ask-forwarding spool (`forwarding.rs`)

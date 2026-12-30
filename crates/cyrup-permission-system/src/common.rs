@@ -71,9 +71,12 @@ pub(crate) fn lexical_normalize(input: &str) -> String {
 }
 
 /// pi `common.ts:57-74` `normalizePathForComparison`: strip surrounding quotes, drop a leading `@`,
-/// expand `~`, resolve against `cwd`, lexically collapse `..`. Returns a `/`-separated absolute path
-/// (non-win32; cyrup targets unix — win32 lowercasing is intentionally omitted, matching the doc's
-/// unix scope).
+/// expand `~`, resolve against `cwd`, lexically collapse `..`. Returns a `/`-separated absolute path,
+/// on Windows with its drive in front (`C:/work/file`).
+///
+/// `[CYRUP-DELTA]` pi lowercases the result on win32. Here it keeps its case, because it is also
+/// opened and shown, and the comparisons ([`same_path`], [`is_path_within_directory`], the rules'
+/// patterns) ignore case on Windows instead.
 #[must_use]
 pub fn normalize_path_for_comparison(path_value: &str, cwd: &str) -> String {
     let trimmed = strip_edge_quotes(path_value.trim());
@@ -86,20 +89,86 @@ pub fn normalize_path_for_comparison(path_value: &str, cwd: &str) -> String {
     // `~` / `~/` expansion (pi `common.ts:65-69`).
     let expanded: String = if normalized_path == "~" {
         home_dir()
-    } else if let Some(rest) = normalized_path.strip_prefix("~/") {
+    } else if let Some(rest) = normalized_path.strip_prefix("~/").or_else(|| {
+        normalized_path
+            .strip_prefix("~\\")
+            .filter(|_| cfg!(windows))
+    }) {
         join_paths(&home_dir(), rest)
     } else {
         normalized_path.to_string()
     };
 
     // `resolve(cwd, path)` — absolute stays; relative joins under cwd (pi `common.ts:71`).
-    let absolute = if expanded.starts_with('/') {
-        expanded
-    } else {
-        join_paths(cwd, &expanded)
-    };
+    resolve_against(&expanded, cwd, cfg!(windows))
+}
 
-    lexical_normalize(&absolute)
+/// Node `path.resolve(base, path)` with `/` separators: an absolute `path` stays, another is below
+/// `base`, and `.` and `..` are collapsed. `windows` selects the win32 rules, as a parameter so that
+/// every host tests them.
+pub(crate) fn resolve_against(path: &str, base: &str, windows: bool) -> String {
+    if !windows {
+        return if path.starts_with('/') {
+            lexical_normalize(path)
+        } else {
+            lexical_normalize(&join_paths(base, path))
+        };
+    }
+    let (base_drive, base_rest) = split_windows_drive(base);
+    let (drive, rest) = split_windows_drive(path);
+    if drive.is_empty() && rest.starts_with("//") {
+        // A network path: `//server/share/…`.
+        return format!("/{}", lexical_normalize(&rest));
+    }
+    // A base on a network share, which has no drive but two slashes, keeps both.
+    let network = base_drive.is_empty() && base_rest.starts_with("//");
+    let same_drive = drive.is_empty() || drive == base_drive;
+    let absolute = if rest.starts_with('/') {
+        rest
+    } else if same_drive {
+        join_paths(&base_rest, &rest)
+    } else {
+        // `D:file` with the working directory on another drive: the drive's own current directory is
+        // not known, so its root stands for it, which is outside the working directory as well.
+        format!("/{rest}")
+    };
+    let normalized = lexical_normalize(&absolute);
+    if network && drive.is_empty() {
+        return format!("/{normalized}");
+    }
+    let drive = if drive.is_empty() { base_drive } else { drive };
+    format!("{drive}{normalized}")
+}
+
+/// A Windows path as its drive (`C:`, or empty) and the rest, with `/` separators. The `\\?\` prefix
+/// is dropped, and the drive forms of Git's shell (`/c/…`) are read as the file tools read them.
+fn split_windows_drive(path: &str) -> (String, String) {
+    let path = cyrup_config::paths::normalize_windows_shell_path(path).replace('\\', "/");
+    let path = match path
+        .strip_prefix("//?/")
+        .or_else(|| path.strip_prefix("//./"))
+    {
+        Some(rest) => match rest.strip_prefix("UNC/") {
+            Some(share) => format!("//{share}"),
+            None => rest.to_string(),
+        },
+        None => path,
+    };
+    let mut chars = path.chars();
+    match (chars.next(), chars.next()) {
+        (Some(letter), Some(':')) if letter.is_ascii_alphabetic() => (
+            format!("{}:", letter.to_ascii_uppercase()),
+            chars.as_str().to_string(),
+        ),
+        _ => (String::new(), path),
+    }
+}
+
+/// Whether two paths from [`normalize_path_for_comparison`] name the same file: without regard to
+/// case on Windows, as its file system does.
+#[must_use]
+pub fn same_path(a: &str, b: &str) -> bool {
+    a == b || (cfg!(windows) && a.to_lowercase() == b.to_lowercase())
 }
 
 /// pi `common.ts:76-94` `normalizePathResourceForPermission`: normalize for comparison, force `/`
@@ -116,12 +185,20 @@ pub fn normalize_path_resource_for_permission(path_value: &str, cwd: &str) -> St
     normalized.trim_end_matches('/').to_string()
 }
 
-/// pi `common.ts:96-107` `isPathWithinDirectory`: `path == dir`, or `path` starts with `dir/`.
+/// pi `common.ts:96-107` `isPathWithinDirectory`: `path == dir`, or `path` starts with `dir/`. On
+/// Windows without regard to case.
 #[must_use]
 pub fn is_path_within_directory(path_value: &str, directory: &str) -> bool {
     if path_value.is_empty() || directory.is_empty() {
         return false;
     }
+    if cfg!(windows) {
+        return is_within(&path_value.to_lowercase(), &directory.to_lowercase());
+    }
+    is_within(path_value, directory)
+}
+
+fn is_within(path_value: &str, directory: &str) -> bool {
     if path_value == directory {
         return true;
     }
@@ -320,6 +397,55 @@ pub(crate) fn join_paths(base: &str, rest: &str) -> String {
 #[cfg(test)]
 mod tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
+
+    /// The win32 rules, on every host: whatever way a path is written, it is one absolute path.
+    #[test]
+    fn a_windows_path_resolves_to_one_spelling() {
+        let resolve = |path: &str| super::resolve_against(path, r"C:\work\app", true);
+        for (path, resolved) in [
+            (r"src\main.rs", "C:/work/app/src/main.rs"),
+            ("src/main.rs", "C:/work/app/src/main.rs"),
+            (r"..\..\secret.txt", "C:/secret.txt"),
+            (r"src\..\..\other\x", "C:/work/other/x"),
+            (r"C:\work\app\x", "C:/work/app/x"),
+            (r"c:/work/app/x", "C:/work/app/x"),
+            (r"\\?\C:\work\app\x", "C:/work/app/x"),
+            (r"C:x", "C:/work/app/x"),
+            (r"D:\secrets\x", "D:/secrets/x"),
+            (r"D:x", "D:/x"),
+            ("/c/work/app/x", "C:/work/app/x"),
+            ("/tools/x", "C:/tools/x"),
+            (r"\\server\share\x", "//server/share/x"),
+            (r"\\?\UNC\server\share\x", "//server/share/x"),
+            (".", "C:/work/app"),
+        ] {
+            assert_eq!(resolve(path), resolved, "{path}");
+        }
+        assert_eq!(
+            super::resolve_against("x", r"\\server\share\app", true),
+            "//server/share/app/x"
+        );
+    }
+
+    /// On Windows itself the working directory contains its files, and a rule sees one spelling.
+    #[cfg(windows)]
+    #[test]
+    fn the_working_directory_contains_its_files_on_windows() {
+        let within = |path: &str| {
+            super::is_path_within_directory(
+                &super::normalize_path_for_comparison(path, r"C:\Work\app"),
+                &super::normalize_path_for_comparison(r"C:\Work\app", r"C:\Work\app"),
+            )
+        };
+        assert!(within(r"c:\work\APP\src\main.rs"));
+        assert!(within("src/main.rs"));
+        assert!(!within(r"src\..\..\x"));
+        assert!(!within(r"C:\Work\app2\x"));
+        assert_eq!(
+            super::normalize_path_resource_for_permission(r"C:\Secrets\", r"C:\Work"),
+            "C:/Secrets"
+        );
+    }
     use super::*;
 
     #[test]

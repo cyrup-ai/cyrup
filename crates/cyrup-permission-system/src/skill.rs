@@ -56,7 +56,7 @@ pub(crate) fn resolved_entry(
         name,
         state,
         normalized_location: normalize_path_for_comparison(location, cwd),
-        normalized_base_dir: normalize_path_for_comparison(&dirname(location), cwd),
+        normalized_base_dir: dirname(&normalize_path_for_comparison(location, cwd)),
     }
 }
 
@@ -71,7 +71,9 @@ pub fn find_skill_path_match<'a>(
         return None;
     }
     for entry in entries {
-        if !entry.normalized_location.is_empty() && normalized_path == entry.normalized_location {
+        if !entry.normalized_location.is_empty()
+            && common::same_path(normalized_path, &entry.normalized_location)
+        {
             return Some(entry);
         }
     }
@@ -98,8 +100,9 @@ fn extract_skill_name_under_root(
     if !common::is_path_within_directory(normalized_read_path, normalized_skills_root) {
         return None;
     }
+    // By length: on Windows the root may be written in another case.
     let relative = normalized_read_path
-        .strip_prefix(normalized_skills_root)
+        .get(normalized_skills_root.len()..)
         .unwrap_or(normalized_read_path)
         .trim_start_matches(['/', '\\']);
     relative
@@ -136,7 +139,7 @@ pub fn infer_skill_entry_from_read_path(
                 name: skill_name,
                 state,
                 normalized_location: normalized_read_path.clone(),
-                normalized_base_dir: normalize_path_for_comparison(&dirname(read_path), cwd),
+                normalized_base_dir: dirname(&normalized_read_path),
             });
         }
     }
