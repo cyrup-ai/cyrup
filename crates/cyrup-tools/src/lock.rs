@@ -217,9 +217,30 @@ impl FileMutationLocks {
             Ok(resolved) => Ok(resolved),
             // Pi's `isMissingPathError`: ENOENT / ENOTDIR only. `ErrorKind::NotFound` is ENOENT;
             // ENOTDIR has no stable `ErrorKind` on stable Rust, so it is matched on the raw errno.
-            Err(e) if is_missing_path_error(&e) => Ok(path.to_path_buf()),
+            Err(e) if is_missing_path_error(&e) => Ok(Self::missing_key(path).await),
             Err(e) => Err(error::io_errno(&error::show(path), &e)),
         }
+    }
+
+    /// The key of a file that does not exist yet: its nearest existing directory, resolved, with the
+    /// rest behind it.
+    ///
+    /// `[CYRUP-DELTA]` Pi returns the path as it is. Below a link, or a short name on Windows
+    /// (`C:\Users\RUNNER~1`), that is another key than the file has once the first write created
+    /// it, so a second write did not wait for the first and could be overwritten by it.
+    async fn missing_key(path: &Path) -> PathBuf {
+        for ancestor in path.ancestors().skip(1) {
+            let Ok(rest) = path.strip_prefix(ancestor) else {
+                break;
+            };
+            if ancestor.as_os_str().is_empty() {
+                break;
+            }
+            if let Ok(resolved) = cyrup_core::real_path::canonicalize_async(ancestor).await {
+                return resolved.join(rest);
+            }
+        }
+        path.to_path_buf()
     }
 
     /// How many times [`Self::guard`]'s body has begun executing on THIS instance.
@@ -602,6 +623,20 @@ mod tests {
                  `canonicalize` calls raced on the blocking pool (pi keeps `:34` inside the chain)"
             );
         }
+    }
+
+    /// A file has the same key before and after it is created, also below a link.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn a_new_file_below_a_link_keeps_its_key_once_it_exists() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::create_dir(dir.path().join("real")).unwrap();
+        std::os::unix::fs::symlink(dir.path().join("real"), dir.path().join("link")).unwrap();
+        let path = dir.path().join("link").join("sub").join("new.txt");
+        let before = FileMutationLocks::key(&path).await.unwrap();
+        std::fs::create_dir(dir.path().join("real").join("sub")).unwrap();
+        std::fs::write(&path, "x").unwrap();
+        assert_eq!(before, FileMutationLocks::key(&path).await.unwrap());
     }
 
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
