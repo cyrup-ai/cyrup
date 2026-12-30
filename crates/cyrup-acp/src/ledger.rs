@@ -44,7 +44,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use agent_client_protocol::schema::v1::{
+use agent_client_protocol::v1::schema::{
     Diff, Meta, SessionUpdate, Terminal, TerminalId, ToolCall, ToolCallContent, ToolCallId,
     ToolCallLocation, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, ToolKind,
 };
@@ -520,6 +520,8 @@ pub struct Announce {
     pub id: ToolCallId,
     /// The classification, which decides the ledger body, the ACP kind and the terminal `_meta`.
     pub class: ToolClass,
+    /// The tool's own name, `name` on the wire. The title may say something else.
+    pub name: String,
     /// `title` on the wire. For a terminal this is the command; otherwise the tool name.
     pub title: String,
     /// The status to announce at. `ACP-128` announces [`ToolStatus::Pending`] from a streaming
@@ -618,6 +620,7 @@ impl ToolCallLedger {
         let Announce {
             id,
             class,
+            name,
             title,
             status,
             locations,
@@ -640,6 +643,7 @@ impl ToolCallLedger {
         );
 
         let mut call = ToolCall::new(id.clone(), title)
+            .name(name)
             .kind(class.acp_kind())
             .status(status.acp_status())
             .locations(locations);
@@ -942,7 +946,7 @@ pub(crate) fn diff_content(path: &Path, before: Option<&str>, after: &str) -> To
 ///
 /// # `ACP-Q25`, answered: the typed `terminal/*` family is **not** a cut here
 ///
-/// The typed client family *is* ungated in schema 1.7.0 — `CreateTerminalRequest`,
+/// The typed client family *is* ungated in schema 1.26.1 — `CreateTerminalRequest`,
 /// `TerminalOutputRequest`, `WaitForTerminalExitRequest`, `KillTerminalCommandRequest` and
 /// `ReleaseTerminalRequest` all sit in `v1/client.rs` with no `#[cfg(feature = "unstable_*")]`, and
 /// `ClientCapabilities.terminal` advertises support. It is still the wrong mechanism, and the
@@ -1013,6 +1017,7 @@ mod tests {
         Announce {
             id: ToolCallId::new(id),
             class,
+            name: "tool".into(),
             title: "t".into(),
             status: ToolStatus::Pending,
             locations: Vec::new(),
@@ -1201,6 +1206,7 @@ mod tests {
         let first = as_json(&first);
         assert_eq!(first["sessionUpdate"], "tool_call");
         assert_eq!(first["title"], "ls -la");
+        assert_eq!(first["name"], "tool", "the name is not the title");
         assert_eq!(first["kind"], "execute");
         assert_eq!(first["content"][0]["type"], "terminal");
         assert_eq!(first["content"][0]["terminalId"], "call-1");

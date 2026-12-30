@@ -163,8 +163,8 @@ where
 ///    are NOT the same value: a clean EOF ends `Stdio`'s incoming line stream and `serve_stdio`
 ///    returns `Ok(())`, whereas a `read(2)` failure on the `blocking::Unblock` reader thread is
 ///    wrapped by `transport_incoming_lines_actor`'s
-///    `line_result.map_err(crate::Error::into_internal_error)` (agent-client-protocol-2.1.0
-///    `src/jsonrpc/transport_actor.rs:229`) and returns `Err(AcpError::Transport(_))`. They agree
+///    `line_result.map_err(crate::Error::into_internal_error)` (agent-client-protocol-5.10.0
+///    `src/jsonrpc/transport_actor.rs:275`) and returns `Err(AcpError::Transport(_))`. They agree
 ///    on 0 only because [`is_client_hangup`] answers `true` for the io kinds that reader can
 ///    surface — which is why `ACP-024` is not a separate mechanism from `ACP-004` but the same
 ///    predicate seen from the input side, and why its regression test lives beside `ACP-004`'s.
@@ -203,13 +203,13 @@ pub async fn run_acp_dispatch(host: Arc<dyn cyrup_acp::AcpHost>) -> anyhow::Resu
 ///
 /// It used to read `err.message` alone, and could therefore **never** match. Every transport io
 /// failure on this path is built by `agent_client_protocol::Error::into_internal_error`, which is
-/// `Error::internal_error().data(err.to_string())` (agent-client-protocol-schema-1.7.0
-/// `src/v1/error.rs:132-136`); `Error::internal_error()` is `ErrorCode::InternalError.into()` and
+/// `Error::internal_error().data(err.to_string())` (agent-client-protocol-schema-1.26.1
+/// `src/v1/error.rs:255-257`); `Error::internal_error()` is `ErrorCode::InternalError.into()` and
 /// `impl From<ErrorCode> for Error` is `Error::new(code, error_code.to_string())` (`:264-268`) with
 /// `#[strum(to_string = "Internal error")]`. So `message` is the literal `"Internal error"` and
 /// `Broken pipe (os error 32)` is in `data`. Both the outgoing sink and the incoming stream wrap
-/// io failures exactly that way (agent-client-protocol-2.1.0
-/// `src/jsonrpc/transport_actor.rs:129,:139,:149,:229`). With the guard dead, an ordinary editor
+/// io failures exactly that way (agent-client-protocol-5.10.0
+/// `src/jsonrpc/transport_actor.rs:110,:120,:154,:275`). With the guard dead, an ordinary editor
 /// hang-up left `main`'s anyhow boundary printing `cyrup: acp transport: Internal error` and
 /// exiting 1 — a supervising editor logging a crashed agent for its own normal termination, which
 /// is precisely what `ACP-004` exists to prevent. `cyrup_acp::error::AcpError::Transport`'s doc
@@ -329,10 +329,10 @@ mod tests {
 
     /// Exactly how the SDK builds a transport io failure, so the tests below are fed the real
     /// value rather than one hand-shaped to pass: `Error::into_internal_error(err)` is
-    /// `Error::internal_error().data(err.to_string())` (agent-client-protocol-schema-1.7.0
-    /// `src/v1/error.rs:132-136`), and it is what
+    /// `Error::internal_error().data(err.to_string())` (agent-client-protocol-schema-1.26.1
+    /// `src/v1/error.rs:255-257`), and it is what
     /// `transport_outgoing_lines_actor`/`transport_incoming_lines_actor` call on every io error
-    /// (agent-client-protocol-2.1.0 `src/jsonrpc/transport_actor.rs:129,:139,:149,:229`).
+    /// (agent-client-protocol-5.10.0 `src/jsonrpc/transport_actor.rs:110,:120,:154,:275`).
     fn transport_io_error(kind: ErrorKind) -> WireError {
         WireError::into_internal_error(std::io::Error::from(kind))
     }

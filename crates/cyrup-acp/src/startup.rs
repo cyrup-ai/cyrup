@@ -64,8 +64,10 @@
 //! shows it twice; `ACP-065` already ruled that a second source of truth in `_meta` is a second
 //! thing that can disagree, and the same reasoning applies here.
 
-use agent_client_protocol::schema::v1::{ContentBlock, ContentChunk, SessionUpdate, TextContent};
+use agent_client_protocol::v1::schema::{ContentBlock, ContentChunk, SessionUpdate, TextContent};
 use cyrup_session_svc::AgentSession;
+
+use crate::status::{ClientFeatures, Severity, Status};
 
 /// One `## Heading` block of the prelude: a title and the lines under it.
 ///
@@ -316,6 +318,9 @@ fn text_chunk(text: String) -> SessionUpdate {
 /// **It is emitted ahead of the inventory** because it is the actionable half: a client that
 /// renders only the first chunk of a burst must render the instruction, not the skill list.
 ///
+/// A client with notices gets these as notices instead ([`startup_notices`]), so that they are not
+/// taken for the start of the first answer.
+///
 /// # [CYRUP-DELTA] — `quiet_startup` does not suppress it
 ///
 /// **What differs.** `quiet_startup` is [`StartupInventory::show_listing`]'s gate and it is
@@ -331,7 +336,14 @@ fn text_chunk(text: String) -> SessionUpdate {
 pub fn startup_updates(
     model_fallback: Option<&str>,
     inventory: &StartupInventory,
+    features: ClientFeatures,
 ) -> Vec<SessionUpdate> {
+    if features.notices {
+        return startup_notices(model_fallback, inventory)
+            .iter()
+            .filter_map(|status| status.to_update(features))
+            .collect();
+    }
     let mut out = Vec::with_capacity(2);
     // `ACP-017` — first, and before the `ACP-081` suppression can empty the burst entirely.
     out.extend(
@@ -345,6 +357,42 @@ pub fn startup_updates(
     out
 }
 
+/// [`startup_updates`] for a client with notices: the same facts in the same order, in plain text
+/// because a notice has no markdown.
+///
+/// The diagnostics are a notice of their own, since they are warnings and the listing is not.
+fn startup_notices(model_fallback: Option<&str>, inventory: &StartupInventory) -> Vec<Status> {
+    let lines = |title: &str, blocks: &[StartupBlock]| {
+        let lines: Vec<String> = blocks
+            .iter()
+            .filter_map(|block| {
+                let items: Vec<&str> = block
+                    .items
+                    .iter()
+                    .map(|item| item.trim())
+                    .filter(|item| !item.is_empty())
+                    .collect();
+                (!items.is_empty()).then(|| format!("{}: {}", block.title, items.join(", ")))
+            })
+            .collect();
+        (!lines.is_empty()).then(|| format!("{title}\n{}", lines.join("\n")))
+    };
+    let listing: &[StartupBlock] = if inventory.show_listing {
+        &inventory.listing
+    } else {
+        &[]
+    };
+    [
+        model_fallback.map(|text| Status::note(Severity::Warning, text)),
+        lines("Loaded for this session", listing).map(|text| Status::note(Severity::Info, text)),
+        lines("Problems found at startup", &inventory.diagnostics)
+            .map(|text| Status::note(Severity::Warning, text)),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
 /// The `session/new` follow-up chunks, ready for its `follow_up` (`ACP-017`, `ACP-066`,
 /// `ACP-068`, `ACP-081`).
 ///
@@ -352,10 +400,11 @@ pub fn startup_updates(
 /// The caller `extend`s its `follow_up` with this, so an empty vector is "no notification at all"
 /// with no branch at the call site.
 #[must_use]
-pub fn startup_prelude(session: &AgentSession) -> Vec<SessionUpdate> {
+pub fn startup_prelude(session: &AgentSession, features: ClientFeatures) -> Vec<SessionUpdate> {
     startup_updates(
         session.model_fallback_message(),
         &StartupInventory::of(session),
+        features,
     )
 }
 
@@ -501,7 +550,7 @@ mod tests {
     fn a_modelless_session_leads_with_the_model_fallback_warning() {
         let fallback = "No models available. Use /login to log into a provider via OAuth or API \
                         key. See:\n  docs/providers.md\n  docs/models.md";
-        let updates = startup_updates(Some(fallback), &fixture());
+        let updates = startup_updates(Some(fallback), &fixture(), ClientFeatures::default());
         assert_eq!(
             updates.len(),
             2,
@@ -525,7 +574,7 @@ mod tests {
     /// is `None` for every session that has a model, which is the normal case.
     #[test]
     fn a_session_with_a_model_emits_no_banner() {
-        let updates = startup_updates(None, &fixture());
+        let updates = startup_updates(None, &fixture(), ClientFeatures::default());
         assert_eq!(updates.len(), 1, "the inventory alone: {updates:?}");
         assert!(chunk_text(&updates[0]).starts_with("## Context"));
     }
@@ -547,6 +596,7 @@ mod tests {
         let updates = startup_updates(
             Some("Could not restore model a/b. Using c/d"),
             &quiet_and_bare,
+            ClientFeatures::default(),
         );
         assert_eq!(
             updates.len(),
@@ -561,7 +611,55 @@ mod tests {
 
         // A message that is only whitespace is no message: `ACP-081`'s rule, applied to the banner
         // so an empty accessor value cannot produce a blank transcript entry.
-        assert!(startup_updates(Some("   \n"), &StartupInventory::default()).is_empty());
-        assert!(startup_updates(None, &StartupInventory::default()).is_empty());
+        assert!(
+            startup_updates(
+                Some("   \n"),
+                &StartupInventory::default(),
+                ClientFeatures::default()
+            )
+            .is_empty()
+        );
+        assert!(
+            startup_updates(
+                None,
+                &StartupInventory::default(),
+                ClientFeatures::default()
+            )
+            .is_empty()
+        );
+    }
+
+    /// A client with notices gets the same facts as notices, and nothing in the answer.
+    #[test]
+    fn a_client_with_notices_gets_no_startup_text() {
+        let features = ClientFeatures {
+            notices: true,
+            compaction: false,
+        };
+        let updates = startup_updates(Some("No models available."), &fixture(), features);
+        let wire = serde_json::to_value(&updates).unwrap();
+        assert_eq!(
+            wire,
+            serde_json::json!([
+                {
+                    "sessionUpdate": "notice", "severity": "warning",
+                    "title": "No models available."
+                },
+                {
+                    "sessionUpdate": "notice", "severity": "info",
+                    "title": "Loaded for this session",
+                    "description": "Context: AGENTS.md\nSkills: pdf, xlsx\nExtensions: intercom"
+                },
+                {
+                    "sessionUpdate": "notice", "severity": "warning",
+                    "title": "Problems found at startup",
+                    "description": "Skill conflicts: shadowed by ~/.cyrup/skills/pdf (/proj/.cyrup/skills/pdf)"
+                }
+            ])
+        );
+        let mut quiet = fixture();
+        quiet.show_listing = false;
+        assert_eq!(startup_updates(None, &quiet, features).len(), 1);
+        assert!(startup_updates(None, &StartupInventory::default(), features).is_empty());
     }
 }

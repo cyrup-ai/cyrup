@@ -14,13 +14,16 @@
 //! actor answers the SDK's own `method_not_found` at once. (`Agent`'s default, which retains a
 //! message carrying a `sessionId` and retries it as dynamic handlers are added, is the one a
 //! CLIENT's connection consults; it is not on this side, and an earlier reading of it as this side's
-//! is what this section used to warn about.) Measured over the stdio transport: an unserved
-//! `session/close` was answered `-32601`, `"Method not found"`, data `"session/close"`.
+//! is what this section used to warn about.) Measured over the stdio transport, when
+//! nothing served it: `session/close` was answered `-32601`, `"Method not found"`, data `"session/close"`.
 //!
-//! The schema declares 13 ungated agent methods (`AGENT_METHOD_NAMES`, `agent-client-protocol-schema`
-//! 1.7.0 `src/v1/agent.rs`; [`schema_agent_methods`]); this port serves ten, `session/cancel`
+//! **A request that is sent before `initialize` is answered** never gets this far: the SDK refuses it
+//! with `-32600`, as the protocol asks the client to wait. SDK 2.1.0 let it through.
+//!
+//! The schema declares 16 ungated agent methods (`AGENT_METHOD_NAMES`, `agent-client-protocol-schema`
+//! 1.26.1 `src/v1/agent.rs`; [`schema_agent_methods`]); this port serves twelve, `session/cancel`
 //! among them a notification, and declines [`DECLINED_METHODS`]. pi-acp v0.0.33 serves none of the
-//! three either, and its SDK (`@agentclientprotocol/sdk` 0.26.0, `AgentSideConnection`'s request
+//! four either, and its SDK (`@agentclientprotocol/sdk` 0.26.0, `AgentSideConnection`'s request
 //! switch) answers each — and any method it does not know, pi-acp defining no `extMethod` — with
 //! `RequestError.methodNotFound(method)`: `-32601`, message `"Method not found": <method>`, data
 //! `{ method }`. So the chain ends in a catch-all that answers exactly that ([`method_not_found`]):
@@ -45,21 +48,29 @@
 use std::sync::{Arc, OnceLock};
 
 use agent_client_protocol::schema::ProtocolVersion;
-use agent_client_protocol::schema::v1::{
-    AuthenticateRequest, AuthenticateResponse, CancelNotification, DeleteSessionRequest,
-    Implementation, InitializeRequest, InitializeResponse, ListSessionsRequest, LoadSessionRequest,
-    NewSessionRequest, PromptRequest, SetSessionConfigOptionRequest, SetSessionModeRequest,
+use agent_client_protocol::v1::schema::{
+    AuthenticateRequest, AuthenticateResponse, CancelNotification, CloseSessionRequest,
+    DeleteSessionRequest, Implementation, InitializeRequest, InitializeResponse,
+    ListSessionsRequest, LoadSessionRequest, NewSessionRequest, PromptRequest,
+    ResumeSessionRequest, SetSessionConfigOptionRequest, SetSessionModeRequest,
 };
-use agent_client_protocol::{Agent, Client, ConnectTo, ConnectionTo, UntypedMessage};
+use agent_client_protocol::v1::{ConnectionTo, Responder};
+use agent_client_protocol::{Agent, Client, ConnectTo, UntypedMessage};
 
 use crate::error::AcpError;
 use crate::sessions::{AcpHost, SessionManager};
+use crate::status::ClientFeatures;
 
 /// The agent methods the schema declares that this port does not serve, answered
-/// [`method_not_found`] as pi-acp v0.0.33 answers them (`ACP-014`): it has no `session/resume`,
-/// `session/close` or `logout` handler (`src/acp/agent.ts`), so its SDK answers `-32601`. None is
-/// advertised in `agentCapabilities`, so only a client that ignores capabilities sends one.
-pub const DECLINED_METHODS: [&str; 3] = ["session/resume", "session/close", "logout"];
+/// [`method_not_found`] as pi-acp v0.0.33 answers them (`ACP-014`): it has no handler for any of
+/// them (`src/acp/agent.ts`), so its SDK answers `-32601`. None is advertised in
+/// `agentCapabilities`, so only a client that ignores capabilities sends one.
+pub const DECLINED_METHODS: [&str; 4] = [
+    "logout",
+    "auth/status",
+    "session/options",
+    "session/set_title",
+];
 
 /// The agent methods the schema declares that are notifications, not requests: served by an
 /// `on_receive_notification` handler, so a REQUEST of that name is answered [`method_not_found`],
@@ -71,7 +82,7 @@ pub const NOTIFICATION_METHODS: [&str; 1] = ["session/cancel"];
 /// without anyone writing it down. Read by the `ACP-014` completeness guard.
 #[must_use]
 pub fn schema_agent_methods() -> Vec<String> {
-    let names = serde_json::to_value(agent_client_protocol::schema::v1::AGENT_METHOD_NAMES)
+    let names = serde_json::to_value(agent_client_protocol::v1::schema::AGENT_METHOD_NAMES)
         .unwrap_or_default();
     names
         .as_object()
@@ -180,6 +191,9 @@ pub struct ClientView {
     /// `Text(None)`, which is what it would have got from the declined form anyway — minus one
     /// wasted round trip and plus the chunk that tells the user why.
     pub elicitation: bool,
+    /// `ClientCapabilities.session.{notices, compaction}` — whether [`crate::status`] may use the
+    /// updates made for them, or has to write into the answer.
+    pub features: ClientFeatures,
 }
 
 impl Default for ClientView {
@@ -195,6 +209,7 @@ impl Default for ClientView {
             terminal_auth_meta: false,
             terminal: false,
             elicitation: false,
+            features: ClientFeatures::default(),
         }
     }
 }
@@ -221,6 +236,13 @@ impl ClientView {
             terminal: caps.terminal,
             // `.form`, not `.is_some()` — see the field's doc.
             elicitation: caps.elicitation.as_ref().is_some_and(|e| e.form.is_some()),
+            features: caps
+                .session
+                .as_ref()
+                .map_or_else(ClientFeatures::default, |session| ClientFeatures {
+                    notices: session.notices.is_some(),
+                    compaction: session.compaction.is_some(),
+                }),
         }
     }
 }
@@ -332,6 +354,8 @@ pub async fn serve(
     let authenticate = conn.clone();
     let new_session = conn.clone();
     let load_session = conn.clone();
+    let resume_session = conn.clone();
+    let close_session = conn.clone();
     let list_sessions = conn.clone();
     let delete_session = conn.clone();
     let prompt = conn.clone();
@@ -340,7 +364,7 @@ pub async fn serve(
     let cancel = conn.clone();
 
     let served = Agent
-        .builder()
+        .v1()
         .name("cyrup-acp")
         // ---- initialize ---------------------------------------------------------------------
         .on_receive_request(
@@ -411,6 +435,30 @@ pub async fn serve(
                 let sessions = Arc::clone(load_session.sessions());
                 sessions.attach(&cx);
                 sessions.handle_load(req, responder, cx)
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        // ---- session/resume -----------------------------------------------------------------
+        .on_receive_request(
+            async move |req: ResumeSessionRequest, responder, cx: ConnectionTo<Client>| {
+                // As `session/load`, without the replay. See `SessionManager::handle_resume`.
+                let sessions = Arc::clone(resume_session.sessions());
+                sessions.attach(&cx);
+                sessions.handle_resume(req, responder, cx)
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        // ---- session/close ------------------------------------------------------------------
+        .on_receive_request(
+            async move |req: CloseSessionRequest, responder, cx: ConnectionTo<Client>| {
+                let sessions = Arc::clone(close_session.sessions());
+                sessions.attach(&cx);
+                let out = cx.clone();
+                cx.spawn(async move {
+                    let outcome = sessions.close_session(&req).await;
+                    crate::respond_then_notify(outcome, responder, &out)
+                })?;
+                Ok(())
             },
             agent_client_protocol::on_receive_request!(),
         )
@@ -500,7 +548,7 @@ pub async fn serve(
         // `method_not_found`, whose message and data differ. See the module docs.
         .on_receive_request(
             async move |req: UntypedMessage,
-                        responder: agent_client_protocol::Responder<serde_json::Value>,
+                        responder: Responder<serde_json::Value>,
                         _cx: ConnectionTo<Client>| {
                 responder.respond_with_error(method_not_found(&req.method))
             },
@@ -542,7 +590,7 @@ pub async fn serve(
 )]
 mod tests {
     use super::*;
-    use agent_client_protocol::schema::v1::{AuthCapabilities, ClientCapabilities, Meta};
+    use agent_client_protocol::v1::schema::{AuthCapabilities, ClientCapabilities, Meta};
 
     /// ACP-050 — every requested version maps to V1, and the function is total over `u16`.
     #[test]

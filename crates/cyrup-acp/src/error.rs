@@ -14,7 +14,7 @@
 //! which attached an empty list — was observed on a live `session/prompt` refusal, where the client
 //! is told to authenticate and handed no method to authenticate with.
 
-use agent_client_protocol::schema::v1::AuthMethod;
+use agent_client_protocol::v1::schema::AuthMethod;
 use cyrup_session_svc::SessionServiceError;
 
 /// The `AUTH_REQUIRED` message, byte-for-byte from pi-acp v0.0.33 `auth-required.ts` (ACP-016).
@@ -335,9 +335,9 @@ pub enum AcpError {
     ///
     /// **Where the io text actually is.** Every transport io failure on this path is built by
     /// `agent_client_protocol::Error::into_internal_error`, which is
-    /// `Error::internal_error().data(err.to_string())` (agent-client-protocol-schema-1.7.0
-    /// `src/v1/error.rs:132-136`), reached from the outgoing sink and the incoming stream alike
-    /// (agent-client-protocol-2.1.0 `src/jsonrpc/transport_actor.rs:129,:139,:149,:229`). So the
+    /// `Error::internal_error().data(err.to_string())` (agent-client-protocol-schema-1.26.1
+    /// `src/v1/error.rs:255-257`), reached from the outgoing sink and the incoming stream alike
+    /// (agent-client-protocol-5.10.0 `src/jsonrpc/transport_actor.rs:110,:120,:154,:275`). So the
     /// `Broken pipe (os error 32)` sits in the wire error's `data` field and `message` is
     /// the literal `"Internal error"` — [`AcpFailure::into_error`]'s own doc records the same
     /// strum trap from the other side, and a hang-up predicate that reads only `message` is dead
@@ -406,7 +406,7 @@ impl From<AcpError> for agent_client_protocol::Error {
 )]
 mod tests {
     use super::*;
-    use agent_client_protocol::ErrorCode;
+    use agent_client_protocol::v1::schema::ErrorCode as SchemaErrorCode;
 
     /// **ACP-022's canary.** The mid-turn classifier is ANCHORED, and the row that proves it
     /// matters is upstream's own defect: `214031` contains `403`.
@@ -470,9 +470,15 @@ mod tests {
     /// The three named codes are the SDK's, not this module's guesses.
     #[test]
     fn the_named_codes_match_the_sdk() {
-        assert_eq!(i32::from(ErrorCode::AuthRequired), AUTH_REQUIRED_CODE);
-        assert_eq!(i32::from(ErrorCode::InvalidParams), INVALID_PARAMS_CODE);
-        assert_eq!(i32::from(ErrorCode::InternalError), INTERNAL_ERROR_CODE);
+        assert_eq!(i32::from(SchemaErrorCode::AuthRequired), AUTH_REQUIRED_CODE);
+        assert_eq!(
+            i32::from(SchemaErrorCode::InvalidParams),
+            INVALID_PARAMS_CODE
+        );
+        assert_eq!(
+            i32::from(SchemaErrorCode::InternalError),
+            INTERNAL_ERROR_CODE
+        );
     }
 
     /// ACP-016 — the payload is pinned byte-for-byte, and the construction detail that makes it so

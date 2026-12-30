@@ -2,7 +2,7 @@
 //! session whose provider is scripted.
 //!
 //! It exists because `agent_client_protocol::Responder` has a private constructor
-//! (agent-client-protocol-2.1.0 `src/jsonrpc.rs:4536`) and `ConnectionTo<Client>` comes only out of
+//! (agent-client-protocol-5.10.0 `src/jsonrpc.rs:4740`) and `ConnectionTo<Client>` comes only out of
 //! `connect_to`, so the three assertions this module unblocks — `ACP-212`'s rebuild-and-evict,
 //! `ACP-217`'s cancel-during-replay and `ACP-005`'s dispose — cannot be written as unit tests at
 //! any price. See `tests/wire_gaps.rs`.

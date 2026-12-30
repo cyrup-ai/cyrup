@@ -111,7 +111,7 @@ Everything the terminal interface gives you, inside the editor:
 
 - **The built-in tools** — `read`, `write`, `edit`, `bash`, `powershell`, `grep`, `find`, `ls` — with
   the defaults of every other mode (`read`, `bash`, `edit` and `write` are on, see
-  [Tools and permissions](tools-and-permissions.md#the-built-in-tools)), each call shown as it runs,
+  [Tools and permissions](tools-and-permissions.md#the-built-in-tools)), each call shown with its name as it runs,
   and file edits rendered as diffs in the editor's own review UI.
 - **Permission prompts** raised through `session/request_permission`, so you approve a command in
   the editor rather than in a terminal you cannot see.
@@ -121,8 +121,13 @@ Everything the terminal interface gives you, inside the editor:
   `(from codemode script)`.
 - **The same session tree.** Sessions created here are the JSONL sessions the TUI reads. Start in
   Zed, pick it up later with `cyrup --continue`.
-- **Session management** — `session/list`, `session/load` and `session/delete` — so the editor can
-  show your history and resume any of it.
+- **Session management** — `session/list`, `session/load`, `session/resume`, `session/close` and
+  `session/delete` — so the editor can show your history and pick up any of it. `session/resume`
+  continues a session without sending its history again. `session/close` ends a session and keeps
+  its file.
+- **Status kept out of the answer.** An editor that announces support for notices gets retries,
+  warnings and startup information as notices, and one that announces support for compaction sees
+  a compaction start, finish or fail. Other editors get both as text, as before.
 - **Terminal output streamed live** as commands run, not just at the end.
 - **Cancellation** that actually stops the run, wired to the editor's stop button.
 

@@ -1304,36 +1304,37 @@ fn session_load_replays_before_its_response_and_advertises_after_it() {
 /// never, so this only has to outlast a cold debug binary's scheduling.
 const ANSWER_WITHIN: Duration = Duration::from_secs(15);
 
-/// **ACP-014** — `session/close` and `session/resume`, which this port does not serve, are answered
-/// exactly as pi-acp's SDK answers a method pi-acp does not serve (`@agentclientprotocol/sdk` 0.26.0
-/// `RequestError.methodNotFound`): `-32601`, `"Method not found": <method>`, data `{ method }`.
+/// **ACP-014** — a method that this port does not serve is answered exactly as pi-acp's SDK answers
+/// one (`@agentclientprotocol/sdk` 0.26.0 `RequestError.methodNotFound`): `-32601`,
+/// `"Method not found": <method>`, data `{ method }`.
 ///
 /// The row expected these to hang (a request carrying a `sessionId` retained forever); measured, they
 /// did not — the agent side's last resort is `Client`'s default, which never retries — and the wait
 /// here is bounded anyway, so a regression to a hang fails within [`ANSWER_WITHIN`]. The sibling
 /// `session/list`, sent after them on the same connection, must be answered too, so a missing
-/// answer cannot be a transport that never started. Red at the base on the answer itself: the Rust
-/// SDK's default said `"Method not found"` with data `"session/close"`.
+/// answer cannot be a transport that never started.
 #[test]
-fn session_close_and_resume_are_answered_and_the_connection_still_serves() {
+fn a_declined_method_is_answered_and_the_connection_still_serves() {
     let mut acp = Acp::start();
     let session = acp.new_session(2);
-    acp.send(json!({
-        "jsonrpc": "2.0", "id": 3, "method": "session/close",
-        "params": {"sessionId": session}
-    }));
-    acp.send(json!({
-        "jsonrpc": "2.0", "id": 4, "method": "session/resume",
-        "params": {"sessionId": session, "cwd": acp.project.display().to_string()}
-    }));
+    let declined = cyrup_acp::connection::DECLINED_METHODS;
+    for (id, method) in (10..).zip(declined) {
+        acp.send(json!({
+            "jsonrpc": "2.0", "id": id, "method": method,
+            "params": {"sessionId": session}
+        }));
+    }
     acp.send(json!({"jsonrpc": "2.0", "id": 5, "method": "session/list", "params": {}}));
-    let answered = acp.answers_within(&[3, 4, 5], ANSWER_WITHIN);
+    let ids: Vec<u64> = std::iter::once(5)
+        .chain((10..).take(declined.len()))
+        .collect();
+    let answered = acp.answers_within(&ids, ANSWER_WITHIN);
 
     let sibling = answered
         .get(&5)
         .unwrap_or_else(|| panic!("the sibling session/list was not answered:\n{}", acp.dump()));
     assert!(sibling.get("result").is_some(), "{sibling}");
-    for (id, method) in [(3, "session/close"), (4, "session/resume")] {
+    for (id, method) in (10..).zip(declined) {
         let frame = answered.get(&id).unwrap_or_else(|| {
             panic!(
                 "ACP-014: {method} (id {id}) was never answered while the sibling was:\n{}",
@@ -1364,7 +1365,7 @@ fn session_close_and_resume_are_answered_and_the_connection_still_serves() {
 /// no live session is touched) — the shape the row feared an SDK would retain unanswered.
 ///
 /// **What makes it fail.**
-/// - A 14th ungated method in the schema (a `agent-client-protocol-schema` upgrade): it appears in
+/// - A 17th ungated method in the schema (a `agent-client-protocol-schema` upgrade): it appears in
 ///   `AGENT_METHOD_NAMES`, is sent, and is answered `-32601` by the catch-all — but it is not in
 ///   [`cyrup_acp::connection::DECLINED_METHODS`], so this fails naming it: serve it, or decline it
 ///   on purpose by adding it there (with pi-acp's behaviour for it).
@@ -1385,7 +1386,7 @@ fn session_close_and_resume_are_answered_and_the_connection_still_serves() {
 fn every_agent_method_the_schema_declares_is_answered() {
     let declared = cyrup_acp::connection::schema_agent_methods();
     assert!(
-        declared.len() >= 13,
+        declared.len() >= 16,
         "the schema's method list could not be read: {declared:?}"
     );
     for name in cyrup_acp::connection::DECLINED_METHODS

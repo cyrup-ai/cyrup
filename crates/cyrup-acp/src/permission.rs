@@ -65,21 +65,22 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use agent_client_protocol::schema::v1::{
-    ContentBlock, ContentChunk, CreateElicitationRequest, CreateElicitationResponse,
-    ElicitationAction, ElicitationContentValue, ElicitationFormMode, ElicitationSchema,
-    ElicitationSessionScope, Meta, PermissionOption, PermissionOptionId, PermissionOptionKind,
-    RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse, SessionId,
-    SessionUpdate, StringPropertySchema, ToolCallContent, ToolCallStatus, ToolCallUpdate,
-    ToolCallUpdateFields, ToolKind,
+use agent_client_protocol::v1::ConnectionTo;
+use agent_client_protocol::v1::schema::{
+    CreateElicitationRequest, CreateElicitationResponse, ElicitationAction,
+    ElicitationContentValue, ElicitationFormMode, ElicitationSchema, ElicitationSessionScope, Meta,
+    PermissionOption, PermissionOptionId, PermissionOptionKind, RequestPermissionOutcome,
+    RequestPermissionRequest, RequestPermissionResponse, SessionId, StringPropertySchema,
+    ToolCallContent, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, ToolKind,
 };
-use agent_client_protocol::{BoxFuture, Client, ConnectionTo};
+use agent_client_protocol::{BoxFuture, Client};
 use cyrup_session_svc::{
     DialogToolCall, NotifyKind, UiEffect, UiEffectSink, UiKind, UiReply, UiRequest, UiSink,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use crate::connection::ClientView;
+use crate::status::{Severity, Status};
 use crate::turn::TurnSink;
 
 // ---------------------------------------------------------------------------------------------
@@ -139,19 +140,6 @@ const PERMISSION_DIALOG_SCRIPT_OPTIONS: [&str; 5] = [
     "Reject with Reason",
     "Reject All From This Script",
 ];
-
-/// The `_meta` namespace this crate writes under, replacing upstream's `piAcp` (`ACP-148`).
-///
-/// # [CYRUP-DELTA] — the namespace carries cyrup's name, not another product's
-///
-/// **What differs.** pi-acp writes `_meta.piAcp.notify.level`; this writes
-/// `_meta.cyrupAcp.notify.level`.
-///
-/// **What it costs.** A client written against pi-acp's `_meta` reads nothing here. `_meta` is
-/// explicitly non-normative — the spec says implementations *"MUST NOT make assumptions about
-/// values at these keys"* — so nothing in the protocol breaks, and claiming another product's
-/// namespace would be worse than being ignored.
-const META_NAMESPACE: &str = "cyrupAcp";
 
 /// The chat chunk emitted when a dialog has no ACP rendering and is cancelled (`ACP-147`).
 ///
@@ -618,8 +606,9 @@ impl DialogRequest {
 /// # [CYRUP-DELTA] — a dialog about a tool call is an update of that call
 ///
 /// **What differs.** When the dialog names the call it gates ([`DialogRequest::tool_call`]), the
-/// client gets that call: its own id and input, and its name as the title and in
-/// `_meta.cyrup.toolName`. The question goes into `content`. A client can then show the command or
+/// client gets that call: its own id and input, and its name as the name, the title and in
+/// `_meta.cyrup.toolName`, which clients read before the protocol had a name for it. The question
+/// goes into `content`. A client can then show the command or
 /// the diff, and tell which of its rows the question belongs to. pi-acp cannot do this, because over
 /// RPC a dialog does not say what it is about.
 ///
@@ -637,6 +626,7 @@ pub fn ui_tool_call(seq: u64, request: &DialogRequest) -> ToolCallUpdate {
             call.id.clone(),
             ToolCallUpdateFields::new()
                 .status(ToolCallStatus::Pending)
+                .name(call.name.clone())
                 .title(call.name.clone())
                 .content(vec![ToolCallContent::from(request.title())])
                 .raw_input(call.input.clone()),
@@ -698,7 +688,10 @@ pub fn ui_tool_call(seq: u64, request: &DialogRequest) -> ToolCallUpdate {
 // `ACP-148` — the notify effect
 // ---------------------------------------------------------------------------------------------
 
-/// Render a fire-and-forget [`UiEffect`] as a chat chunk, or nothing (`ACP-148`).
+/// A fire-and-forget [`UiEffect`] as something to tell the user, or nothing (`ACP-148`).
+///
+/// A client with notices gets a notice, and any other the chunk described here: see
+/// [`crate::status`].
 ///
 /// Port of pi-acp v0.0.33 `session.ts`'s `notify` branch of `handleExtensionUiRequest`: one
 /// `agent_message_chunk` carrying the guest's message plus a severity in `_meta`. Every other
@@ -721,29 +714,21 @@ pub fn ui_tool_call(seq: u64, request: &DialogRequest) -> ToolCallUpdate {
 /// **What it costs.** A notify emitted with no ACP client attached is dropped, exactly as
 /// `LiveHostServices` drops it with no sink installed.
 #[must_use]
-pub fn notify_chunk(effect: &UiEffect) -> Option<SessionUpdate> {
+pub fn notify_status(effect: &UiEffect) -> Option<Status> {
     match effect {
         UiEffect::Notify { message, kind } => {
-            let mut meta = Meta::new();
-            meta.insert(
-                META_NAMESPACE.to_string(),
-                json!({ "notify": { "level": notify_level(*kind) } }),
-            );
-            Some(SessionUpdate::AgentMessageChunk(
-                ContentChunk::new(ContentBlock::from(message.clone())).meta(meta),
-            ))
+            let severity = match kind {
+                NotifyKind::Info => Severity::Info,
+                NotifyKind::Warning => Severity::Warning,
+                NotifyKind::Error => Severity::Error,
+            };
+            Some(Status::Note {
+                severity,
+                text: message.clone(),
+                level_in_meta: true,
+            })
         }
         _ => None,
-    }
-}
-
-/// pi's exact `notifyType` wire strings (`types.ts:135`), byte-for-byte the ones
-/// `cyrup_modes::rpc`'s `notify_kind_str` emits.
-fn notify_level(kind: NotifyKind) -> &'static str {
-    match kind {
-        NotifyKind::Info => "info",
-        NotifyKind::Warning => "warning",
-        NotifyKind::Error => "error",
     }
 }
 
@@ -848,8 +833,8 @@ impl PermissionBridge {
                 Some(effect) = self.effect_rx.recv() => {
                     // `ACP-148` — fire and forget, on the same synchronous notify route the turn
                     // actor uses. Nothing is awaited here.
-                    if let Some(update) = notify_chunk(&effect) {
-                        client.notify(&session_id, update);
+                    if let Some(status) = notify_status(&effect) {
+                        client.tell(&session_id, &status);
                     }
                 }
                 else => break,
@@ -982,7 +967,7 @@ async fn ask_permission<C: DialogClient + ?Sized>(
 /// `elicitation/create` for [`UiKind::Input`] and [`UiKind::Editor`] (`ACP-147`).
 ///
 /// Upstream has no counterpart: pi-acp emits a chat chunk and cancels both, because ACP had no
-/// text-input carrier when it was written. Schema 1.7.0 has one.
+/// text-input carrier when it was written. Schema 1.26.1 has one.
 ///
 /// # [CYRUP-DELTA] — `Editor` is degraded to a single string field
 ///
@@ -1006,14 +991,12 @@ async fn ask_elicitation<C: DialogClient + ?Sized>(
     request: &DialogRequest,
 ) -> UiReply {
     if !caps.elicitation {
-        // Upstream's branch, with the rewritten string: one chat chunk, then cancel. The cancel
-        // lands on `Text(None)`, identical to `default_ui_reply(UiKind::Input)`, so the fallback
+        // Upstream's branch, with the rewritten string: one chat chunk (or notice), then
+        // cancel. The cancel lands on `Text(None)`, identical to `default_ui_reply(UiKind::Input)`, so the fallback
         // needs no special case.
-        client.notify(
+        client.tell(
             session_id,
-            SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::from(
-                unsupported_dialog_message(request.kind),
-            ))),
+            &Status::note(Severity::Warning, unsupported_dialog_message(request.kind)),
         );
         return deny_default(request.kind);
     }
@@ -1107,7 +1090,9 @@ fn select_options(options: &Value) -> Vec<String> {
 )]
 mod tests {
     use super::*;
-    use agent_client_protocol::schema::v1::{ElicitationAcceptAction, SelectedPermissionOutcome};
+    use agent_client_protocol::v1::schema::{ContentBlock, SessionUpdate};
+    use agent_client_protocol::v1::schema::{ElicitationAcceptAction, SelectedPermissionOutcome};
+    use serde_json::json;
     use std::collections::BTreeMap;
     use std::sync::Mutex;
     use tokio::sync::oneshot;
@@ -1875,11 +1860,21 @@ mod tests {
             (NotifyKind::Warning, "warning"),
             (NotifyKind::Error, "error"),
         ] {
-            let update = notify_chunk(&UiEffect::Notify {
+            let status = notify_status(&UiEffect::Notify {
                 message: "disk is full".to_string(),
                 kind,
             })
             .expect("a notify always renders");
+            let notice = status.to_update(crate::ClientFeatures {
+                notices: true,
+                compaction: false,
+            });
+            let notice = serde_json::to_value(&notice).unwrap();
+            assert_eq!(notice["sessionUpdate"], json!("notice"));
+            assert_eq!(notice["severity"], json!(level));
+            assert_eq!(notice["title"], json!("disk is full"));
+
+            let update = status.to_update(crate::ClientFeatures::default());
             let wire = serde_json::to_value(&update).unwrap();
             assert_eq!(wire["sessionUpdate"], json!("agent_message_chunk"));
             assert_eq!(wire["content"]["text"], json!("disk is full"));
@@ -1887,7 +1882,7 @@ mod tests {
         }
 
         assert!(
-            notify_chunk(&UiEffect::SetStatus {
+            notify_status(&UiEffect::SetStatus {
                 key: "k".to_string(),
                 text: Some("busy".to_string()),
             })
@@ -1895,7 +1890,7 @@ mod tests {
             "a status effect produces no notification at all"
         );
         assert!(
-            notify_chunk(&UiEffect::SetTitle {
+            notify_status(&UiEffect::SetTitle {
                 title: "t".to_string()
             })
             .is_none()

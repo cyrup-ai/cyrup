@@ -82,15 +82,17 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::SystemTime;
 
-use agent_client_protocol::schema::v1::{
-    ContentBlock, ContentChunk, DeleteSessionRequest, DeleteSessionResponse, ListSessionsRequest,
-    ListSessionsResponse, LoadSessionRequest, LoadSessionResponse, Meta, NewSessionRequest,
-    NewSessionResponse, PromptRequest, PromptResponse, SessionId, SessionInfo as AcpSessionInfo,
-    SessionNotification, SessionUpdate, SetSessionConfigOptionRequest,
+use agent_client_protocol::v1::schema::{
+    CloseSessionRequest, CloseSessionResponse, ContentBlock, ContentChunk, DeleteSessionRequest,
+    DeleteSessionResponse, ListSessionsRequest, ListSessionsResponse, LoadSessionRequest,
+    LoadSessionResponse, Meta, NewSessionRequest, NewSessionResponse, PromptRequest,
+    PromptResponse, ResumeSessionRequest, ResumeSessionResponse, SessionId,
+    SessionInfo as AcpSessionInfo, SessionUpdate, SetSessionConfigOptionRequest,
     SetSessionConfigOptionResponse, SetSessionModeRequest, SetSessionModeResponse,
     ToolCallId as AcpToolCallId, UsageUpdate,
 };
-use agent_client_protocol::{BoxFuture, Client, ConnectionTo, Responder};
+use agent_client_protocol::v1::{ConnectionTo, Responder};
+use agent_client_protocol::{BoxFuture, Client, JsonRpcResponse};
 use cyrup_core::{Content, Message};
 use cyrup_session::agent_message::AgentMessage;
 use cyrup_session::header::SessionHeader;
@@ -109,6 +111,7 @@ use crate::error::{AcpError, AcpFailure};
 use crate::ids::{AbsCwd, AcpSessionId, SessionFile};
 use crate::ledger::{Announce, FileSnapshot, ToolCallLedger, ToolClass, ToolStatus, UpdatePatch};
 use crate::permission::{DialogCaps, DialogClient, PermissionBridge};
+use crate::status::{ClientFeatures, CompactionPhase, Status};
 use crate::translate::bash_exit_code;
 use crate::turn::{RunStarted, RuntimeAgent, TurnAgent, TurnHandle, TurnSink};
 /// What [`AcpHost::build_runtime`] is asked for.
@@ -748,7 +751,7 @@ fn tool_result_envelope(content: &[Content], details: Option<&Value>) -> Value {
 /// replay burst, ahead of the response (`ACP-217`).
 ///
 /// `rawInput` is omitted rather than sent as `null`: `ToolCall` is `#[skip_serializing_none]` in
-/// schema 1.7.0, so upstream's explicit `rawInput: null` is not expressible, and an absent key and
+/// schema 1.26.1, so upstream's explicit `rawInput: null` is not expressible, and an absent key and
 /// a null one are the same absence to every client that reads it.
 fn replay_tool_result(
     ledger: &mut ToolCallLedger,
@@ -763,6 +766,7 @@ fn replay_tool_result(
     out.push(ledger.announce(Announce {
         id: id.clone(),
         class,
+        name: tool_name.to_string(),
         // Upstream's `bashCommand(m) ?? toolName`. A persisted `ToolResult` carries no arguments —
         // `Message::ToolResult` has `tool_name`, `content`, `is_error` and `details` and no
         // `rawInput` — so the command is not recoverable at replay time and the tool name is the
@@ -810,8 +814,9 @@ fn replay_tool_result(
 /// **What differs.** Upstream branches on `role === 'user' | 'assistant' | 'toolResult'` and
 /// silently ignores everything else, which over pi's wire is everything else there is. cyrup's
 /// `AgentMessage` is a genuine superset: `BashExecution` (a `!` shell command the user ran),
-/// `Custom` (an extension's `sendMessage`), `BranchSummary` and `CompactionSummary`. Each is
-/// skipped here, matching upstream's shape by arriving at it deliberately rather than by accident.
+/// `Custom` (an extension's `sendMessage`), `BranchSummary` and `CompactionSummary`. The last is a
+/// finished `compaction_update` for a client that asked for those. Each other one is skipped here,
+/// matching upstream's shape by arriving at it deliberately rather than by accident.
 /// `ReplayItem::CacheMiss` and `ReplayItem::CompactionCost` are skipped for the same reason: they
 /// are TUI chrome (`interactive-mode.ts`'s cache-miss notices) with no ACP counterpart.
 ///
@@ -820,7 +825,11 @@ fn replay_tool_result(
 /// unaffected — this is a projection for display — and inventing a `user_message_chunk` for a
 /// shell command the model never saw as a user turn would misrepresent the transcript.
 #[must_use]
-pub fn replay_updates(items: &[ReplayItem], cwd: &AbsCwd) -> Vec<SessionUpdate> {
+pub fn replay_updates(
+    items: &[ReplayItem],
+    cwd: &AbsCwd,
+    features: ClientFeatures,
+) -> Vec<SessionUpdate> {
     // A fresh ledger per replay: ids are the persisted ones, and the announce/finish pairing is
     // what `ACP-215`'s "both updates carry the same toolCallId" rests on. The cwd is the ledger's
     // because `ACP-130` resolves every emitted path against it.
@@ -862,6 +871,16 @@ pub fn replay_updates(items: &[ReplayItem], cwd: &AbsCwd) -> Vec<SessionUpdate> 
                 *is_error,
                 details.as_ref(),
             )),
+            AgentMessage::CompactionSummary(compaction) => {
+                let status = Status::Compaction {
+                    id: uuid::Uuid::now_v7().to_string(),
+                    phase: CompactionPhase::Completed {
+                        summary: Some(compaction.summary.clone()),
+                    },
+                    fallback: None,
+                };
+                out.extend(status.to_update(features));
+            }
             _ => {}
         }
     }
@@ -1010,8 +1029,8 @@ impl RestoreGate {
 /// ([`crate::permission::deny_default`]) apply — which is the same fail-closed answer a client that
 /// has hung up produces, and is therefore an honest stand-in rather than a stub.
 enum WireClient {
-    /// A real peer.
-    Live(ConnectionTo<Client>),
+    /// A real peer, and what it asked for in `initialize`.
+    Live(ConnectionTo<Client>, ClientFeatures),
     /// No connection has been attached. See the type's doc.
     Detached,
 }
@@ -1020,8 +1039,15 @@ impl TurnSink for WireClient {
     fn notify(&self, session_id: &SessionId, update: SessionUpdate) {
         match self {
             // `ACP-122` — a `send_notification` that fails must not stop the turn completing.
-            Self::Live(cx) => cx.notify(session_id, update),
+            Self::Live(cx, _) => cx.notify(session_id, update),
             Self::Detached => {}
+        }
+    }
+
+    fn features(&self) -> ClientFeatures {
+        match self {
+            Self::Live(_, features) => *features,
+            Self::Detached => ClientFeatures::default(),
         }
     }
 }
@@ -1029,16 +1055,16 @@ impl TurnSink for WireClient {
 impl DialogClient for WireClient {
     fn request_permission(
         &self,
-        request: agent_client_protocol::schema::v1::RequestPermissionRequest,
+        request: agent_client_protocol::v1::schema::RequestPermissionRequest,
     ) -> BoxFuture<
         'static,
         Result<
-            agent_client_protocol::schema::v1::RequestPermissionResponse,
+            agent_client_protocol::v1::schema::RequestPermissionResponse,
             agent_client_protocol::Error,
         >,
     > {
         match self {
-            Self::Live(cx) => cx.request_permission(request),
+            Self::Live(cx, _) => cx.request_permission(request),
             // `ACP-150` — a refusal is answered with the deny default by the bridge, never dropped.
             Self::Detached => Box::pin(async { Err(detached_client()) }),
         }
@@ -1046,16 +1072,16 @@ impl DialogClient for WireClient {
 
     fn create_elicitation(
         &self,
-        request: agent_client_protocol::schema::v1::CreateElicitationRequest,
+        request: agent_client_protocol::v1::schema::CreateElicitationRequest,
     ) -> BoxFuture<
         'static,
         Result<
-            agent_client_protocol::schema::v1::CreateElicitationResponse,
+            agent_client_protocol::v1::schema::CreateElicitationResponse,
             agent_client_protocol::Error,
         >,
     > {
         match self {
-            Self::Live(cx) => cx.create_elicitation(request),
+            Self::Live(cx, _) => cx.create_elicitation(request),
             Self::Detached => Box::pin(async { Err(detached_client()) }),
         }
     }
@@ -1072,6 +1098,10 @@ struct WireSink(Arc<WireClient>);
 impl TurnSink for WireSink {
     fn notify(&self, session_id: &SessionId, update: SessionUpdate) {
         self.0.notify(session_id, update);
+    }
+
+    fn features(&self) -> ClientFeatures {
+        self.0.features()
     }
 }
 
@@ -1417,6 +1447,63 @@ impl LiveSession {
     }
 }
 
+/// What a client is told after the response to `session/load` or `session/resume`: the title, the
+/// context window and the commands.
+async fn reopened_updates(session: &AgentSession) -> Vec<SessionUpdate> {
+    // `ACP-217` — deliberately after the response, which is upstream's `setTimeout(fn, 0)`
+    // and its stated reason: *"some clients (e.g. Zed) will ignore notifications for an
+    // unknown sessionId"*. The command set itself is `crate::commands`' (`ACP-071`,
+    // `ACP-267`…`ACP-272`); the ORDERING is this unit's, and it is what is asserted here.
+    // `ACP-069` / `ACP-293` — `available_commands_update`, the ONE function both handlers
+    // call. `merge_commands(Vec::new())` (this line before integration) advertised the
+    // built-ins alone, so every prompt template, skill and extension command was missing
+    // from the client's palette after a load and present after a new.
+    //
+    // [CYRUP-DELTA] `ACP-300` — the stored title is published HERE, first in the follow-up,
+    // where upstream publishes it inside `restoreSession`, before the replay and the
+    // response. Moved for `ACP-217`'s reason: Zed ignores notifications for a session id
+    // it does not know yet, and before the `LoadSessionResponse` it may not. What it costs:
+    // a client that renders the title from the replay's first frames sees it one response
+    // later. `ACP-302`'s `usage_update` follows it, which IS upstream's order
+    // (`agent.ts:1088-1093`, after the load and before the commands).
+    stored_title(session)
+        .await
+        .map(|title| crate::config_options::session_info_update(Some(title), None))
+        .into_iter()
+        .chain(crate::turn::usage_of(session).await)
+        .chain(std::iter::once(crate::commands::available_commands_update(
+            session,
+        )))
+        .collect()
+}
+
+/// Write a reopened session to the client: the replay, the response, then the rest (`ACP-217`).
+fn answer_reopened<R: JsonRpcResponse>(
+    outcome: Result<LoadOutcome<R>, AcpFailure>,
+    responder: Responder<R>,
+    cx: &ConnectionTo<Client>,
+) {
+    match outcome {
+        Ok(LoadOutcome {
+            session_id,
+            replay,
+            response,
+            follow_up,
+        }) => {
+            for update in replay {
+                cx.notify(&session_id, update);
+            }
+            let _ = responder.respond(response);
+            for update in follow_up {
+                cx.notify(&session_id, update);
+            }
+        }
+        Err(failure) => {
+            let _ = responder.respond_with_error(failure.into());
+        }
+    }
+}
+
 /// What `session/load` produces, in the three parts `ACP-217` requires be written in **this** order.
 ///
 /// # Why this is not [`crate::HandlerOutcome`]
@@ -1432,13 +1519,15 @@ impl LiveSession {
 /// `SessionScoped` returns `None` for it and `respond_then_notify` has nothing to address a
 /// follow-up to. That is not an oversight in `lib.rs`; it is why `session/load` gets its own
 /// outcome type and its own driver, [`SessionManager::handle_load`].
-pub struct LoadOutcome {
+///
+/// `R` is the response, so that `session/resume` is the same thing with an empty `replay`.
+pub struct LoadOutcome<R = LoadSessionResponse> {
     /// The session these updates belong to — the client's own id, echoed back.
     pub session_id: SessionId,
     /// Written **before** the response, in order (`ACP-214`…`ACP-217`).
     pub replay: Vec<SessionUpdate>,
     /// The response itself.
-    pub response: LoadSessionResponse,
+    pub response: R,
     /// Written **after** the response (`ACP-217`).
     pub follow_up: Vec<SessionUpdate>,
 }
@@ -1479,10 +1568,17 @@ impl SessionManager {
         let _ = self.cx.set(cx.clone());
     }
 
+    /// What the client asked for in `initialize`.
+    fn features(&self) -> ClientFeatures {
+        self.client
+            .get()
+            .map_or_else(ClientFeatures::default, |view| view.features)
+    }
+
     /// The client half of this connection, or the detached stand-in.
     fn wire(&self) -> Arc<WireClient> {
         Arc::new(match self.cx.get() {
-            Some(cx) => WireClient::Live(cx.clone()),
+            Some(cx) => WireClient::Live(cx.clone(), self.features()),
             None => WireClient::Detached,
         })
     }
@@ -2130,10 +2226,8 @@ impl SessionManager {
         client: Option<&ClientView>,
         id: SessionId,
     ) -> Result<HandlerOutcome<NewSessionResponse>, AcpFailure> {
-        // `ACP-054` is the client's, read at `initialize`; nothing on the session response varies
-        // with it, which is why this parameter is unused rather than absent — it is the seam
-        // `ACP-Q16`'s startup-prelude `_meta` would have used, and `ACP-065`'s decision closes it.
-        let _ = client;
+        // Nothing on the response itself varies with the client, only how the prelude is told.
+        let features = client.map_or_else(ClientFeatures::default, |view| view.features);
         let session = runtime.session().await;
         let (modes, options) = crate::config_options::session_surface(&session).await;
         // `ACP-068` / `ACP-069` — both follow-ups, in this order, and both AFTER the response.
@@ -2144,7 +2238,7 @@ impl SessionManager {
         // `ACP-081` — a project with nothing to report contributes no chunk at all, rather than
         // upstream's degenerate single-newline one.
         let mut follow_up = Vec::with_capacity(3);
-        follow_up.extend(crate::startup::startup_prelude(&session));
+        follow_up.extend(crate::startup::startup_prelude(&session, features));
         // `ACP-302` — the context window, now that the client knows the session id, so the meter
         // is right before the first prompt (pi-acp v0.0.34 `agent.ts:400-406`). Before the command
         // advertisement, as there.
@@ -2194,30 +2288,8 @@ impl SessionManager {
     /// [`AcpFailure::InvalidParams`] for a non-absolute cwd (`cwd must be an absolute path: <p>`,
     /// byte-for-byte) or an unknown id, and whatever the build failure classifies as.
     pub async fn prepare_load(&self, req: &LoadSessionRequest) -> Result<LoadOutcome, AcpFailure> {
-        // `ACP-211` — first statement. `session/load` with a relative cwd performs no filesystem
-        // work at all, which is what the unit's verify asserts.
-        let cwd = AbsCwd::parse(req.cwd.clone())?;
-        // `NEW` (area 4d) — the live slot before the disk scan. See
-        // [`SessionManager::load_target`]: a session that has not yet written an assistant message
-        // has no `*.jsonl` for `locate` to find, and answering `Unknown sessionId` for the session
-        // that is live in the slot at that moment is the bug.
-        let file = self.load_target(&req.session_id).await?;
-
-        // Upstream's `opts?.cwd ?? stored.cwd`: the request's cwd wins, because a client that moved
-        // a project is telling the agent where it is now.
-        let runtime = self
-            .gate
-            .rebuild(|| {
-                self.build_and_install(
-                    &req.session_id,
-                    SessionTarget::Resume(file.path().to_path_buf()),
-                    cwd.clone(),
-                )
-            })
-            .await?;
-
-        let session = runtime.session().await;
-        let replay = replay_updates(&session.replay_items().await, &cwd);
+        let (session, cwd) = self.reopen(&req.session_id, &req.cwd).await?;
+        let replay = replay_updates(&session.replay_items().await, &cwd, self.features());
         // `ACP-062` / `ACP-064` — the same one-read surface `session/new` advertises, so a client
         // that reloads a session is not left with a stale mode list from the session it left.
         let (modes, options) = crate::config_options::session_surface(&session).await;
@@ -2228,32 +2300,62 @@ impl SessionManager {
             response: LoadSessionResponse::new()
                 .modes(modes)
                 .config_options(options),
-            // `ACP-217` — deliberately after the response, which is upstream's `setTimeout(fn, 0)`
-            // and its stated reason: *"some clients (e.g. Zed) will ignore notifications for an
-            // unknown sessionId"*. The command set itself is `crate::commands`' (`ACP-071`,
-            // `ACP-267`…`ACP-272`); the ORDERING is this unit's, and it is what is asserted here.
-            // `ACP-069` / `ACP-293` — `available_commands_update`, the ONE function both handlers
-            // call. `merge_commands(Vec::new())` (this line before integration) advertised the
-            // built-ins alone, so every prompt template, skill and extension command was missing
-            // from the client's palette after a load and present after a new.
-            //
-            // [CYRUP-DELTA] `ACP-300` — the stored title is published HERE, first in the follow-up,
-            // where upstream publishes it inside `restoreSession`, before the replay and the
-            // response. Moved for `ACP-217`'s reason: Zed ignores notifications for a session id
-            // it does not know yet, and before the `LoadSessionResponse` it may not. What it costs:
-            // a client that renders the title from the replay's first frames sees it one response
-            // later. `ACP-302`'s `usage_update` follows it, which IS upstream's order
-            // (`agent.ts:1088-1093`, after the load and before the commands).
-            follow_up: stored_title(&session)
-                .await
-                .map(|title| crate::config_options::session_info_update(Some(title), None))
-                .into_iter()
-                .chain(crate::turn::usage_of(&session).await)
-                .chain(std::iter::once(crate::commands::available_commands_update(
-                    &session,
-                )))
-                .collect(),
+            follow_up: reopened_updates(&session).await,
         })
+    }
+
+    /// `session/resume`'s pure core: [`SessionManager::prepare_load`] without the replay, for a
+    /// client that still has the conversation.
+    ///
+    /// # Errors
+    ///
+    /// As [`SessionManager::prepare_load`].
+    pub async fn prepare_resume(
+        &self,
+        req: &ResumeSessionRequest,
+    ) -> Result<LoadOutcome<ResumeSessionResponse>, AcpFailure> {
+        let (session, _) = self.reopen(&req.session_id, &req.cwd).await?;
+        let (modes, options) = crate::config_options::session_surface(&session).await;
+        Ok(LoadOutcome {
+            session_id: req.session_id.clone(),
+            replay: Vec::new(),
+            response: ResumeSessionResponse::new()
+                .modes(modes)
+                .config_options(options),
+            follow_up: reopened_updates(&session).await,
+        })
+    }
+
+    /// Put the stored session `id` in the live slot, at `cwd`. The half that `session/load` and
+    /// `session/resume` share; see [`SessionManager::prepare_load`].
+    async fn reopen(
+        &self,
+        id: &SessionId,
+        cwd: &Path,
+    ) -> Result<(Arc<AgentSession>, AbsCwd), AcpFailure> {
+        // `ACP-211` — first statement. A relative cwd performs no filesystem
+        // work at all, which is what the unit's verify asserts.
+        let cwd = AbsCwd::parse(cwd.to_path_buf())?;
+        // `NEW` (area 4d) — the live slot before the disk scan. See
+        // [`SessionManager::load_target`]: a session that has not yet written an assistant message
+        // has no `*.jsonl` for `locate` to find, and answering `Unknown sessionId` for the session
+        // that is live in the slot at that moment is the bug.
+        let file = self.load_target(id).await?;
+
+        // Upstream's `opts?.cwd ?? stored.cwd`: the request's cwd wins, because a client that moved
+        // a project is telling the agent where it is now.
+        let runtime = self
+            .gate
+            .rebuild(|| {
+                self.build_and_install(
+                    id,
+                    SessionTarget::Resume(file.path().to_path_buf()),
+                    cwd.clone(),
+                )
+            })
+            .await?;
+
+        Ok((runtime.session().await, cwd))
     }
 
     /// Drive `session/load` end to end: replay, then the response, then the command advertisement
@@ -2307,36 +2409,73 @@ impl SessionManager {
         let this = Arc::clone(self);
         let out = cx.clone();
         cx.spawn(async move {
-            match this.prepare_load(&req).await {
-                Ok(LoadOutcome {
-                    session_id,
-                    replay,
-                    response,
-                    follow_up,
-                }) => {
-                    for update in replay {
-                        // `ACP-122` — a failed notification must not stop the load, mirroring
-                        // upstream's unconditional silent `.catch(() => {})`.
-                        let _ = out.send_notification(SessionNotification::new(
-                            session_id.clone(),
-                            update,
-                        ));
-                    }
-                    let _ = responder.respond(response);
-                    for update in follow_up {
-                        let _ = out.send_notification(SessionNotification::new(
-                            session_id.clone(),
-                            update,
-                        ));
-                    }
-                }
-                Err(failure) => {
-                    let _ = responder.respond_with_error(failure.into());
-                }
-            }
+            answer_reopened(this.prepare_load(&req).await, responder, &out);
             Ok(())
         })?;
         Ok(())
+    }
+
+    /// Drive `session/resume`: the response, then the same follow-up as a load.
+    ///
+    /// Spawned and answered as [`SessionManager::handle_load`] is, and for the same reasons.
+    ///
+    /// # Errors
+    ///
+    /// As [`SessionManager::handle_load`].
+    pub fn handle_resume(
+        self: &Arc<Self>,
+        req: ResumeSessionRequest,
+        responder: Responder<ResumeSessionResponse>,
+        cx: ConnectionTo<Client>,
+    ) -> Result<(), agent_client_protocol::Error> {
+        let this = Arc::clone(self);
+        let out = cx.clone();
+        cx.spawn(async move {
+            answer_reopened(this.prepare_resume(&req).await, responder, &out);
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    /// `session/close`: stop what the session is doing and let go of it. Its file stays.
+    ///
+    /// A `session/prompt` that is still running is answered `cancelled`. Closing a session that is
+    /// not live is a success, as the protocol asks, whether or not it exists. A later
+    /// `session/prompt` for the id opens it again from its file, as it does after any other
+    /// session has taken the slot ([`SessionManager::restore_session`]).
+    ///
+    /// # Errors
+    ///
+    /// None. The `Result` is the shape [`crate::respond_then_notify`] takes.
+    pub async fn close_session(
+        &self,
+        req: &CloseSessionRequest,
+    ) -> Result<HandlerOutcome<CloseSessionResponse>, AcpFailure> {
+        let _ = self.retire(&req.session_id).await;
+        Ok(HandlerOutcome::plain(CloseSessionResponse::new()))
+    }
+
+    /// Take `id` out of the live slot, stop it, and return the path of its file. `None` when it is
+    /// not the live session, or was never written.
+    async fn retire(&self, id: &SessionId) -> Option<PathBuf> {
+        let taken = self.take_live(id).await;
+
+        // `NEW` (area 4d) — and the binding with it. `install`'s teardown contract applies at every
+        // exit, not only at a replacement: without this the deleted session's turn actor and config
+        // pump survive, `turn_for` keeps answering `Some` for the deleted id, and a later
+        // `session/cancel` for it reaches a live actor over a disposed agent. Unconditional because
+        // `unbind` filters on the binding's own id, so a delete aimed at a merely-stored session is
+        // a no-op here. Before the dispose, so an outstanding `session/prompt` is answered by
+        // `TurnActor::run`'s teardown (`cancelled`, `ACP-224`'s stated cost) rather than by the run
+        // fanout closing underneath it.
+        self.unbind(id);
+
+        match taken {
+            // `LiveSession::dispose_and_take_path` consumes the session: there is no other way to
+            // learn the live session's path, so the dispose cannot be dropped or reordered here.
+            Some(live) => live.dispose_and_take_path().await,
+            None => None,
+        }
     }
 
     /// `session/list` (`ACP-203`…`ACP-208`, `ACP-223`).
@@ -2364,7 +2503,7 @@ impl SessionManager {
     /// # [CYRUP-DELTA] — `nextCursor` is omitted on the last page, not `null`
     ///
     /// **What differs.** Upstream returns `nextCursor: null` explicitly. `ListSessionsResponse` in
-    /// schema 1.7.0 carries `#[skip_serializing_none]`, so `None` serializes as an **absent key**
+    /// schema 1.26.1 carries `#[skip_serializing_none]`, so `None` serializes as an **absent key**
     /// and there is no way to emit the literal `null` short of hand-writing the frame. `_meta` is
     /// still `{}` rather than absent, which `.meta(Meta::new())` is required for and which the ACP
     /// spec does distinguish.
@@ -2482,24 +2621,7 @@ impl SessionManager {
         // `ACP-219` — if the target is the live session, take it out of the slot and dispose it
         // BEFORE anything touches the file. Its own `session_file()` is the authoritative path for
         // that case; `find_stored` is the fallback for a session that is merely on disk.
-        let taken = self.take_live(&req.session_id).await;
-
-        // `NEW` (area 4d) — and the binding with it. `install`'s teardown contract applies at every
-        // exit, not only at a replacement: without this the deleted session's turn actor and config
-        // pump survive, `turn_for` keeps answering `Some` for the deleted id, and a later
-        // `session/cancel` for it reaches a live actor over a disposed agent. Unconditional because
-        // `unbind` filters on the binding's own id, so a delete aimed at a merely-stored session is
-        // a no-op here. Before the dispose, so an outstanding `session/prompt` is answered by
-        // `TurnActor::run`'s teardown (`cancelled`, `ACP-224`'s stated cost) rather than by the run
-        // fanout closing underneath it.
-        self.unbind(&req.session_id);
-
-        let live_path = match taken {
-            // `LiveSession::dispose_and_take_path` consumes the session: there is no other way to
-            // learn the live session's path, so the dispose cannot be dropped or reordered here.
-            Some(live) => live.dispose_and_take_path().await,
-            None => None,
-        };
+        let live_path = self.retire(&req.session_id).await;
 
         let file = live_path
             .and_then(|path| SessionFile::resolve(&root, &path).ok())
@@ -2731,7 +2853,7 @@ impl SessionManager {
         &self,
         id: &SessionId,
         runtime: &Arc<AgentSessionRuntime>,
-        prompt: &[agent_client_protocol::schema::v1::ContentBlock],
+        prompt: &[agent_client_protocol::v1::schema::ContentBlock],
     ) {
         // A prompt with no text (an image alone) titles nothing and leaves the flag set.
         let Some(derived) = crate::commands::prompt_to_session_title(prompt) else {
@@ -3717,7 +3839,7 @@ mod tests {
 
     /// ACP-208's wire shape, measured rather than assumed. `_meta` MUST be `{}` and not absent;
     /// `nextCursor` is **omitted** on the last page rather than `null`, because
-    /// `ListSessionsResponse` carries `#[skip_serializing_none]` in schema 1.7.0 — the recorded
+    /// `ListSessionsResponse` carries `#[skip_serializing_none]` in schema 1.26.1 — the recorded
     /// delta, pinned here so a schema bump that changes it is a failing test rather than a surprise.
     #[tokio::test]
     async fn the_last_page_omits_the_cursor_and_keeps_meta() {
@@ -4327,6 +4449,7 @@ mod tests {
         let out = replay_updates(
             &[user("first"), assistant("second"), empty, user("third")],
             &cwd,
+            ClientFeatures::default(),
         );
 
         let json: Vec<Value> = out.iter().map(json_of).collect();
@@ -4353,9 +4476,36 @@ mod tests {
         let out = replay_updates(
             &[ReplayItem::Message(Box::new(bash)), user("only me")],
             &cwd,
+            ClientFeatures::default(),
         );
         assert_eq!(out.len(), 1);
         assert_eq!(json_of(&out[0])["content"]["text"], "only me");
+    }
+
+    /// A compaction in the transcript is told to a client that asked for compactions, in its place,
+    /// and to no other.
+    #[test]
+    fn a_replayed_compaction_is_finished_and_has_its_summary() {
+        let cwd = AbsCwd::parse("/proj/a").unwrap();
+        let compaction: AgentMessage = serde_json::from_value(serde_json::json!({
+            "role": "compactionSummary", "summary": "The story so far", "tokensBefore": 9
+        }))
+        .unwrap();
+        let items = [ReplayItem::Message(Box::new(compaction)), user("and then")];
+        assert_eq!(
+            replay_updates(&items, &cwd, ClientFeatures::default()).len(),
+            1
+        );
+        let features = ClientFeatures {
+            notices: false,
+            compaction: true,
+        };
+        let out = replay_updates(&items, &cwd, features);
+        let first = json_of(&out[0]);
+        assert_eq!(first["sessionUpdate"], "compaction_update");
+        assert_eq!(first["status"], "completed");
+        assert_eq!(first["summary"][0]["text"], "The story so far");
+        assert_eq!(json_of(&out[1])["content"]["text"], "and then");
     }
 
     /// ACP-215, ported from `test/component/session-load-toolresult.test.ts`: four notifications in
@@ -4368,8 +4518,8 @@ mod tests {
             tool_result("call-ok", "read", "file contents", false, None),
             tool_result("call-bad", "write", "boom", true, None),
         ];
-        let first = replay_updates(&items, &cwd);
-        let second = replay_updates(&items, &cwd);
+        let first = replay_updates(&items, &cwd, ClientFeatures::default());
+        let second = replay_updates(&items, &cwd, ClientFeatures::default());
 
         let json: Vec<Value> = first.iter().map(json_of).collect();
         assert_eq!(json.len(), 4, "{json:?}");
@@ -4420,7 +4570,7 @@ mod tests {
             timestamp: 0,
             nested_calls: None,
         })));
-        let out = replay_updates(&[item], &cwd);
+        let out = replay_updates(&[item], &cwd, ClientFeatures::default());
         let update = json_of(&out[1]);
         assert_eq!(update["content"][0]["content"]["text"], "printed\nhello");
         assert_eq!(update["content"][1]["content"]["type"], "image");
@@ -4442,9 +4592,13 @@ mod tests {
             ("bash", "execute"),
             ("some_mcp_tool", "other"),
         ] {
-            let out = replay_updates(&[tool_result("c1", name, "x", false, None)], &cwd);
+            let out = replay_updates(
+                &[tool_result("c1", name, "x", false, None)],
+                &cwd,
+                ClientFeatures::default(),
+            );
             // `ToolCall.kind` carries `skip_serializing_if = "ToolKind::is_default"` in schema
-            // 1.7.0, so `other` is an ABSENT key on the wire rather than `"kind":"other"`. Pinned
+            // 1.26.1, so `other` is an ABSENT key on the wire rather than `"kind":"other"`. Pinned
             // here because a reader comparing raw frames would otherwise call it a missing field.
             let on_the_wire = json_of(&out[0])
                 .get("kind")
@@ -4474,6 +4628,7 @@ mod tests {
                 Some(details),
             )],
             &cwd,
+            ClientFeatures::default(),
         );
         assert_eq!(
             json_of(&out[1])["content"][0]["content"]["text"],
@@ -4487,7 +4642,11 @@ mod tests {
     #[test]
     fn a_replayed_bash_result_is_a_terminal_and_an_exit() {
         let cwd = AbsCwd::parse("/proj/a").unwrap();
-        let out = replay_updates(&[tool_result("sh1", "bash", "hello\n", false, None)], &cwd);
+        let out = replay_updates(
+            &[tool_result("sh1", "bash", "hello\n", false, None)],
+            &cwd,
+            ClientFeatures::default(),
+        );
         let json: Vec<Value> = out.iter().map(json_of).collect();
         assert_eq!(json.len(), 2);
         assert_eq!(json[0]["content"][0]["terminalId"], "sh1");
@@ -4498,7 +4657,11 @@ mod tests {
         assert!(json[1]["_meta"]["terminal_exit"]["signal"].is_null());
         assert_eq!(json[1]["status"], "completed");
 
-        let empty = replay_updates(&[tool_result("sh2", "bash", "", false, None)], &cwd);
+        let empty = replay_updates(
+            &[tool_result("sh2", "bash", "", false, None)],
+            &cwd,
+            ClientFeatures::default(),
+        );
         let empty_json = json_of(&empty[1]);
         assert!(
             empty_json["_meta"].get("terminal_output").is_none(),
@@ -4506,7 +4669,11 @@ mod tests {
         );
         assert_eq!(empty_json["_meta"]["terminal_exit"]["exit_code"], 0);
 
-        let failed = replay_updates(&[tool_result("sh3", "bash", "boom", true, None)], &cwd);
+        let failed = replay_updates(
+            &[tool_result("sh3", "bash", "boom", true, None)],
+            &cwd,
+            ClientFeatures::default(),
+        );
         let failed_json = json_of(&failed[1]);
         assert_eq!(failed_json["status"], "failed");
         assert_eq!(failed_json["_meta"]["terminal_exit"]["exit_code"], 1);
@@ -4525,7 +4692,7 @@ mod tests {
             ))],
             response: LoadSessionResponse::new(),
             follow_up: vec![SessionUpdate::AvailableCommandsUpdate(
-                agent_client_protocol::schema::v1::AvailableCommandsUpdate::new(Vec::new()),
+                agent_client_protocol::v1::schema::AvailableCommandsUpdate::new(Vec::new()),
             )],
         };
         assert_eq!(
@@ -4553,7 +4720,7 @@ mod tests {
             err_of(
                 mgr.set_mode(&SetSessionModeRequest::new(
                     SessionId::new("s1"),
-                    agent_client_protocol::schema::v1::SessionModeId::new("off")
+                    agent_client_protocol::v1::schema::SessionModeId::new("off")
                 ))
                 .await
             ),
@@ -4565,9 +4732,9 @@ mod tests {
             err_of(
                 mgr.set_config_option(&SetSessionConfigOptionRequest::new(
                     SessionId::new("s1"),
-                    agent_client_protocol::schema::v1::SessionConfigId::new("model"),
-                    agent_client_protocol::schema::v1::SessionConfigOptionValue::value_id(
-                        agent_client_protocol::schema::v1::SessionConfigValueId::new("x")
+                    agent_client_protocol::v1::schema::SessionConfigId::new("model"),
+                    agent_client_protocol::v1::schema::SessionConfigOptionValue::value_id(
+                        agent_client_protocol::v1::schema::SessionConfigValueId::new("x")
                     ),
                 ))
                 .await

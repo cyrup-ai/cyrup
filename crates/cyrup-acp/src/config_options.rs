@@ -82,12 +82,13 @@
 use std::collections::HashMap;
 
 use agent_client_protocol::schema::MaybeUndefined;
-use agent_client_protocol::schema::v1::{
+use agent_client_protocol::v1::schema::{
     AgentAuthCapabilities, AgentCapabilities, AuthMethod, AuthMethodTerminal, McpCapabilities,
-    Meta, PromptCapabilities, SessionConfigOption, SessionConfigOptionCategory,
-    SessionConfigOptionValue, SessionConfigSelectOption, SessionDeleteCapabilities,
-    SessionInfoUpdate, SessionListCapabilities, SessionMode, SessionModeId, SessionModeState,
-    SessionUpdate, SetSessionConfigOptionResponse, SetSessionModeResponse,
+    Meta, PromptCapabilities, SessionCloseCapabilities, SessionConfigOption,
+    SessionConfigOptionCategory, SessionConfigOptionValue, SessionConfigSelectOption,
+    SessionDeleteCapabilities, SessionInfoUpdate, SessionListCapabilities, SessionMode,
+    SessionModeId, SessionModeState, SessionResumeCapabilities, SessionUpdate,
+    SetSessionConfigOptionResponse, SetSessionModeResponse,
 };
 use cyrup_core::ModelThinkingLevel;
 use cyrup_session_svc::AgentSession;
@@ -166,7 +167,7 @@ pub fn embedded_context_enabled(raw: Option<&str>) -> bool {
 ///
 /// # [CYRUP-DELTA] — two capabilities the Rust schema offers and pi-acp could not
 ///
-/// **What differs.** 1.7.0 adds `SessionCapabilities.additional_directories` and
+/// **What differs.** The schema has `SessionCapabilities.additional_directories` and
 /// `AgentAuthCapabilities.logout`. **Neither is advertised**, because neither has an
 /// implementation: `NewSessionRequest.additional_directories` reaches no cyrup seam, and there is
 /// no `authenticate`-side logout. An advertised capability with no implementation is worse than an
@@ -177,7 +178,7 @@ pub fn embedded_context_enabled(raw: Option<&str>) -> bool {
 ///
 /// # `ACP-Q9`, decided — the session capabilities are advertised, not gated
 ///
-/// `loadSession: true` and `sessionCapabilities.{list,delete}` are promises about surfaces
+/// `loadSession: true` and `sessionCapabilities.{list,delete,resume,close}` are promises about surfaces
 /// `crate::sessions` owns. **Decision: advertise them**, which is what `ACP-052`'s verify asserts,
 /// because they land in the same pass and a runtime gate would make the `initialize` response
 /// depend on which modules happen to be finished — a value that changes between commits for reasons
@@ -198,9 +199,11 @@ pub fn agent_capabilities(embedded_context: bool) -> AgentCapabilities {
         // `NewSessionRequest.mcp_servers`, so the honest advertisement is still `false`.
         .mcp_capabilities(McpCapabilities::new())
         .session_capabilities(
-            agent_client_protocol::schema::v1::SessionCapabilities::new()
+            agent_client_protocol::v1::schema::SessionCapabilities::new()
                 .list(SessionListCapabilities::new())
-                .delete(SessionDeleteCapabilities::new()),
+                .delete(SessionDeleteCapabilities::new())
+                .resume(SessionResumeCapabilities::new())
+                .close(SessionCloseCapabilities::new()),
         )
         // Required, non-`Option`, and always serializes an `"auth":{}` key pi-acp never emits —
         // which is why `ACP-052`'s golden is a SUBSET assertion over the keys this port controls
@@ -491,7 +494,7 @@ impl SessionConfigKnob {
     ///
     /// # [CYRUP-DELTA] — the model list stays ungrouped, and the mode list is model-derived
     ///
-    /// **What differs.** (1) 1.7.0 has `SessionConfigSelectOptions::Grouped`, so models could be
+    /// **What differs.** (1) The schema has `SessionConfigSelectOptions::Grouped`, so models could be
     /// grouped by provider instead of relying on the `provider/` string prefix; `Ungrouped` is kept
     /// for parity. (2) `ACP-062`(ii): upstream's mode list is a **fixed** six-element array that
     /// never varies with the model, while cyrup's comes from `available_thinking_levels()`, which
@@ -909,7 +912,7 @@ pub async fn config_options_update(session: &AgentSession) -> SessionUpdate {
 /// patch discipline is about where the list is read, not about who wraps it.
 #[must_use]
 pub fn config_option_update(options: Vec<SessionConfigOption>) -> SessionUpdate {
-    SessionUpdate::ConfigOptionUpdate(agent_client_protocol::schema::v1::ConfigOptionUpdate::new(
+    SessionUpdate::ConfigOptionUpdate(agent_client_protocol::v1::schema::ConfigOptionUpdate::new(
         options,
     ))
 }
@@ -920,7 +923,7 @@ pub fn config_option_update(options: Vec<SessionConfigOption>) -> SessionUpdate 
 /// be built from a request value: that is the whole reason [`AppliedKnob`] exists.
 #[must_use]
 pub fn current_mode_update(applied: ModelThinkingLevel) -> SessionUpdate {
-    SessionUpdate::CurrentModeUpdate(agent_client_protocol::schema::v1::CurrentModeUpdate::new(
+    SessionUpdate::CurrentModeUpdate(agent_client_protocol::v1::schema::CurrentModeUpdate::new(
         thinking_level_id(applied),
     ))
 }
@@ -1038,7 +1041,7 @@ mod tests {
         assert_eq!(resolve_model_value("x", &shared, key), Some(&("a", "x")));
         assert_eq!(resolve_model_value("b/x", &shared, key), Some(&("b", "x")));
     }
-    use agent_client_protocol::schema::v1::{
+    use agent_client_protocol::v1::schema::{
         AuthCapabilities, ClientCapabilities, InitializeRequest, SessionConfigKind,
         SessionConfigSelectOptions, SessionConfigValueId,
     };
@@ -1070,7 +1073,7 @@ mod tests {
 
     fn select_of(
         option: &SessionConfigOption,
-    ) -> &agent_client_protocol::schema::v1::SessionConfigSelect {
+    ) -> &agent_client_protocol::v1::schema::SessionConfigSelect {
         match &option.kind {
             SessionConfigKind::Select(s) => s,
             other => panic!("expected a select, got {other:?}"),
@@ -1107,7 +1110,13 @@ mod tests {
         // `Some(T::new())` serializes to `{}` and `None` OMITS the key — that Option IS the
         // advertisement, so this assertion is what stops a refactor un-advertising the picker.
         assert_eq!(json["sessionCapabilities"]["list"], serde_json::json!({}));
-        assert_eq!(json["sessionCapabilities"]["delete"], serde_json::json!({}));
+        for method in ["delete", "resume", "close"] {
+            assert_eq!(
+                json["sessionCapabilities"][method],
+                serde_json::json!({}),
+                "{method}"
+            );
+        }
         // Not advertised without an implementation.
         assert!(json["sessionCapabilities"]["additionalDirectories"].is_null());
         assert_eq!(json["auth"], serde_json::json!({}));
@@ -1185,6 +1194,7 @@ mod tests {
                 terminal_auth_meta: meta,
                 terminal: false,
                 elicitation: false,
+                features: crate::ClientFeatures::default(),
             };
             serde_json::to_value(&auth_methods(&view)[0]).unwrap()
         };
@@ -1643,7 +1653,7 @@ mod tests {
     #[test]
     fn the_config_update_carries_the_whole_option_set() {
         let update = SessionUpdate::ConfigOptionUpdate(
-            agent_client_protocol::schema::v1::ConfigOptionUpdate::new(
+            agent_client_protocol::v1::schema::ConfigOptionUpdate::new(
                 SessionConfigKnob::advertise(&view()),
             ),
         );
