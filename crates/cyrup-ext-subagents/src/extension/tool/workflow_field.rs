@@ -23,7 +23,7 @@
 //! answer at every reader. Upstream re-derives it four times — `hasNamedWorkflow`
 //! (`public-execution.ts:110`), `hasRawScript` (`:114`), the resource branch (`:7941`) and the
 //! raw-script branch (`:7948`) — and that is precisely how a value named `"true"` once became a
-//! resource lookup (#2600, the defect `df3b6df1` fixed). [`WorkflowSource::parse`] is the one
+//! resource lookup (#2600, the defect `df3b6df1` fixed). `WorkflowSource::parse` is the one
 //! classification; downstream code matches on the variant and cannot ask the question again.
 //!
 //! **What becomes impossible:** a reader that treats `workflow: "true"` as a resource name, or a

@@ -1961,7 +1961,7 @@ pub enum GuestReentry {
 }
 
 /// Why one `events.route-model` dispatch did not produce a route. Every arm becomes a
-/// [`cyrup_provider::ModelRouteError`] in [`GuestModelRouter::route`], which upstream's contract
+/// [`cyrup_provider::ModelRouteError`] in `GuestModelRouter::route`, which upstream's contract
 /// turns into an error response for the request — *"If `route()` throws, or returns a virtual model
 /// or a model without credentials, the request ends with an error response"*
 /// (`docs/virtual-models.md` @v1.0.4).

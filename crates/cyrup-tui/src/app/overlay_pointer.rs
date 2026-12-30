@@ -3,7 +3,7 @@
 //!
 //! Pi's `dispatchMouseToOverlay` (`tui.ts`) hands a mouse report to the overlay under the pointer
 //! before anything else sees it. ratatui needs no component tree for that, because an overlay
-//! already records the one fact the test needs: [`Overlay::painted_rect`], the rectangle its own
+//! already records the one fact the test needs: `Overlay::painted_rect`, the rectangle its own
 //! `render` computed and painted. The hit test therefore reads what was painted and the painter
 //! cannot disagree with it.
 //!

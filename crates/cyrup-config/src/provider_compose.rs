@@ -23,15 +23,15 @@
 //!    kept untouched** (`if (base) this.models.setProvider(base)`, model-runtime.ts:218-221) — one
 //!    bad block never costs the user the rest of the registry.
 //!
-//! cyrup's analog of `getApiProvider(model.api)` is [`WireProvider`], which holds a catalog + a
-//! [`ProviderAuth`] and dispatches each request through the shared [`ApiRegistry`] keyed on
+//! cyrup's analog of `getApiProvider(model.api)` is `WireProvider`, which holds a catalog + a
+//! `ProviderAuth` and dispatches each request through the shared [`ApiRegistry`] keyed on
 //! `model.api`. Every built-in text provider in `cyrup-provider`'s `providers/all.rs` **is** a
 //! `WireProvider` (they differ only in id/name/baseUrl/catalog/auth), so the composed provider is
 //! built the same way, carrying the base's name and baseUrl unless the block sets its own
-//! (provider-composer.ts:607-608, CFG-114). It declares [`ApiDispatch::Global`]: its registry is
+//! (provider-composer.ts:607-608, CFG-114). It declares `ApiDispatch::Global`: its registry is
 //! `streamWith`'s process-wide one, and a model on an api its base's chat catalog lists is the base's
-//! to answer (`supportsBaseApi`, `:582`, `:593-596`), which [`WireProvider`] resolves per request
-//! through [`WireProvider::with_operations_from`]. So a miss reports pi's text on both branches
+//! to answer (`supportsBaseApi`, `:582`, `:593-596`), which `WireProvider` resolves per request
+//! through `WireProvider::with_operations_from`. So a miss reports pi's text on both branches
 //! (PROV-157). Where the base is one of pi's single-api built-ins, pi's base streams any model
 //! through its one api (`apiFor = single ?? byApi[model.api]`, `models.ts:1070`) where cyrup
 //! dispatches on `model.api`: that is PROV-160, not a composition question.
@@ -102,7 +102,7 @@ impl ConfigValues for ConfigValueLanguage {
 /// These are deliberately NOT on the composed [`Model`] (Pi sets `headers: undefined` there,
 /// `modelFromJson` :156, so the credential-blind catalog snapshot stays credential-blind). Pi
 /// resolves them per request instead, in `ModelRuntime.getAuth` (model-runtime.ts:383-397), which is
-/// the [`ConfiguredApiKeyAuth::resolve`] seam here. Without that second half the declaration parses
+/// the `ConfiguredApiKeyAuth::resolve` seam here. Without that second half the declaration parses
 /// and then does nothing — the same "declared but inert" defect CFG-002 was filed for.
 ///
 /// The `extension?.models` third layer of Pi's spread has no counterpart here: cyrup composes from
@@ -159,7 +159,7 @@ fn compose_provider_auth(
 impl ModelFile {
     /// Pi `ModelRuntime.rebuildProviders`/`recomposeProvider` (model-runtime.ts:200-231): replace
     /// every provider this `models.json` mentions with its composed form, and register a brand-new
-    /// [`WireProvider`] for each declared provider that has no built-in base.
+    /// `WireProvider` for each declared provider that has no built-in base.
     ///
     /// Returns one message per **rejected** block. A rejected block leaves its built-in registered
     /// untouched (Pi :218-221); a rejected *base-less* block registers nothing, so the id stays

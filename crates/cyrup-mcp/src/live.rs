@@ -1172,7 +1172,7 @@ impl Drop for RegisteredDeadline<'_> {
 /// the budget is driven by a [`crate::call_deadline::CallDeadline`] instead, which an open
 /// elicitation prompt pauses and a progress notification restarts. rmcp's own
 /// `reset_timeout_on_progress` is left at its default on purpose; [`crate::call_deadline`]'s module
-/// doc says why, and the expiry lands on the same [`Settled::TimedOut`] arm either way, so the
+/// doc says why, and the expiry lands on the same `Settled::TimedOut` arm either way, so the
 /// error the user sees is unchanged.
 async fn request_on_peer(
     peer: &Peer<RoleClient>,

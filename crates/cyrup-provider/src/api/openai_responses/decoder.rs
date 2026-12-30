@@ -233,7 +233,7 @@ where
     decode_stream_with_options(frames, model, api, sink, DecodeOptions::default()).await;
 }
 
-/// [`decode_stream`] with the route's [`DecodeOptions`]. The Codex `end_turn` cell: whatever the
+/// `decode_stream` with the route's [`DecodeOptions`]. The Codex `end_turn` cell: whatever the
 /// Codex event mapper records in it before yielding the terminal frame appears on every later
 /// snapshot, the terminal message included, exactly as pi's shared `output` object carries it
 /// (DRIFT-059).

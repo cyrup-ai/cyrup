@@ -546,7 +546,7 @@ impl<B: RebuildBackend> App<B> {
     /// disables mouse reporting, `:315` leaves the screen), then put the image capabilities and the
     /// transcript's graphics gate back (`:330-333`), then retire the retained document.
     /// `preserve_screen` is the caller's: `false` repaints the excursion's document into the main
-    /// screen's scrollback on the way out, `true` skips it — see [`crate::AltScreen::stop`] for why
+    /// screen's scrollback on the way out, `true` skips it — see `crate::AltScreen::stop` for why
     /// neither caller can rely on the inline renderer to re-render that history the way upstream's
     /// does.
     ///

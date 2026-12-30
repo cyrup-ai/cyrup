@@ -477,7 +477,7 @@ pub(super) fn tick_auto_scroll(
 /// excursion, where upstream clears the same state (`:260-261`, `:301-302`).
 ///
 /// [`focus_lost`] is the *other* clear, and deliberately not this one.
-/// Called from [`super::AltScreen::handle_mouse`] on a `true` from `scrollbar_drag::route`.
+/// Called from `super::AltScreen::handle_mouse` on a `true` from `scrollbar_drag::route`.
 pub(super) fn cancel(sel: &mut SelectionState) {
     stop_auto_scroll(sel);
     sel.press_active = false;

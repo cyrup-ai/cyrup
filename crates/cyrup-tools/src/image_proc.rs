@@ -29,12 +29,12 @@
 //!    message was a `&'static str` reconstructed at the call site. That cannot carry a per-call
 //!    message, and once the profile is configurable the two static strings stop being exhaustive.
 //!    `read.rs`'s `Processed::{Ok { data, mime, hints }, Failed { message }}` is already upstream's
-//!    `ok` / `message` / `hints` shape, and is what [`Processed`] is.
+//!    `ok` / `message` / `hints` shape, and is what `Processed` is.
 //!
 //! # The profile
 //!
-//! [`ProcessImageOptions::resize`] is the model's `inputLimits.images.resize`
-//! ([`ModelImageResizeOptions`]), read off the request model. It is `Option`, and every key inside
+//! `ProcessImageOptions::resize` is the model's `inputLimits.images.resize`
+//! (`ModelImageResizeOptions`), read off the request model. It is `Option`, and every key inside
 //! it is `Option`, all the way down: each key resolves INDEPENDENTLY against
 //! [`cyrup_core::DEFAULT_IMAGE_RESIZE`] (upstream's `{ ...DEFAULT_OPTIONS, ...options }`,
 //! `image-resize-core.ts:64`), so a row naming only `maxBytes` keeps the 2000px clamps. `None`

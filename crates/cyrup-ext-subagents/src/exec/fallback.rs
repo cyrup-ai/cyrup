@@ -408,7 +408,7 @@ pub fn build_model_candidates_scoped(
 /// The resolved model for each branch is checked with the branch's own [`ModelSource`]:
 ///
 /// - branch 1 (`per_call_override`) is [`ModelSource::Explicit`] — a violation is
-///   [`ModelScopeSeverity::Error`] and is returned as `Err`, aborting the run before any child
+///   `ModelScopeSeverity::Error` and is returned as `Err`, aborting the run before any child
 ///   process is spawned. The caller surfaces it verbatim; there is deliberately no
 ///   "pick the nearest allowed model instead" path, because a silent downgrade would run a
 ///   different model than the caller asked for and hide the policy violation.

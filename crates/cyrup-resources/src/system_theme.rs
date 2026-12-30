@@ -1,11 +1,11 @@
 //! The `system` theme: cyrup's colours derived from the terminal's own theme.
 //!
 //! TUI-130. The port of pi's `modes/interactive/theme/system-theme.ts` @v1.0.0 (new at
-//! `bf8e4b953`, #10067; `409e808f5` added the chroma cap in [`anchored`]) — the recipe AS DATA with
+//! `bf8e4b953`, #10067; `409e808f5` added the chroma cap in `anchored`) — the recipe AS DATA with
 //! its constants digit for digit, and the generator that evaluates it.
 //!
-//! Every token belongs to a colour [`Family`] (its hue) and has contrast [`RULES`]: it must reach a
-//! contrast [`Level`] on the background and on the panels it is drawn on. Hue and saturation come
+//! Every token belongs to a colour `Family` (its hue) and has contrast `RULES`: it must reach a
+//! contrast `Level` on the background and on the panels it is drawn on. Hue and saturation come
 //! from the terminal's palette colour for the family's ANSI slot, or from the family's own hue when
 //! the terminal reports no palette. Lightness comes from the rules alone. Colours are built in
 //! OKHSL, whose saturation is relative to the sRGB gamut, and fade toward gray near black and
@@ -18,7 +18,7 @@
 //! difference grows as the background darkens.
 //!
 //! Depending on what the terminal reports, the theme is generated in one of three tiers
-//! ([`generate_system_theme_colors`]):
+//! (`generate_system_theme_colors`):
 //!
 //! - background and palette: hues from the palette, lightness from the background;
 //! - background only: the families' own hues, lightness from the background;

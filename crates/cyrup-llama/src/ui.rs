@@ -1814,7 +1814,7 @@ impl TextInput {
         self.render_at(width).0
     }
 
-    /// [`Self::render`] plus the text column shown at the left edge of the field, which a click
+    /// `Self::render` plus the text column shown at the left edge of the field, which a click
     /// needs to turn its screen column back into a position in the text.
     pub(crate) fn render_at(&self, width: usize) -> (OverlayLine, usize) {
         let available = width.saturating_sub(visible_width(Self::PROMPT));

@@ -116,7 +116,7 @@ const ATOB: GeneralPurpose = GeneralPurpose::new(
     GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
 );
 
-/// Boxed frame stream — the shape [`open_sse`](crate::stream::sse::open_sse) returns and [`decode_stream`](crate::api::openai_responses::decode_stream) consumes.
+/// Boxed frame stream — the shape [`open_sse`](crate::stream::sse::open_sse) returns and `decode_stream` consumes.
 type FrameStream = std::pin::Pin<Box<dyn Stream<Item = Result<SseFrame, ProviderError>> + Send>>;
 
 /// The `ApiImpl` for `"openai-codex-responses"`.

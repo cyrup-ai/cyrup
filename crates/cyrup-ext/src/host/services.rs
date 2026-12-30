@@ -1139,7 +1139,7 @@ pub trait HostServices: Send + Sync {
     /// of; the settled message carries its own `usage`.
     ///
     /// This is the NATIVE tier's door (a native holds the backend via
-    /// [`crate::Extension::set_host_services`]) and the backend of the WASM tier's
+    /// `crate::Extension::set_host_services`) and the backend of the WASM tier's
     /// `models.stream` / `models.stream-simple` imports, which add the `modelCalls` capability gate
     /// and the guest-owned [`crate::host::ModelStreams`] table on top.
     ///
