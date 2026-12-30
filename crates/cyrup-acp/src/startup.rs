@@ -635,6 +635,7 @@ mod tests {
         let features = ClientFeatures {
             notices: true,
             compaction: false,
+            config_options: false,
         };
         let updates = startup_updates(Some("No models available."), &fixture(), features);
         let wire = serde_json::to_value(&updates).unwrap();

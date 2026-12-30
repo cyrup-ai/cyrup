@@ -214,3 +214,28 @@ fn a_client_with_notices_has_only_the_answer_in_its_conversation() {
         }
     });
 }
+
+/// The thinking level is a mode for clients from before config options, and a config option for
+/// the others. A client that knows both must not be told it twice, now or when it changes.
+#[test]
+fn a_client_with_config_options_gets_no_modes() {
+    for (session, has_modes) in [
+        (json!({}), true),
+        (json!({"configOptions": {"boolean": {}}}), false),
+    ] {
+        in_local_set(move || async move {
+            let mut h = Harness::start(Vec::new()).await;
+            initialize(&mut h, session).await;
+            let cwd = h.cwd.path().to_path_buf();
+            let params = json!({"cwd": cwd, "mcpServers": []});
+            let (frames, id) = open(&mut h, "session/new", params).await;
+            let result = &frames[index_of_response(&frames, id)]["result"];
+            assert_eq!(result["modes"].is_object(), has_modes, "{result}");
+            let options = result["configOptions"].as_array().unwrap();
+            assert!(
+                options.iter().any(|option| option["id"] == "thought_level"),
+                "{result}"
+            );
+        });
+    }
+}

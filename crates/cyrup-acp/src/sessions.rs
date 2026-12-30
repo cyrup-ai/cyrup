@@ -1269,7 +1269,8 @@ async fn config_pump(
                     None => return,
                 },
             };
-            for update in session_updates_for(&session, &event, &rename_echo).await {
+            for update in session_updates_for(&session, &event, &rename_echo, wire.features()).await
+            {
                 wire.notify(&session_id, update);
             }
         }
@@ -1284,6 +1285,7 @@ async fn session_updates_for(
     session: &AgentSession,
     event: &AgentSessionEvent,
     rename_echo: &crate::commands::RenameEcho,
+    features: ClientFeatures,
 ) -> Vec<SessionUpdate> {
     match event {
         // `ACP-077` — the whole option set is re-derived, never patched, so the advertised
@@ -1301,7 +1303,10 @@ async fn session_updates_for(
         AgentSessionEvent::ThinkingLevelChanged { level } => {
             let mut out = Vec::with_capacity(2);
             if let Some(applied) = crate::config_options::thinking_level_from_id(level) {
-                out.push(crate::config_options::current_mode_update(applied));
+                // A client with config options was sent no modes. See `ClientFeatures`.
+                if !features.config_options {
+                    out.push(crate::config_options::current_mode_update(applied));
+                }
             } else {
                 // The session emitted a level this adapter has no id for, which can only mean
                 // `ModelThinkingLevel` grew a rung. Emitting a `current_mode_update` for a mode the
@@ -2229,7 +2234,8 @@ impl SessionManager {
         // Nothing on the response itself varies with the client, only how the prelude is told.
         let features = client.map_or_else(ClientFeatures::default, |view| view.features);
         let session = runtime.session().await;
-        let (modes, options) = crate::config_options::session_surface(&session).await;
+        let (modes, options) =
+            crate::config_options::session_surface(&session, self.features()).await;
         // `ACP-068` / `ACP-069` — both follow-ups, in this order, and both AFTER the response.
         // `HandlerOutcome::with_follow_up` is what makes "respond, then notify, on one task" the
         // only expressible shape; see `crate::startup`'s module doc for the ordering guarantee
@@ -2292,7 +2298,8 @@ impl SessionManager {
         let replay = replay_updates(&session.replay_items().await, &cwd, self.features());
         // `ACP-062` / `ACP-064` — the same one-read surface `session/new` advertises, so a client
         // that reloads a session is not left with a stale mode list from the session it left.
-        let (modes, options) = crate::config_options::session_surface(&session).await;
+        let (modes, options) =
+            crate::config_options::session_surface(&session, self.features()).await;
 
         Ok(LoadOutcome {
             session_id: req.session_id.clone(),
@@ -2315,7 +2322,8 @@ impl SessionManager {
         req: &ResumeSessionRequest,
     ) -> Result<LoadOutcome<ResumeSessionResponse>, AcpFailure> {
         let (session, _) = self.reopen(&req.session_id, &req.cwd).await?;
-        let (modes, options) = crate::config_options::session_surface(&session).await;
+        let (modes, options) =
+            crate::config_options::session_surface(&session, self.features()).await;
         Ok(LoadOutcome {
             session_id: req.session_id.clone(),
             replay: Vec::new(),
@@ -4499,6 +4507,7 @@ mod tests {
         let features = ClientFeatures {
             notices: false,
             compaction: true,
+            ..ClientFeatures::default()
         };
         let out = replay_updates(&items, &cwd, features);
         let first = json_of(&out[0]);

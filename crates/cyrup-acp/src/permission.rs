@@ -1868,6 +1868,7 @@ mod tests {
             let notice = status.to_update(crate::ClientFeatures {
                 notices: true,
                 compaction: false,
+                config_options: false,
             });
             let notice = serde_json::to_value(&notice).unwrap();
             assert_eq!(notice["sessionUpdate"], json!("notice"));

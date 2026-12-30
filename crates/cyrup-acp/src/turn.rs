@@ -2277,6 +2277,7 @@ mod tests {
         let features = ClientFeatures {
             notices: true,
             compaction: true,
+            config_options: false,
         };
         let mut open = None;
         let mut wire = |ev: &AgentSessionEvent| {

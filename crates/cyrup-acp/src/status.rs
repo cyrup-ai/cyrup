@@ -36,6 +36,10 @@ pub struct ClientFeatures {
     pub notices: bool,
     /// `clientCapabilities.session.compaction`.
     pub compaction: bool,
+    /// `clientCapabilities.session.configOptions`. Such a client has the thinking level as a
+    /// config option. The mode list says the same for clients from before config options, so this
+    /// one does not get it: it would show the level twice.
+    pub config_options: bool,
 }
 
 /// How serious a [`Status::Note`] is.
@@ -193,6 +197,7 @@ mod tests {
     const ALL: ClientFeatures = ClientFeatures {
         notices: true,
         compaction: true,
+        config_options: false,
     };
 
     fn wire(status: &Status, features: ClientFeatures) -> serde_json::Value {
@@ -228,10 +233,12 @@ mod tests {
         let only_compaction = ClientFeatures {
             notices: false,
             compaction: true,
+            config_options: false,
         };
         let only_notices = ClientFeatures {
             notices: true,
             compaction: false,
+            config_options: false,
         };
         assert_eq!(
             wire(&Status::note(Severity::Info, "Retrying"), only_compaction),

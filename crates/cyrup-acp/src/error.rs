@@ -286,11 +286,30 @@ impl AcpFailure {
             AcpFailure::InvalidParams { message } => {
                 agent_client_protocol::Error::new(INVALID_PARAMS_CODE, message)
             }
-            AcpFailure::Internal { message } => {
-                agent_client_protocol::Error::new(INTERNAL_ERROR_CODE, message)
-            }
+            AcpFailure::Internal { message } => match provider_sentence(&message) {
+                Some(sentence) => agent_client_protocol::Error::new(INTERNAL_ERROR_CODE, sentence)
+                    .data(serde_json::json!({ "detail": message })),
+                None => agent_client_protocol::Error::new(INTERNAL_ERROR_CODE, message),
+            },
         }
     }
+}
+
+/// What the provider says in `http {status}: {body}`, when the body is JSON that holds a message:
+/// the message, with the status after it. `None` for any other text, which is shown as it is.
+///
+/// `ProviderError::Http` keeps the body as the provider sent it. An editor shows an error's
+/// `message` to the user, who should not have to find the one sentence that matters in it.
+fn provider_sentence(text: &str) -> Option<String> {
+    let (status, body) = text.strip_prefix("http ")?.split_once(": ")?;
+    let status: u16 = status.parse().ok()?;
+    let body: serde_json::Value = serde_json::from_str(body.trim()).ok()?;
+    let sentence = ["/error/message", "/message", "/error", "/detail"]
+        .iter()
+        .filter_map(|path| body.pointer(path)?.as_str())
+        .map(str::trim)
+        .find(|sentence| !sentence.is_empty())?;
+    Some(format!("{sentence} (HTTP {status})"))
 }
 
 /// `From<AcpFailure> for Error`, with `ACP-016`'s auth methods attached.
@@ -407,6 +426,42 @@ impl From<AcpError> for agent_client_protocol::Error {
 mod tests {
     use super::*;
     use agent_client_protocol::v1::schema::ErrorCode as SchemaErrorCode;
+
+    /// The body of a provider's error is JSON. The user gets its sentence, and `data` the rest.
+    #[test]
+    fn a_providers_json_error_is_told_as_its_sentence() {
+        let raw = r#"http 402: {"type":"error","error":{"type":"billing_error","message":"This request requires more credits."},"metadata":{"x":1}}"#;
+        let error: agent_client_protocol::Error = AcpFailure::classify_terminal(raw).into();
+        assert_eq!(
+            error.message,
+            "This request requires more credits. (HTTP 402)"
+        );
+        assert_eq!(error.data.unwrap()["detail"], raw);
+
+        for (raw, told) in [
+            (
+                r#"http 500: {"message":"Overloaded"}"#,
+                "Overloaded (HTTP 500)",
+            ),
+            (r#"http 429: {"error":"slow down"}"#, "slow down (HTTP 429)"),
+            (
+                r#"http 400: {"detail":"bad model"}"#,
+                "bad model (HTTP 400)",
+            ),
+        ] {
+            assert_eq!(provider_sentence(raw).as_deref(), Some(told));
+        }
+        for raw in [
+            "http 502: <html>Bad Gateway</html>",
+            r#"http 500: {"error":{"code":1}}"#,
+            r#"{"error":{"message":"no status"}}"#,
+            "stream ended early",
+        ] {
+            let error: agent_client_protocol::Error = AcpFailure::classify_terminal(raw).into();
+            assert_eq!(error.message, raw);
+            assert!(error.data.is_none());
+        }
+    }
 
     /// **ACP-022's canary.** The mid-turn classifier is ANCHORED, and the row that proves it
     /// matters is upstream's own defect: `214031` contains `403`.

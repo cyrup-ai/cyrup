@@ -95,6 +95,7 @@ use cyrup_session_svc::AgentSession;
 
 use crate::connection::ClientView;
 use crate::error::AcpFailure;
+use crate::status::ClientFeatures;
 
 // ===================================================================================================
 // The `initialize` advertisement — `ACP-052`, `ACP-053`, `ACP-054`, `ACP-294`
@@ -737,12 +738,16 @@ pub async fn config_options(session: &AgentSession) -> Vec<SessionConfigOption> 
 /// `getSessionConfiguration` returns the same pair (plus the `models` block `ACP-065` drops), and
 /// it exists for the same reason: reading the session twice can straddle a model change and
 /// advertise a mode list that does not match the `thought_level` selector beside it.
+///
+/// The mode list is only for a client that did not announce config options
+/// ([`ClientFeatures::config_options`]).
 pub async fn session_surface(
     session: &AgentSession,
-) -> (SessionModeState, Vec<SessionConfigOption>) {
+    features: ClientFeatures,
+) -> (Option<SessionModeState>, Vec<SessionConfigOption>) {
     let view = SessionConfigView::of(session).await;
     (
-        SessionConfigKnob::mode_state(&view),
+        (!features.config_options).then(|| SessionConfigKnob::mode_state(&view)),
         SessionConfigKnob::advertise(&view),
     )
 }

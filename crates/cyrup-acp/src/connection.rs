@@ -242,6 +242,7 @@ impl ClientView {
                 .map_or_else(ClientFeatures::default, |session| ClientFeatures {
                     notices: session.notices.is_some(),
                     compaction: session.compaction.is_some(),
+                    config_options: session.config_options.is_some(),
                 }),
         }
     }
