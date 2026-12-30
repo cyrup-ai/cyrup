@@ -982,10 +982,7 @@ fn is_server_cache_valid_with_age(
     let Some(cached_at) = entry.cached_at.filter(|ms| *ms != 0) else {
         return false;
     };
-    if max_age_ms > 0 && crate::time::now_epoch_millis().saturating_sub(cached_at) > max_age_ms {
-        return false;
-    }
-    true
+    max_age_ms <= 0 || crate::time::now_epoch_millis().saturating_sub(cached_at) <= max_age_ms
 }
 
 /// The config-identity **pre-image** for a server definition — the exact byte sequence
