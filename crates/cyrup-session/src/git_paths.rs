@@ -97,7 +97,7 @@ pub fn find_git_paths(cwd: &Path) -> Option<GitPaths> {
 /// distinct from `resolvePath` and uses it in exactly one place in the resource loader, the
 /// worktree comparison (`resource-loader.ts:103-104`, `:113`).
 pub fn canonicalize_path(p: &Path) -> PathBuf {
-    std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
+    cyrup_core::real_path::canonicalize(p).unwrap_or_else(|_| p.to_path_buf())
 }
 
 /// Pi `resolvePath` (`utils/paths.ts:81-85`): absolutize against the process cwd, then apply

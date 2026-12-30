@@ -305,7 +305,7 @@ fn scan_dir(
 /// verbatim when it cannot be canonicalized (a broken symlink, a missing parent). Shared by the
 /// `seen` de-dup and the `disabled` filter so both key the same way.
 fn dedup_key(path: &Path) -> PathBuf {
-    std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+    cyrup_core::real_path::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// Push a bare prebuilt `.wasm` artifact that lives directly in a discovery root (Pi's "direct

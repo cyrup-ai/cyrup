@@ -384,9 +384,14 @@ fn settings_local_entries_expand_tilde_and_file_urls_before_resolving_against_th
     // A real file behind a `file://` URL IS collected.
     let abs = tmp.path().join("pack");
     write(&abs.join("prompts/one.md"), "hello");
-    let url = format!("file://{}", abs.join("prompts").display());
+    let url = format!(
+        "file://{}{}",
+        // `file:///C:/…`
+        if cfg!(windows) { "/" } else { "" },
+        abs.join("prompts").display().to_string().replace('\\', "/")
+    );
     let out = resolve_local_entries(&base, &[url], ManifestResourceType::Prompts);
-    assert_eq!(out, vec![abs.join("prompts/one.md")]);
+    assert_eq!(out, vec![abs.join("prompts").join("one.md")]);
 
     // And a real file under the home dir is collected through the `~` form.
     let _ = home;

@@ -204,6 +204,8 @@ mod tests {
         let _scheme = crate::color_scheme::lock_for_test();
         let _armed = crate::terminal_progress::lock_progress_armed();
         crate::color_scheme::reset_for_test();
+        // On Windows the mode is on only while the console reader can receive its report.
+        crate::color_scheme::set_receivable(true);
         crate::color_scheme::arm_for_test();
 
         let mut out = Vec::new();
@@ -245,7 +247,8 @@ mod tests {
     /// allocating an inline viewport underneath the test harness's output.
     #[test]
     fn into_stdout_installs_the_hook_before_it_enables_raw_mode() {
-        if has_controlling_terminal() {
+        // Windows gives a process without a terminal a console, so `into_stdout` succeeds there.
+        if cfg!(windows) || has_controlling_terminal() {
             return;
         }
         let _guard = lock_hook();

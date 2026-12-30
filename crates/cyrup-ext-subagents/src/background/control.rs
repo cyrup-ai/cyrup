@@ -579,17 +579,6 @@ async fn deliver_wakeup_signal_to(control_inbox: &Path, pid: Option<u32>) {
 ///   met, so the pid is put to this crate's own zero-signal probe,
 ///   [`crate::background::reconcile::check_pid_liveness`] — the same probe reconciliation uses to
 ///   answer the same question about the same pids.
-///
-/// # Known gap on Windows
-///
-/// [`super::reconcile::check_pid_liveness`]'s own `not(unix)` body currently answers [`Liveness::Unknown`] for every
-/// pid (`background/reconcile.rs:118-122`), so on Windows this reports `Unknown` and the cleanup
-/// correctly declines to fire on an inconclusive answer. That is a limitation of the PROBE, not of
-/// this seam — the moment `check_pid_liveness` can distinguish a dead pid on Windows (tracked
-/// alongside `cyrup-intercom`'s `broker::runtime_claim::probe_pid`, whose `not(unix)` arm answers
-/// the OPPOSITE default, `Gone`, and which must be reconciled with this one), this cleanup starts
-/// working there with no change here. It is deliberately NOT worked around by treating `Unknown` as
-/// dead, which would delete live runs' pending requests.
 fn wakeup_addressee_liveness(pid: u32) -> Liveness {
     #[cfg(unix)]
     {

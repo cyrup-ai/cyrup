@@ -38,10 +38,10 @@ fn keymap_merge_json_rebinds_global_actions() {
         km.action_for(&key(KeyCode::Char('q'), KeyModifiers::CONTROL)),
         Some(Action::Quit)
     );
-    // Untouched defaults survive (Ctrl+Z → Suspend).
+    // Untouched defaults survive (Ctrl+T → toggle thinking).
     assert_eq!(
-        km.action_for(&key(KeyCode::Char('z'), KeyModifiers::CONTROL)),
-        Some(Action::Suspend)
+        km.action_for(&key(KeyCode::Char('t'), KeyModifiers::CONTROL)),
+        Some(Action::ThinkingToggle)
     );
 }
 
@@ -852,14 +852,14 @@ fn legacy_keybinding_ids_bind_at_read_time_without_an_on_disk_migration() {
 #[test]
 fn a_modern_id_beats_its_legacy_twin_regardless_of_map_order() {
     let mut km = Keymap::default();
-    km.merge_json(r#"{ "interrupt": "ctrl+q", "app.interrupt": "ctrl+e" }"#)
+    km.merge_json(r#"{ "interrupt": "ctrl+w", "app.interrupt": "ctrl+e" }"#)
         .unwrap();
     assert_eq!(
         km.action_for(&key(KeyCode::Char('e'), KeyModifiers::CONTROL)),
         Some(Action::Interrupt)
     );
     assert_eq!(
-        km.action_for(&key(KeyCode::Char('q'), KeyModifiers::CONTROL)),
+        km.action_for(&key(KeyCode::Char('w'), KeyModifiers::CONTROL)),
         None
     );
 }

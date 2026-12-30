@@ -7,7 +7,7 @@
     clippy::string_slice
 )]
 
-use super::harness::key_event as key;
+use super::harness::{key_event as key, undo_key};
 use crate::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
 use crate::{Component, EditorOutcome, InputEditor, UiTheme};
 use ratatui::Terminal;
@@ -263,7 +263,7 @@ fn undo_restores_previous_state() {
     type_str(&mut ed, "hello");
     ed.handle_key(&ctrl('w')); // kill "hello"
     assert_eq!(ed.text(), "");
-    ed.handle_key(&ctrl('-')); // undo the kill
+    ed.handle_key(&undo_key()); // undo the kill
     assert_eq!(ed.text(), "hello");
 }
 
@@ -343,9 +343,9 @@ fn undo_whitespace_boundary_removes_last_word_not_whole_line() {
     // a single undo removes the most-recent word (+ its leading space), not the entire typed line.
     let mut ed = InputEditor::new();
     type_str(&mut ed, "foo bar baz");
-    ed.handle_key(&ctrl('-')); // undo → drops " baz"
+    ed.handle_key(&undo_key()); // undo → drops " baz"
     assert_eq!(ed.text(), "foo bar");
-    ed.handle_key(&ctrl('-')); // undo → drops " bar"
+    ed.handle_key(&undo_key()); // undo → drops " bar"
     assert_eq!(ed.text(), "foo");
 }
 
@@ -674,7 +674,7 @@ fn undo_restores_the_paste_registry_not_just_the_marker_text() {
     ed.handle_key(&key(KeyCode::Backspace));
     assert_eq!(ed.text(), "");
     // Undo. The marker is back on screen AND resolvable again.
-    ed.handle_key(&ctrl('-'));
+    ed.handle_key(&undo_key());
     assert_eq!(ed.text(), "[paste #1 1500 chars]");
     assert_eq!(
         ed.expanded_text(),
@@ -691,7 +691,7 @@ fn undo_rolls_back_the_paste_counter_so_the_next_paste_is_still_marker_one() {
     let mut ed = InputEditor::new();
     ed.handle_paste(&big_paste(1200, 'a'));
     assert_eq!(ed.text(), "[paste #1 1200 chars]");
-    ed.handle_key(&ctrl('-'));
+    ed.handle_key(&undo_key());
     assert_eq!(ed.text(), "", "undo must remove the pasted marker entirely");
     let second = big_paste(1300, 'b');
     ed.handle_paste(&second);
@@ -720,7 +720,7 @@ fn undo_restores_the_snapshot_cursor_column() {
         ed.handle_key(&key(KeyCode::Left));
     }
     assert_eq!(ed.cursor(), (0, 2));
-    ed.handle_key(&ctrl('-'));
+    ed.handle_key(&undo_key());
     assert_eq!(ed.text(), "hello");
     assert_eq!(
         ed.cursor(),
@@ -752,7 +752,7 @@ fn ctrl_w_at_a_marker_end_deletes_the_whole_marker() {
     assert_eq!(ed.expanded_text(), "");
     // Upstream's `deleteWordBackwards` has NO paste branch — it slices text and leaves the registry
     // alone (`editor.ts:1607-1630`), so the undo snapshot still resolves the marker.
-    ed.handle_key(&ctrl('-'));
+    ed.handle_key(&undo_key());
     assert_eq!(ed.expanded_text(), big);
 }
 
@@ -887,7 +887,7 @@ fn browsing_history_away_from_a_draft_keeps_its_paste_registry() {
     ed.handle_key(&KeyCode::Home.into());
     ed.handle_key(&key(KeyCode::Up));
     assert_eq!(ed.text(), "an earlier prompt");
-    ed.handle_key(&ctrl('-'));
+    ed.handle_key(&undo_key());
     assert_eq!(
         ed.text(),
         "[paste #1 1500 chars]",
@@ -896,6 +896,8 @@ fn browsing_history_away_from_a_draft_keeps_its_paste_registry() {
     assert_eq!(ed.expanded_text(), big);
 }
 
+/// Not on Windows, where undo is another key and the console sends keys rather than bytes.
+#[cfg(not(windows))]
 #[test]
 fn ctrl_undo_is_reachable_from_a_terminal_without_the_kitty_protocol() {
     // TUI-053: a legacy terminal sends Ctrl+- as the single byte 0x1F, which crossterm 0.29.0
@@ -1068,7 +1070,7 @@ fn a_programmatic_set_text_is_undoable() {
     let mut ed = InputEditor::new();
     ed.set_text("before");
     ed.set_text("after");
-    ed.handle_key(&KeyEvent::new(KeyCode::Char('-'), KeyModifiers::CONTROL));
+    ed.handle_key(&undo_key());
     assert_eq!(
         ed.text(),
         "before",

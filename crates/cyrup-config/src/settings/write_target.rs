@@ -57,7 +57,7 @@ use crate::error::ConfigError;
 pub fn resolve_settings_write_target(file_path: &Path) -> std::io::Result<PathBuf> {
     let mut target = file_path.to_path_buf();
     loop {
-        match std::fs::canonicalize(&target) {
+        match cyrup_core::real_path::canonicalize(&target) {
             Ok(resolved) => return Ok(resolved),
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e),
             Err(e) => {
@@ -71,7 +71,7 @@ pub fn resolve_settings_write_target(file_path: &Path) -> std::io::Result<PathBu
             Some(p) if !p.as_os_str().is_empty() => p,
             _ => Path::new("."),
         };
-        let parent_path = std::fs::canonicalize(parent)?;
+        let parent_path = cyrup_core::real_path::canonicalize(parent)?;
         let Some(base) = target.file_name() else {
             return Err(std::io::Error::new(
                 std::io::ErrorKind::InvalidInput,

@@ -15,8 +15,8 @@
     clippy::panic
 )]
 
-use super::harness::key_event as key;
-use crate::crossterm::event::{KeyCode, KeyEvent, KeyModifiers};
+use super::harness::{key_event as key, undo_key};
+use crate::crossterm::event::KeyCode;
 use crate::{EditorOutcome, InputEditor};
 
 fn type_str(ed: &mut InputEditor, s: &str) {
@@ -27,7 +27,7 @@ fn type_str(ed: &mut InputEditor, s: &str) {
 
 /// `tui.editor.undo`.
 fn undo(ed: &mut InputEditor) {
-    ed.handle_key(&KeyEvent::new(KeyCode::Char('-'), KeyModifiers::CONTROL));
+    ed.handle_key(&undo_key());
 }
 
 /// A scratch cwd holding `src/` and `srcmap.md`, so a path query for `sr` has two candidates and a

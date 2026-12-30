@@ -176,11 +176,15 @@ pub fn resolve_binary(command: &str, path_var: Option<&str>) -> Result<PathBuf, 
         if directory.as_os_str().is_empty() {
             continue;
         }
-        let candidate = directory.join(command);
-        if is_executable(&candidate) {
-            // `fs.realpathSync(candidate)` — the cache key must name the file itself, so two
-            // symlinks to one binary share an entry.
-            return Ok(candidate.canonicalize().unwrap_or(candidate));
+        // [CYRUP-DELTA] Upstream looks for the bare name only, so on Windows it never finds a
+        // `claude.exe` or `claude.cmd` that was asked for as `claude`.
+        for name in crate::watchdog::lsp_diagnostics::path_executable_names(command) {
+            let candidate = directory.join(name);
+            if is_executable(&candidate) {
+                // `fs.realpathSync(candidate)` — the cache key must name the file itself, so two
+                // symlinks to one binary share an entry.
+                return Ok(cyrup_core::real_path::canonicalize(&candidate).unwrap_or(candidate));
+            }
         }
     }
     Err(format!(
@@ -549,7 +553,7 @@ mod tests {
         let path_var = dir.path().display().to_string();
         assert_eq!(
             resolve_binary("fake-cli", Some(&path_var)).unwrap(),
-            script.canonicalize().unwrap()
+            cyrup_core::real_path::canonicalize(&script).unwrap()
         );
         assert_eq!(
             resolve_binary("missing-cli", Some(&path_var)).unwrap_err(),

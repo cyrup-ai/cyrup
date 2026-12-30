@@ -232,7 +232,15 @@ fn normalize_windows_shell_path(file_path: &str) -> String {
 fn file_url_to_path(s: &str) -> Option<String> {
     let rest = s.strip_prefix("file://")?;
     let rest = rest.strip_prefix("localhost").unwrap_or(rest);
-    Some(percent_decode(rest))
+    let decoded = percent_decode(rest);
+    // `file:///C:/x` is `C:/x` on Windows, not `/C:/x`.
+    if cfg!(windows)
+        && let Some(path) = decoded.strip_prefix('/')
+        && matches!(path.as_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic())
+    {
+        return Some(path.to_string());
+    }
+    Some(decoded)
 }
 
 /// Decode `%XX` escapes (UTF-8) as Node's `fileURLToPath` does. Invalid escapes pass through.
@@ -659,7 +667,14 @@ mod tests {
             Path::new("/etc/cyrup/AGENTS.md"),
             Path::new("/w/project"),
         );
-        assert_eq!(out, "/etc/cyrup/AGENTS.md");
+        // On Windows the current drive is in front.
+        assert_eq!(
+            out,
+            std::path::absolute("/etc/cyrup/AGENTS.md")
+                .unwrap()
+                .to_string_lossy()
+                .replace(std::path::MAIN_SEPARATOR, "/")
+        );
         assert!(!out.contains("//"));
     }
 
@@ -753,6 +768,12 @@ mod tests {
         assert_eq!(
             resolve_to_cwd("file:///tmp/a%20b.txt", cwd),
             PathBuf::from("/tmp/a b.txt")
+        );
+        // A drive has no `/` before it.
+        #[cfg(windows)]
+        assert_eq!(
+            resolve_to_cwd("file:///C:/tmp/a%20b.txt", cwd),
+            PathBuf::from(r"C:\tmp\a b.txt")
         );
     }
 
@@ -880,6 +901,7 @@ mod tests {
 
     /// The unix behaviour of `resolve_to_cwd` is untouched by the win32 leg — the conversion is
     /// behind `cfg!(windows)`, matching Pi's `process.platform === "win32"` guard at `:83-85`.
+    #[cfg(not(windows))]
     #[test]
     fn unix_resolve_is_unaffected_by_the_win32_leg() {
         let cwd = Path::new("/work");

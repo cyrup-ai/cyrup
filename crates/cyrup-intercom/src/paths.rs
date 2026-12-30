@@ -305,6 +305,7 @@ mod tests {
     /// `restrict_intercom_runtime_file` returned `()` and discarded the `set_permissions` result via
     /// `let _ = ...`, so this test — which chmods a path that cannot possibly exist — would have
     /// passed silently with no way to observe the failure; now it must surface as `Err`.
+    #[cfg(unix)]
     #[test]
     fn restrict_runtime_file_propagates_set_permissions_failure() {
         let missing = PathBuf::from("/nonexistent/does/not/exist/broker.sock");

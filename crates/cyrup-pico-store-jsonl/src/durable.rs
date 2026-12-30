@@ -126,6 +126,7 @@ mod observe {
     /// True if some call in this process has `fsync`ed a directory that resolves to `want`.
     /// Canonicalised on both sides so a symlinked temp root (`/var` -> `/private/var`) does not make
     /// the comparison lie.
+    #[allow(clippy::disallowed_methods)] // Both sides have the same form.
     pub(crate) fn dir_was_fsynced(want: &Path) -> bool {
         let Ok(want) = want.canonicalize() else {
             return false;

@@ -712,6 +712,7 @@ fn encode<T: serde::Serialize>(value: &T) -> io::Result<String> {
 ///
 /// Canonicalised when both resolve, compared literally when they do not: a directory that does not
 /// exist yet is the ordinary case for a first open, and `create_dir_all` has not run at this point.
+#[allow(clippy::disallowed_methods)] // Both sides have the same form, and neither leaves this function.
 fn same_dir(a: &Path, b: &Path) -> bool {
     match (a.canonicalize(), b.canonicalize()) {
         (Ok(a), Ok(b)) => a == b,

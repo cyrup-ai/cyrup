@@ -2438,6 +2438,12 @@ mod tests {
         );
     }
 
+    /// Writes `out` to stdout and `err` to stderr, both without a line end.
+    #[cfg(unix)]
+    const BOTH_STREAMS: &str = "printf 'out'; printf 'err' >&2";
+    #[cfg(windows)]
+    const BOTH_STREAMS: &str = "<nul set /p =out& <nul 1>&2 set /p =err& exit 0";
+
     /// The happy path, end to end through the real runner: a passing command settles `passed`, and
     /// its capture lands at the DEFAULT destination this host minted — under the workflow's own
     /// run directory, not under the request cwd, because the script named no `output` and the
@@ -2449,16 +2455,12 @@ mod tests {
         let run_dir = dir.path().join("wf");
         std::fs::create_dir_all(&cwd).expect("cwd");
         std::fs::create_dir_all(&run_dir).expect("run dir");
-        let host = host_granting(
-            cwd.clone(),
-            run_dir.clone(),
-            &[("gate", "printf 'out'; printf 'err' >&2")],
-        );
+        let host = host_granting(cwd.clone(), run_dir.clone(), &[("gate", BOTH_STREAMS)]);
 
         let result = host
             .host_command(
                 "gate",
-                host_params("printf 'out'; printf 'err' >&2", 30_000, None),
+                host_params(BOTH_STREAMS, 30_000, None),
                 CancelToken::new(),
             )
             .await
@@ -3040,17 +3042,14 @@ return await runs.all([
             // By the real path too: the worktree is gone by now, so its own path cannot be resolved,
             // and macOS's temp directory is behind a link.
             child_cwd.starts_with(base.path())
-                || child_cwd.starts_with(base.path().canonicalize().unwrap()),
+                || child_cwd.starts_with(cyrup_core::real_path::canonicalize(base.path()).unwrap()),
             "the child must run under the managed worktree base dir {}, not {}",
             base.path().display(),
             child_cwd.display()
         );
         assert_ne!(
-            child_cwd
-                .canonicalize()
-                .unwrap_or_else(|_| child_cwd.clone()),
-            repo.path()
-                .canonicalize()
+            cyrup_core::real_path::canonicalize(&child_cwd).unwrap_or_else(|_| child_cwd.clone()),
+            cyrup_core::real_path::canonicalize(repo.path())
                 .unwrap_or_else(|_| repo.path().to_path_buf()),
             "the child must NOT share the workflow's working directory"
         );
@@ -3088,11 +3087,8 @@ return await runs.all([
         let recorded = std::fs::read_to_string(&record).expect("the child recorded its cwd");
         let child_cwd = PathBuf::from(recorded.trim());
         assert_eq!(
-            child_cwd
-                .canonicalize()
-                .unwrap_or_else(|_| child_cwd.clone()),
-            repo.path()
-                .canonicalize()
+            cyrup_core::real_path::canonicalize(&child_cwd).unwrap_or_else(|_| child_cwd.clone()),
+            cyrup_core::real_path::canonicalize(repo.path())
                 .unwrap_or_else(|_| repo.path().to_path_buf()),
             "a child that did not ask for isolation runs where the workflow does"
         );

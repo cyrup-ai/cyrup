@@ -2669,21 +2669,14 @@ mod tests {
         use crate::runner::{AgentRunnerConfig, ExternalCliRunner};
 
         let dir = tempfile::tempdir().expect("tempdir");
-        let script = dir.path().join("echo-prompt.sh");
-        std::fs::write(&script, "#!/bin/sh\ncat\n").expect("write script");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
-                .expect("chmod");
-        }
+        let script = testsupport::write_sh_script(&dir.path().join("echo-prompt.sh"), "cat\n");
 
         let mut agent = sample_agent_config("m1", &["m2"]);
         agent.system_prompt_body = "be brief".to_string();
         agent.runner = Some(AgentRunnerConfig::ExternalCli(ExternalCliRunner {
             adapter: None,
-            command: script.display().to_string(),
-            args: Vec::new(),
+            command: script.binary.display().to_string(),
+            args: script.base_args.clone(),
             prompt_delivery_stdin: false,
             capabilities: None,
         }));
@@ -2742,20 +2735,13 @@ mod tests {
         use crate::runner::{AgentRunnerConfig, ExternalCliRunner};
 
         let dir = tempfile::tempdir().expect("tempdir");
-        let script = dir.path().join("echo-prompt.sh");
-        std::fs::write(&script, "#!/bin/sh\ncat\n").expect("write script");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
-                .expect("chmod");
-        }
+        let script = testsupport::write_sh_script(&dir.path().join("echo-prompt.sh"), "cat\n");
 
         let mut agent = sample_agent_config("m1", &[]);
         agent.runner = Some(AgentRunnerConfig::ExternalCli(ExternalCliRunner {
             adapter: None,
-            command: script.display().to_string(),
-            args: Vec::new(),
+            command: script.binary.display().to_string(),
+            args: script.base_args.clone(),
             prompt_delivery_stdin: false,
             capabilities: None,
         }));
@@ -2882,25 +2868,14 @@ mod tests {
         ];
         std::fs::write(dir.path().join("child.ndjson"), lines.join("\n") + "\n")
             .expect("write the child's output");
-        let script = dir.path().join("child.sh");
-        std::fs::write(
-            &script,
-            "#!/bin/sh\ncat \"$(dirname \"$0\")/child.ndjson\"\n",
-        )
-        .expect("write script");
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755))
-                .expect("chmod");
-        }
+        let script = testsupport::write_sh_script(
+            &dir.path().join("child.sh"),
+            "cat \"$(dirname \"$0\")/child.ndjson\"\n",
+        );
 
         let agent = sample_agent_config("m1", &[]);
         let mut opts = base_opts(dir.path(), &["m1"]);
-        opts.spawn_command = Some(crate::spawn::SpawnCommand {
-            binary: script,
-            base_args: Vec::new(),
-        });
+        opts.spawn_command = Some(script);
         opts.include_progress = Some(true);
 
         let result = run_sync(&agent, "run the script", &opts).await;

@@ -24,7 +24,7 @@ pub(crate) const OWNER_FILE_NAME: &str = "owner.json";
 /// (`realpathSync` on a missing path), and the callers that must not fail over it — the
 /// process-terminal ladder — already catch (`process-terminal.ts:296`).
 pub fn canonical_session_file_path(session_file: &Path) -> std::io::Result<PathBuf> {
-    std::fs::canonicalize(session_file)
+    cyrup_core::real_path::canonicalize(session_file)
 }
 
 /// pi `canonicalSessionId` (`:100-104`) — the lowercase sha256 hex of the canonical path.

@@ -74,11 +74,12 @@ async fn exec_argv_with_an_empty_cwd_inherits_the_ambient_cwd_instead_of_hard_fa
         "pwd must run and exit cleanly"
     );
     let printed =
-        std::fs::canonicalize(String::from_utf8_lossy(&out.stdout).trim_end()).unwrap_or_default();
+        cyrup_core::real_path::canonicalize(String::from_utf8_lossy(&out.stdout).trim_end())
+            .unwrap_or_default();
     let ambient = std::env::current_dir().expect("this test process has a cwd");
     assert_eq!(
         printed,
-        std::fs::canonicalize(&ambient).unwrap_or(ambient),
+        cyrup_core::real_path::canonicalize(&ambient).unwrap_or(ambient),
         "an empty cwd must inherit the ambient process cwd, not error or default to something else"
     );
 }

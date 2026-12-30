@@ -354,9 +354,13 @@ fn unsupported_runners_and_worktrees_are_refused_before_launch() {
             "Agent 'w' requested machine 'gpu-box', but managed worktrees are local git operations and cannot be combined with a Herdr saved machine."
         )
     );
+    // What is left is refused only because of the system cyrup runs on.
+    let host_refusal = cfg!(windows).then(|| {
+        "Herdr saved-machine pane transport requires hardened OpenSSH StreamLocal forwarding, which is not supported from a Windows host yet.".to_string()
+    });
     assert_eq!(
         format_herdr_machine_runner_unsupported(Some("gpu-box"), "w", None, false),
-        None
+        host_refusal.clone()
     );
     assert_eq!(
         format_herdr_machine_runner_unsupported(
@@ -365,7 +369,7 @@ fn unsupported_runners_and_worktrees_are_refused_before_launch() {
             Some(&external(Some(AdapterId::ClaudeCode))),
             false
         ),
-        None
+        host_refusal
     );
     assert_eq!(
         format_herdr_machine_runner_unsupported(None, "w", Some(&job), true),
@@ -386,6 +390,7 @@ fn json_resolver() -> PlacementResolver {
 /// pi `s.machine ?? launchMachine ?? a.machine` (`async-execution.ts:990` @v0.68.0): the step's
 /// own machine beats the call's, which beats the agent's; the step cwd (else the call's
 /// `machineCwd`) moves INTO the resolved reference and leaves the step.
+#[cfg(not(windows))] // Windows refuses a machine, which the test above holds.
 #[tokio::test]
 async fn step_beats_call_beats_agent_and_the_cwd_moves_onto_the_machine() {
     let agent = PlacementAgent {
@@ -473,6 +478,7 @@ async fn step_beats_call_beats_agent_and_the_cwd_moves_onto_the_machine() {
 
 /// The call rung reaches every step of a graph at the tool boundary; the agent rung and the
 /// resolution happen at launch over the whole graph, and the first refusal stops the launch.
+#[cfg(not(windows))] // Windows refuses a machine, which the test above holds.
 #[tokio::test]
 async fn a_graph_launch_resolves_every_member_and_refuses_the_first_bad_one() {
     use crate::spawn::chain_graph::{ParallelGroupSpec, RunnerStep};
@@ -551,6 +557,7 @@ async fn a_graph_launch_resolves_every_member_and_refuses_the_first_bad_one() {
 
 /// A SINGLE run: `params.machine ?? a.machine`. A blank machine never places "nothing": the tool
 /// boundary refuses it first (upstream's schema `minLength: 1`), and the resolver refuses it too.
+#[cfg(not(windows))] // Windows refuses a machine, which the test above holds.
 #[tokio::test]
 async fn a_single_run_takes_the_call_machine_over_the_agents() {
     let agent = PlacementAgent {
@@ -862,11 +869,14 @@ fn the_native_launch_serializes_for_the_machine_or_refuses() {
     );
     let dir = tempfile::tempdir().unwrap();
     let local = dir.path().display().to_string();
-    assert!(
-        serialize_placed_launch(&child_spec(&[], &[("SOME_DIR", &local)]), ctx.clone())
-            .unwrap_err()
-            .contains("cannot transfer the local path in child contract 'SOME_DIR'")
-    );
+    // A Windows host launches nothing on another machine, so it recognizes no path of its own.
+    if !cfg!(windows) {
+        assert!(
+            serialize_placed_launch(&child_spec(&[], &[("SOME_DIR", &local)]), ctx.clone())
+                .unwrap_err()
+                .contains("cannot transfer the local path in child contract 'SOME_DIR'")
+        );
+    }
 
     let prompt = dir.path().join("prompt.md");
     std::fs::write(&prompt, "persona").unwrap();

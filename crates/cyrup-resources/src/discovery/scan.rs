@@ -27,7 +27,8 @@ pub(super) fn emit_collisions<T: Named + Clone>(
     // Resolve symlinks before comparing so a duplicate reached via a symlink collapses onto the
     // real file rather than surfacing as a spurious collision (skills.ts:403-408 `canonicalizePath`
     // + `realPathSet`). Falls back to the raw path when the file cannot be canonicalized.
-    let canon = |p: &Path| std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
+    let canon =
+        |p: &Path| cyrup_core::real_path::canonicalize(p).unwrap_or_else(|_| p.to_path_buf());
     for candidate in set.all() {
         let Some(winner) = set.get(candidate.key()) else {
             continue;

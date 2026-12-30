@@ -33,7 +33,7 @@ fn linked_layout(root: &Path) -> (std::path::PathBuf, std::path::PathBuf) {
 async fn a_symlinked_settings_file_is_locked_on_its_targets_sidecar() {
     let tmp = crate::test_util::temp_dir();
     let (real, link) = linked_layout(&tmp);
-    let real_physical = std::fs::canonicalize(&real).unwrap();
+    let real_physical = cyrup_core::real_path::canonicalize(&real).unwrap();
 
     let held = FileLock::acquire(&real_physical, None).await.unwrap();
     let store = Arc::new(FileSettingsStore::new(
@@ -224,7 +224,9 @@ fn write_target_resolution_refuses_a_trailing_separator_and_a_missing_parent() {
     let fresh = tmp.join("settings.json");
     assert_eq!(
         resolve_settings_write_target(&fresh).unwrap(),
-        std::fs::canonicalize(&*tmp).unwrap().join("settings.json")
+        cyrup_core::real_path::canonicalize(&*tmp)
+            .unwrap()
+            .join("settings.json")
     );
 }
 
@@ -238,7 +240,7 @@ fn write_target_resolution_follows_a_directory_link() {
     std::os::unix::fs::symlink(&real_dir, tmp.join("alias")).unwrap();
     assert_eq!(
         resolve_settings_write_target(&tmp.join("alias").join("settings.json")).unwrap(),
-        std::fs::canonicalize(&real_dir)
+        cyrup_core::real_path::canonicalize(&real_dir)
             .unwrap()
             .join("settings.json")
     );

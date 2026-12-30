@@ -90,7 +90,7 @@ fn resolve_path(p: &Path) -> PathBuf {
 /// normalized absolute path, NOT the raw input.
 fn canonicalize(p: &Path) -> PathBuf {
     let resolved = resolve_path(p);
-    std::fs::canonicalize(&resolved).unwrap_or(resolved)
+    cyrup_core::real_path::canonicalize(&resolved).unwrap_or(resolved)
 }
 
 impl TrustStore {
@@ -598,7 +598,8 @@ mod tests {
         // The OLD crate code returned the RAW input ("/nonexistent-xyz-123/../abc") verbatim.
         assert_eq!(
             canonicalize(Path::new("/nonexistent-xyz-123/../abc")),
-            PathBuf::from("/abc")
+            // On Windows, on the current drive.
+            std::path::absolute("/abc").unwrap()
         );
 
         // For a relative input, Pi absolutizes against the process cwd: `resolve("foo/../bar")`

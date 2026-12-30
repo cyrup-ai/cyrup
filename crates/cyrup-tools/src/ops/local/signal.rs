@@ -63,7 +63,10 @@ pub fn kill_process_tree(pid: u32) {
 /// [`LocalProc::exec`]: crate::ops::ProcOps::exec
 /// [`LocalProc::exec_argv`]: crate::ops::ProcOps::exec_argv
 #[allow(unsafe_code)]
-pub(super) fn send_sigkill_tree(child: &mut tokio::process::Child) {
+pub(super) fn send_sigkill_tree(
+    child: &mut tokio::process::Child,
+    #[cfg_attr(unix, allow(unused_variables))] guard: &super::guard::KillTreeOnDrop,
+) {
     #[cfg(unix)]
     {
         if let Some(pid) = child.id() {
@@ -79,12 +82,18 @@ pub(super) fn send_sigkill_tree(child: &mut tokio::process::Child) {
         if let Some(pid) = child.id() {
             // The System32 `taskkill.exe`, not a `PATH`-resolved name (`shell.ts:218-222`).
             let mut cmd = std::process::Command::new(crate::ops::win::taskkill_program());
-            cmd.args(["/F", "/T", "/PID", &pid.to_string()]);
+            cmd.args(["/F", "/T", "/PID", &pid.to_string()])
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null());
             // `killProcessTree`'s `windowsHide: true` (shell.ts:226) — this fires on every cancel
             // and every bash timeout, i.e. on the hot path the user actually watches.
             crate::ops::win::windows_hide(&mut cmd);
-            let _ = cmd.output();
+            // It has to run before the shell ends, because it finds the tree through the shell.
+            let _ = run_taskkill(cmd);
         }
+        // What `taskkill` missed: a process started after it listed the tree.
+        guard.terminate();
     }
     let _ = child.start_kill();
 }
@@ -151,14 +160,35 @@ pub fn kill_pid(pid: u32) -> std::io::Result<()> {
     #[cfg(not(unix))]
     {
         let mut cmd = std::process::Command::new(crate::ops::win::taskkill_program());
-        cmd.args(["/F", "/PID", &pid.to_string()]);
+        cmd.args(["/F", "/PID", &pid.to_string()])
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
         // No direct Pi counterpart — upstream's single-pid kill is `proc.kill("SIGKILL")`
         // (exec.ts:59), and this `taskkill /F /PID` exists only because Windows has no such
         // primitive for a pid we do not hold a `Child` for. It is a port-side spawn standing in for
         // a Pi call that spawns NOTHING, so it must be at least as invisible as what it replaces;
         // every `taskkill` Pi does spawn carries `windowsHide: true` (shell.ts:226).
         crate::ops::win::windows_hide(&mut cmd);
-        cmd.output()?;
-        Ok(())
+        run_taskkill(cmd)
     }
+}
+
+/// How long [`run_taskkill`] waits. It normally takes well under a second.
+#[cfg(not(unix))]
+const TASKKILL_LIMIT: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Run a `taskkill` and wait for it, but not for ever, because the callers are on a runtime thread.
+#[cfg(not(unix))]
+fn run_taskkill(mut cmd: std::process::Command) -> std::io::Result<()> {
+    let mut taskkill = cmd.spawn()?;
+    let deadline = std::time::Instant::now() + TASKKILL_LIMIT;
+    while taskkill.try_wait()?.is_none() {
+        if std::time::Instant::now() >= deadline {
+            let _ = taskkill.kill();
+            return Err(std::io::ErrorKind::TimedOut.into());
+        }
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    }
+    Ok(())
 }

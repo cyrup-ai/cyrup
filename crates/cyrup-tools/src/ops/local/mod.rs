@@ -26,6 +26,8 @@
 pub(crate) mod command;
 pub(crate) mod fs;
 pub(crate) mod guard;
+#[cfg(windows)]
+mod job;
 pub(crate) mod proc;
 pub(crate) mod signal;
 pub(crate) mod tracking;

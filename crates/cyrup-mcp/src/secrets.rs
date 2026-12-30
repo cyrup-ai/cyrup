@@ -195,14 +195,21 @@ pub fn resolve_command_secret(value: &str, context: &str) -> McpResult<String> {
     let failure = |reason: &str| McpError::other(format!("Failed to resolve {context}: {reason}"));
 
     #[cfg(windows)]
-    let (shell, flag) = ("cmd", "/C");
+    let mut spawner = {
+        use std::os::windows::process::CommandExt as _;
+        let mut cmd = std::process::Command::new("cmd");
+        // Verbatim between the quotes that `/S` strips, as node's `shell: true` passes it. `arg`
+        // would escape every `"` in the command as `\"`, which `cmd` does not understand.
+        cmd.raw_arg(format!("/D /S /C \"{command}\""));
+        cmd
+    };
     #[cfg(not(windows))]
-    let (shell, flag) = ("/bin/sh", "-c");
-
-    let mut spawner = std::process::Command::new(shell);
+    let mut spawner = {
+        let mut sh = std::process::Command::new("/bin/sh");
+        sh.arg("-c").arg(command);
+        sh
+    };
     spawner
-        .arg(flag)
-        .arg(command)
         .stdin(std::process::Stdio::null())
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::null());

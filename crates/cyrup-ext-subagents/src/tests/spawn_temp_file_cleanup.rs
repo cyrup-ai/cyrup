@@ -102,6 +102,7 @@ async fn spawn_failure_removes_the_specs_temp_files() {
     // Sanity: this is the spawn failure we meant to exercise, not some other error.
     assert!(
         err.to_string().to_lowercase().contains("no such file")
+            || err.to_string().contains("cannot find the file")
             || err.to_string().to_lowercase().contains("not found"),
         "expected an ENOENT-shaped spawn failure, got: {err}"
     );
@@ -128,11 +129,16 @@ async fn jsonl_writer_failure_removes_the_specs_temp_files() {
 
     // A real, always-present binary that exits immediately regardless of its argv, so this test
     // exercises the post-spawn failure path without depending on any fixture behavior.
-    let binary = ["/bin/true", "/usr/bin/true"]
-        .into_iter()
-        .map(PathBuf::from)
-        .find(|p| p.exists())
-        .expect("a `true` binary must exist on this platform");
+    let binary = if cfg!(windows) {
+        // Prints the user name and exits, whatever it is given.
+        PathBuf::from("whoami")
+    } else {
+        ["/bin/true", "/usr/bin/true"]
+            .into_iter()
+            .map(PathBuf::from)
+            .find(|p| p.exists())
+            .expect("a `true` binary must exist on this platform")
+    };
 
     let spec = spec_with_temp_files(binary, dir.path(), vec![temp_a.clone()]);
     // Parent directory deliberately absent -> `BoundedJsonlWriter::create` fails.

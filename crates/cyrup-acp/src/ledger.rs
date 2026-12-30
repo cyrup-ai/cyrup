@@ -1006,7 +1006,7 @@ mod tests {
     use super::*;
 
     fn ledger() -> ToolCallLedger {
-        ToolCallLedger::new(AbsCwd::parse("/work").expect("absolute"))
+        ToolCallLedger::new(AbsCwd::parse(abs!("/work")).expect("absolute"))
     }
 
     fn announce_of(id: &str, class: ToolClass) -> Announce {
@@ -1205,7 +1205,7 @@ mod tests {
         assert_eq!(first["content"][0]["type"], "terminal");
         assert_eq!(first["content"][0]["terminalId"], "call-1");
         assert_eq!(first["_meta"]["terminal_info"]["terminal_id"], "call-1");
-        assert_eq!(first["_meta"]["terminal_info"]["cwd"], "/work");
+        assert_eq!(first["_meta"]["terminal_info"]["cwd"], abs!("/work"));
 
         // The second emission for the same id carries neither.
         let second = ledger
@@ -1487,9 +1487,9 @@ mod tests {
     /// ACP-131 — the three snapshot states are distinct, and only two of them can produce a diff.
     #[test]
     fn the_three_snapshot_states_are_distinct() {
-        let content = FileSnapshot::read("/work/a.rs", "old");
-        let absent = FileSnapshot::absent("/work/a.rs");
-        let unreadable = FileSnapshot::unreadable("/work/a.rs");
+        let content = FileSnapshot::read(abs!("/work/a.rs"), "old");
+        let absent = FileSnapshot::absent(abs!("/work/a.rs"));
+        let unreadable = FileSnapshot::unreadable(abs!("/work/a.rs"));
         assert_eq!(content.before.as_deref(), Some("old"));
         assert_eq!(absent.before, None);
         assert_eq!(unreadable.before, None);
@@ -1506,7 +1506,7 @@ mod tests {
     #[test]
     fn the_diff_carries_an_absolute_path_and_a_nullable_old_text() {
         let new_file = serde_json::to_value(diff_content(
-            &AbsCwd::parse("/work")
+            &AbsCwd::parse(abs!("/work"))
                 .expect("absolute")
                 .resolve(Path::new("a.rs")),
             None,
@@ -1514,16 +1514,22 @@ mod tests {
         ))
         .expect("serializes");
         assert_eq!(new_file["type"], "diff");
-        assert_eq!(new_file["path"], "/work/a.rs");
+        assert_eq!(
+            new_file["path"].as_str().map(Path::new),
+            Some(Path::new(abs!("/work/a.rs")))
+        );
         assert_eq!(new_file["newText"], "hello");
         assert!(
             new_file.get("oldText").is_none(),
             "None omits the key: {new_file}"
         );
 
-        let edited =
-            serde_json::to_value(diff_content(Path::new("/work/a.rs"), Some("old"), "new"))
-                .expect("serializes");
+        let edited = serde_json::to_value(diff_content(
+            Path::new(abs!("/work/a.rs")),
+            Some("old"),
+            "new",
+        ))
+        .expect("serializes");
         assert_eq!(edited["oldText"], "old");
         assert_eq!(edited["newText"], "new");
     }

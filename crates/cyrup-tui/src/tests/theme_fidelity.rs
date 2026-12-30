@@ -175,6 +175,14 @@ fn t2_identified_terminals_get_truecolor_without_colorterm() {
     }
 }
 
+/// What an unidentified terminal without a hint gets: 256 colours, and truecolor on Windows, where the
+/// console itself shows it (`terminal-image.ts:124-129`).
+const NO_HINT: ColorMode = if cfg!(windows) {
+    ColorMode::TrueColor
+} else {
+    ColorMode::Ansi256
+};
+
 /// MIRROR: `COLORTERM` remains the fallback hint for an *unidentified* terminal, matched by strict
 /// equality (`terminal-image.ts:73` `colorTerm === "truecolor" || colorTerm === "24bit"`), and an
 /// unidentified terminal without it stays on 256 colours (`:131` → `theme.ts:611`).
@@ -196,12 +204,12 @@ fn t2_mirror_colorterm_is_still_the_fallback_hint_for_unknown_terminals() {
     );
     assert_eq!(
         ColorMode::detect_from(env_of(&[("TERM", "xterm-256color")])),
-        ColorMode::Ansi256,
+        NO_HINT,
         "unidentified terminal, no hint ⇒ pi's `256color` fallback"
     );
     assert_eq!(
         ColorMode::detect_from(env_of(&[("COLORTERM", "not-truecolor")])),
-        ColorMode::Ansi256,
+        NO_HINT,
         "strict equality, not substring"
     );
 }
@@ -209,17 +217,12 @@ fn t2_mirror_colorterm_is_still_the_fallback_hint_for_unknown_terminals() {
 /// Pi has no monochrome mode: `type ColorMode = "truecolor" | "256color"` (`theme.ts:167`). A dumb
 /// or unset `TERM` still gets the full 256-colour UI. FAILS before the fix, which returned
 /// `ColorMode::None` and stripped every role including the background tints.
+/// Windows' own console is always truecolor, so the 256 colours are not for it.
 #[test]
 fn t3_dumb_or_missing_term_still_gets_colour() {
-    assert_eq!(
-        ColorMode::detect_from(env_of(&[("TERM", "dumb")])),
-        ColorMode::Ansi256
-    );
-    assert_eq!(
-        ColorMode::detect_from(env_of(&[("TERM", "")])),
-        ColorMode::Ansi256
-    );
-    assert_eq!(ColorMode::detect_from(env_of(&[])), ColorMode::Ansi256);
+    assert_eq!(ColorMode::detect_from(env_of(&[("TERM", "dumb")])), NO_HINT);
+    assert_eq!(ColorMode::detect_from(env_of(&[("TERM", "")])), NO_HINT);
+    assert_eq!(ColorMode::detect_from(env_of(&[])), NO_HINT);
     for env in [vec![("TERM", "dumb")], vec![("TERM", "")], vec![]] {
         assert_ne!(ColorMode::detect_from(env_of(&env)), ColorMode::None);
     }

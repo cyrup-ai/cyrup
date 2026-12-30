@@ -273,14 +273,14 @@ mod tests {
     #[tokio::test]
     async fn probe_model_with_classifies_real_subprocess_outcomes() {
         let sh = crate::spawn::SpawnCommand {
-            binary: PathBuf::from("/bin/sh"),
+            binary: PathBuf::from(if cfg!(windows) { "sh" } else { "/bin/sh" }),
             base_args: vec!["-c".to_string(), "printf OK".to_string()],
         };
         let ok_outcome = probe_model_with(&sh, "irrelevant/model", 5_000).await;
         assert_eq!(ok_outcome.status, ProbeStatus::Ok);
 
         let auth_failure = crate::spawn::SpawnCommand {
-            binary: PathBuf::from("/bin/sh"),
+            binary: PathBuf::from(if cfg!(windows) { "sh" } else { "/bin/sh" }),
             base_args: vec![
                 "-c".to_string(),
                 "echo '401 Unauthorized: invalid API key' 1>&2; exit 1".to_string(),
@@ -290,7 +290,7 @@ mod tests {
         assert_eq!(auth_outcome.status, ProbeStatus::Auth);
 
         let sleeper = crate::spawn::SpawnCommand {
-            binary: PathBuf::from("/bin/sh"),
+            binary: PathBuf::from(if cfg!(windows) { "sh" } else { "/bin/sh" }),
             base_args: vec!["-c".to_string(), "sleep 30".to_string()],
         };
         let timeout_outcome = probe_model_with(&sleeper, "irrelevant/model", 50).await;

@@ -1039,9 +1039,17 @@ mod tests {
     fn target_cwd_defaults_to_the_current_session_and_resolves_relatives_against_it() {
         assert_eq!(resolve_target_cwd("/w/proj", "."), "/w/proj");
         assert_eq!(resolve_target_cwd("/w/proj", ""), "/w/proj");
-        assert_eq!(resolve_target_cwd("/w/proj", "sub"), "/w/proj/sub");
-        assert_eq!(resolve_target_cwd("/w/proj", "../other"), "/w/other");
-        assert_eq!(resolve_target_cwd("/w/proj", "/abs"), "/abs");
+        for (target, resolved) in [
+            ("sub", "/w/proj/sub"),
+            ("../other", "/w/other"),
+            ("/abs", "/abs"),
+        ] {
+            assert_eq!(
+                std::path::PathBuf::from(resolve_target_cwd("/w/proj", target)),
+                // On Windows, on the current drive.
+                std::path::absolute(resolved).unwrap()
+            );
+        }
     }
 
     /// ICOM-042 / `v0.10.1 index.ts:1214`. The echoed label is `to || session.name || session.id`

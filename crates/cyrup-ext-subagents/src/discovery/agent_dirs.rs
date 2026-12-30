@@ -112,7 +112,7 @@ pub(crate) fn canonical_agent_path(path: &Path) -> PathBuf {
 
 /// [`canonical_agent_path`]'s recursion, on an already-resolved path.
 fn canonicalize_resolved(resolved: &Path) -> PathBuf {
-    if let Ok(real) = std::fs::canonicalize(resolved) {
+    if let Ok(real) = cyrup_core::real_path::canonicalize(resolved) {
         return real;
     }
     let Some(parent) = resolved.parent() else {

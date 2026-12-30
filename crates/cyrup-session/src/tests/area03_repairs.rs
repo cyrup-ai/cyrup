@@ -413,7 +413,12 @@ fn sess013_nested_linked_worktree_loads_agents_md_once() {
     std::fs::write(wt_gitdir.join("commondir"), "../..\n").unwrap();
     std::fs::write(
         wt.join(".git"),
-        format!("gitdir: {}\n", wt_gitdir.canonicalize().unwrap().display()),
+        format!(
+            "gitdir: {}\n",
+            cyrup_core::real_path::canonicalize(wt_gitdir)
+                .unwrap()
+                .display()
+        ),
     )
     .unwrap();
 

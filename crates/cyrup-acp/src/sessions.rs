@@ -3031,7 +3031,7 @@ mod tests {
     #[tokio::test]
     async fn last_cwd_round_trips() {
         let mgr = SessionManager::new(null_host());
-        let cwd = AbsCwd::parse("/tmp/project").unwrap();
+        let cwd = AbsCwd::parse(abs!("/tmp/project")).unwrap();
         mgr.set_last_cwd(cwd.clone()).await;
         assert_eq!(mgr.last_cwd().await, Some(cwd));
     }
@@ -3056,7 +3056,7 @@ mod tests {
             &dir,
             "0000_delete_me.jsonl",
             "delete_me",
-            "/proj/a",
+            abs!("/proj/a"),
             "2024-01-02T03:04:05.000Z",
             &[],
         );
@@ -3064,7 +3064,7 @@ mod tests {
             &dir,
             "s.jsonl",
             "s-real",
-            "/proj/a",
+            abs!("/proj/a"),
             "2024-01-02T03:04:05.000Z",
             &[],
         );
@@ -3091,7 +3091,7 @@ mod tests {
             &tmp.path().join("--proj-a--"),
             "2024-01-02T03-04-05-000Z_my_session.jsonl",
             "my_session",
-            "/proj/a",
+            abs!("/proj/a"),
             "2024-01-02T03:04:05.000Z",
             &[],
         );
@@ -3100,7 +3100,7 @@ mod tests {
         assert_eq!(hit.id.as_str(), "my_session");
         assert_eq!(
             hit.cwd.as_ref().map(|c| c.as_path().to_path_buf()),
-            Some(PathBuf::from("/proj/a"))
+            Some(PathBuf::from(abs!("/proj/a")))
         );
     }
 
@@ -3116,7 +3116,7 @@ mod tests {
                 &tmp.path().join(format!("--proj-{n}--")),
                 &format!("ts_p{n}.jsonl"),
                 &format!("p{n}"),
-                &format!("/proj/{n}"),
+                &format!("{}/{n}", abs!("/proj")),
                 "2024-01-02T03:04:05.000Z",
                 &[
                     r#"{"type":"session","id":"decoy","timestamp":"2024-01-02T03:04:06.000Z","cwd":"/x"}"#,
@@ -3128,7 +3128,7 @@ mod tests {
             assert!(hit.file.path().ends_with(format!("ts_p{n}.jsonl")));
             assert_eq!(
                 hit.cwd.as_ref().map(|c| c.as_path().to_path_buf()),
-                Some(PathBuf::from(format!("/proj/{n}")))
+                Some(PathBuf::from(format!("{}/{n}", abs!("/proj"))))
             );
         }
         assert!(
@@ -3189,7 +3189,7 @@ mod tests {
             tmp.path(),
             "flat.jsonl",
             "flat",
-            "/proj/a",
+            abs!("/proj/a"),
             "2024-01-02T03:04:05.000Z",
             &[],
         );
@@ -3197,7 +3197,7 @@ mod tests {
             &tmp.path().join("--p--"),
             "s.jsonl",
             "nested",
-            "/proj/a",
+            abs!("/proj/a"),
             "2024-01-02T03:04:06.000Z",
             &[],
         );
@@ -3245,7 +3245,7 @@ mod tests {
             &elsewhere,
             "real.jsonl",
             "linked",
-            "/proj/a",
+            abs!("/proj/a"),
             "2024-01-02T03:04:05.000Z",
             &[],
         );
@@ -3400,7 +3400,7 @@ mod tests {
             &dir,
             "a.jsonl",
             "recent",
-            "/proj/a",
+            abs!("/proj/a"),
             "2024-01-02T03:04:05.000Z",
             &[&user_line("hello", 1_704_251_045_678)],
         );
@@ -3409,7 +3409,7 @@ mod tests {
             &dir,
             "b.jsonl",
             "older",
-            "/proj/a",
+            abs!("/proj/a"),
             "2024-01-02T04:00:00.000Z",
             &[],
         );
@@ -3442,7 +3442,7 @@ mod tests {
             &dir,
             "a.jsonl",
             "header-only",
-            "/proj/a",
+            abs!("/proj/a"),
             "2024-01-02T03:04:05.000Z",
             &[],
         );
@@ -3450,7 +3450,7 @@ mod tests {
             &dir,
             "b.jsonl",
             "long-first",
-            "/proj/a",
+            abs!("/proj/a"),
             "2024-01-02T03:04:06.000Z",
             &[&user_line(&long, 1_704_164_646_000)],
         );
@@ -3458,7 +3458,7 @@ mod tests {
             &dir,
             "c.jsonl",
             "named",
-            "/proj/a",
+            abs!("/proj/a"),
             "2024-01-02T03:04:07.000Z",
             &[
                 &user_line("hello", 1_704_164_647_000),
@@ -3500,7 +3500,7 @@ mod tests {
             &dir,
             "a.jsonl",
             "messy",
-            "/proj/a",
+            abs!("/proj/a"),
             "2024-01-02T03:04:05.000Z",
             &[&user_line(
                 &escaped("\n  Fix\tthe\n bug "),
@@ -3511,7 +3511,7 @@ mod tests {
             &dir,
             "b.jsonl",
             "long",
-            "/proj/a",
+            abs!("/proj/a"),
             "2024-01-02T03:04:06.000Z",
             &[&user_line(&escaped(&long), 1_704_164_646_000)],
         );
@@ -3537,7 +3537,7 @@ mod tests {
             &tmp.path().join("--proj-a--"),
             "a.jsonl",
             "cleared",
-            "/proj/a",
+            abs!("/proj/a"),
             "2024-01-02T03:04:05.000Z",
             &[&info_line(Some("Old name")), &info_line(None)],
         );
@@ -3574,7 +3574,7 @@ mod tests {
             &dir,
             "c.jsonl",
             "good",
-            "/proj/a",
+            abs!("/proj/a"),
             "2024-01-02T03:04:07.000Z",
             &[],
         );
@@ -3598,7 +3598,7 @@ mod tests {
             &tmp.path().join("--proj-a--"),
             "a.jsonl",
             "in-a",
-            "/proj/a",
+            abs!("/proj/a"),
             "2024-01-02T03:04:05.000Z",
             &[],
         );
@@ -3606,7 +3606,7 @@ mod tests {
             &tmp.path().join("--proj-b--"),
             "b.jsonl",
             "in-b",
-            "/proj/b",
+            abs!("/proj/b"),
             "2024-01-02T03:04:06.000Z",
             &[],
         );
@@ -3628,7 +3628,8 @@ mod tests {
         assert_eq!(ids(all), vec!["in-b".to_string(), "in-a".to_string()]);
 
         // A last cwd scopes `{}` to that project — upstream's `/resume`-picker emulation.
-        mgr.set_last_cwd(AbsCwd::parse("/proj/a").unwrap()).await;
+        mgr.set_last_cwd(AbsCwd::parse(abs!("/proj/a")).unwrap())
+            .await;
         let scoped = mgr
             .list_sessions(&ListSessionsRequest::new())
             .await
@@ -3637,7 +3638,7 @@ mod tests {
 
         // An explicit cwd overrides the default.
         let explicit = mgr
-            .list_sessions(&ListSessionsRequest::new().cwd(PathBuf::from("/proj/b")))
+            .list_sessions(&ListSessionsRequest::new().cwd(PathBuf::from(abs!("/proj/b"))))
             .await
             .unwrap();
         assert_eq!(ids(explicit), vec!["in-b".to_string()]);
@@ -3673,7 +3674,7 @@ mod tests {
                 &dir,
                 &format!("ts_s{n:03}.jsonl"),
                 &format!("s{n:03}"),
-                "/proj/a",
+                abs!("/proj/a"),
                 &format!("2024-01-02T03:04:{:02}.000Z", n % 60),
                 &[],
             );
@@ -3838,7 +3839,7 @@ mod tests {
             &tmp.path().join("--proj-a--"),
             "a.jsonl",
             "real",
-            "/proj/a",
+            abs!("/proj/a"),
             "2024-01-02T03:04:05.000Z",
             &[],
         );
@@ -3916,11 +3917,15 @@ mod tests {
     async fn an_unresolvable_load_does_not_rescope_the_listing_filter() {
         let tmp = tempfile::tempdir().unwrap();
         let mgr = SessionManager::new(host_at(tmp.path()));
-        mgr.set_last_cwd(AbsCwd::parse("/proj/a").unwrap()).await;
+        mgr.set_last_cwd(AbsCwd::parse(abs!("/proj/a")).unwrap())
+            .await;
 
         let err = err_of(
-            mgr.prepare_load(&LoadSessionRequest::new(SessionId::new("ghost"), "/proj/b"))
-                .await,
+            mgr.prepare_load(&LoadSessionRequest::new(
+                SessionId::new("ghost"),
+                abs!("/proj/b"),
+            ))
+            .await,
         );
         assert_eq!(
             err,
@@ -3930,7 +3935,7 @@ mod tests {
         );
         assert_eq!(
             mgr.last_cwd().await,
-            Some(AbsCwd::parse("/proj/a").unwrap()),
+            Some(AbsCwd::parse(abs!("/proj/a")).unwrap()),
             "ACP-226: the failed load re-scoped the default session/list filter"
         );
     }
@@ -3949,7 +3954,7 @@ mod tests {
             &tmp.path().join("--proj-a--"),
             "0000_delete_me.jsonl",
             "delete_me",
-            "/proj/a",
+            abs!("/proj/a"),
             "2024-01-02T03:04:05.000Z",
             &[],
         );
@@ -4049,7 +4054,7 @@ mod tests {
         let agent = Arc::new(InertAgent);
         let turn = crate::turn::TurnActor::spawn(
             id.clone(),
-            AbsCwd::parse(PathBuf::from("/proj")).unwrap(),
+            AbsCwd::parse(PathBuf::from(abs!("/proj"))).unwrap(),
             Arc::clone(&agent) as Arc<dyn TurnAgent>,
             Box::new(NullSink),
         );
@@ -4122,7 +4127,7 @@ mod tests {
             &tmp.path().join("--proj-a--"),
             "0000_other.jsonl",
             "other_one",
-            "/proj/a",
+            abs!("/proj/a"),
             "2024-01-02T03:04:05.000Z",
             &[],
         );
@@ -4240,7 +4245,7 @@ mod tests {
             &tmp.path().join("--proj-a--"),
             "0000_stored.jsonl",
             "stored_one",
-            "/proj/a",
+            abs!("/proj/a"),
             "2024-01-02T03:04:05.000Z",
             &[],
         );
@@ -4282,7 +4287,7 @@ mod tests {
             &root.path().join("--proj-a--"),
             "stub.jsonl",
             "stub",
-            "/proj/a",
+            abs!("/proj/a"),
             "2024-01-02T03:04:05.000Z",
             &[],
         );
@@ -4316,7 +4321,7 @@ mod tests {
     /// blocks emits nothing at all.
     #[test]
     fn replay_emits_user_and_assistant_text_in_order_and_nothing_for_an_empty_message() {
-        let cwd = AbsCwd::parse("/proj/a").unwrap();
+        let cwd = AbsCwd::parse(abs!("/proj/a")).unwrap();
         let empty = ReplayItem::Message(Box::new(AgentMessage::Core(Message::User {
             content: vec![Content::Image {
                 data: "AA==".into(),
@@ -4342,7 +4347,7 @@ mod tests {
     /// stream matches upstream's `role === 'user' | 'assistant' | 'toolResult'` branch set.
     #[test]
     fn the_roles_acp_cannot_render_are_skipped_rather_than_invented() {
-        let cwd = AbsCwd::parse("/proj/a").unwrap();
+        let cwd = AbsCwd::parse(abs!("/proj/a")).unwrap();
         let bash: AgentMessage = serde_json::from_value(serde_json::json!({
             "role": "bashExecution",
             "command": "ls",
@@ -4363,7 +4368,7 @@ mod tests {
     /// `toolCallId` — the persisted one, so it is stable across two loads and equal to the live one.
     #[test]
     fn a_replayed_tool_result_is_a_pair_sharing_the_persisted_id() {
-        let cwd = AbsCwd::parse("/proj/a").unwrap();
+        let cwd = AbsCwd::parse(abs!("/proj/a")).unwrap();
         let items = vec![
             tool_result("call-ok", "read", "file contents", false, None),
             tool_result("call-bad", "write", "boom", true, None),
@@ -4400,7 +4405,7 @@ mod tests {
     /// images as image content. (`session/load` of a `codemode` call printed `printedhello|nested`.)
     #[test]
     fn a_replayed_result_with_several_blocks_reads_one_per_line_with_its_images() {
-        let cwd = AbsCwd::parse("/proj/a").unwrap();
+        let cwd = AbsCwd::parse(abs!("/proj/a")).unwrap();
         let item = ReplayItem::Message(Box::new(AgentMessage::Core(Message::ToolResult {
             duration_ms: None,
             tool_call_id: CoreToolCallId::from("cm"),
@@ -4432,7 +4437,7 @@ mod tests {
     /// `search`, where pi-acp rendered `other`; the point of the test is that replay and live agree.
     #[test]
     fn replayed_tool_kinds_are_the_live_classifiers_kinds() {
-        let cwd = AbsCwd::parse("/proj/a").unwrap();
+        let cwd = AbsCwd::parse(abs!("/proj/a")).unwrap();
         for (name, kind) in [
             ("read", "read"),
             ("edit", "edit"),
@@ -4463,7 +4468,7 @@ mod tests {
     /// unified diff renders the diff, exactly as the live path does.
     #[test]
     fn a_replayed_edit_shows_its_persisted_diff() {
-        let cwd = AbsCwd::parse("/proj/a").unwrap();
+        let cwd = AbsCwd::parse(abs!("/proj/a")).unwrap();
         let details = serde_json::json!({ "diff": "--- a\n+++ b\n" });
         let out = replay_updates(
             &[tool_result(
@@ -4486,13 +4491,13 @@ mod tests {
     /// `signal == null`; and an empty output emits `terminal_exit` only.
     #[test]
     fn a_replayed_bash_result_is_a_terminal_and_an_exit() {
-        let cwd = AbsCwd::parse("/proj/a").unwrap();
+        let cwd = AbsCwd::parse(abs!("/proj/a")).unwrap();
         let out = replay_updates(&[tool_result("sh1", "bash", "hello\n", false, None)], &cwd);
         let json: Vec<Value> = out.iter().map(json_of).collect();
         assert_eq!(json.len(), 2);
         assert_eq!(json[0]["content"][0]["terminalId"], "sh1");
         assert_eq!(json[0]["_meta"]["terminal_info"]["terminal_id"], "sh1");
-        assert_eq!(json[0]["_meta"]["terminal_info"]["cwd"], "/proj/a");
+        assert_eq!(json[0]["_meta"]["terminal_info"]["cwd"], abs!("/proj/a"));
         assert_eq!(json[1]["_meta"]["terminal_output"]["data"], "hello\n");
         assert_eq!(json[1]["_meta"]["terminal_exit"]["exit_code"], 0);
         assert!(json[1]["_meta"]["terminal_exit"]["signal"].is_null());
@@ -4579,7 +4584,7 @@ mod tests {
         // A `session/new` through a host that builds nothing is an error response, not a panic and
         // not a fabricated session (`ACP-057`'s second assertion).
         assert!(matches!(
-            mgr.new_session(&NewSessionRequest::new("/tmp/project"), None)
+            mgr.new_session(&NewSessionRequest::new(abs!("/tmp/project")), None)
                 .await,
             Err(AcpFailure::Internal { .. })
         ));

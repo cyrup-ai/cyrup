@@ -210,7 +210,7 @@ fn ambient_home_dirs() -> Vec<PathBuf> {
         .flatten()
         .map(PathBuf::from)
         .filter(|dir| dir.is_dir())
-        .filter_map(|dir| dir.canonicalize().ok())
+        .filter_map(|dir| cyrup_core::real_path::canonicalize(dir).ok())
         .collect()
 }
 
@@ -225,7 +225,7 @@ pub fn find_project_root_candidates_excluding(cwd: &Path, extra_homes: &[&Path])
         extra_homes
             .iter()
             .filter(|dir| dir.is_dir())
-            .filter_map(|dir| dir.canonicalize().ok()),
+            .filter_map(|dir| cyrup_core::real_path::canonicalize(dir).ok()),
     );
     let mut roots = Vec::new();
     let mut current = cwd;
@@ -233,8 +233,7 @@ pub fn find_project_root_candidates_excluding(cwd: &Path, extra_homes: &[&Path])
         // pi `if (isDirectory(currentDir) && homeDirs.has(fs.realpathSync.native(currentDir)))
         // return roots;` — the walk ends AT the home dir, never scanning it or anything above it.
         if current.is_dir()
-            && current
-                .canonicalize()
+            && cyrup_core::real_path::canonicalize(current)
                 .is_ok_and(|canonical| homes.contains(&canonical))
         {
             return roots;

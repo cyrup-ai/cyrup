@@ -112,7 +112,8 @@ impl PackageSource {
                 PackageId::from(format!("git:{}", normalize_git(url)))
             }
             PackageSource::Path { path } => {
-                let abs = std::fs::canonicalize(path).unwrap_or_else(|_| path.clone());
+                let abs =
+                    cyrup_core::real_path::canonicalize(path).unwrap_or_else(|_| path.clone());
                 PackageId::from(format!("path:{}", abs.display()))
             }
             PackageSource::Oci { reference } => PackageId::from(format!("oci:{reference}")),
@@ -276,14 +277,24 @@ mod identity_tests {
         );
     }
 
+    /// The identity of a local source at `path`, which on Windows is on the current drive.
+    fn local(path: &str) -> String {
+        format!(
+            "local:{}",
+            std::path::absolute(path)
+                .unwrap_or_else(|_| PathBuf::from(path))
+                .display()
+        )
+    }
+
     /// The local arm (`:1685-1688`) resolves against the SCOPE base, so one source string is two
     /// identities — the defect CFG-026 records.
     #[test]
     fn a_relative_local_source_has_a_different_identity_per_scope() {
         let project = package_identity("./pack", Path::new(PROJECT_BASE));
         let global = package_identity("./pack", Path::new(GLOBAL_BASE));
-        assert_eq!(project, "local:/proj/.cyrup/pack");
-        assert_eq!(global, "local:/home/u/.cyrup/agent/pack");
+        assert_eq!(project, local("/proj/.cyrup/pack"));
+        assert_eq!(global, local("/home/u/.cyrup/agent/pack"));
         assert_ne!(project, global);
     }
 
@@ -292,7 +303,7 @@ mod identity_tests {
     #[test]
     fn an_absolute_local_source_has_one_identity_across_scopes() {
         let project = package_identity("/abs/pack", Path::new(PROJECT_BASE));
-        assert_eq!(project, "local:/abs/pack");
+        assert_eq!(project, local("/abs/pack"));
         assert_eq!(
             project,
             package_identity("/abs/pack", Path::new(GLOBAL_BASE))

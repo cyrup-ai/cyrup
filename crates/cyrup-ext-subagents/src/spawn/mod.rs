@@ -2101,7 +2101,7 @@ mod tests {
         let sh_path = std::env::var_os("PATH")
             .and_then(|path| {
                 std::env::split_paths(&path)
-                    .map(|dir| dir.join("sh"))
+                    .map(|dir| dir.join(format!("sh{}", std::env::consts::EXE_SUFFIX)))
                     .find(|candidate| candidate.is_file())
             })
             .unwrap_or_else(|| PathBuf::from("/bin/sh"));
@@ -2392,11 +2392,11 @@ mod tests {
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn inherited_only_variables_survive_when_the_overlay_does_not_mention_them() {
         let dir = tempfile::tempdir().expect("real tempdir");
-        let inherited_path =
-            std::env::var("PATH").expect("PATH is set in the test process's own environment");
+        // Not `PATH`, which `sh` on Windows writes in a form of its own.
+        let inherited = std::env::var("CARGO_PKG_NAME").expect("cargo sets it for every test");
 
         let spec = ChildSpawnSpec {
-            command: sh_command(r#"printf '{"type":"unknown","path":"%s"}\n' "$PATH""#),
+            command: sh_command(r#"printf '{"type":"unknown","name":"%s"}\n' "$CARGO_PKG_NAME""#),
             args: Vec::new(),
             task_arg: String::new(),
             env_overlay: HashMap::new(), // empty overlay: nothing to override
@@ -2416,8 +2416,8 @@ mod tests {
         child.finish();
 
         assert!(
-            first.contains(&inherited_path),
-            "PATH must be inherited verbatim when the overlay does not mention it at all \
+            first.contains(&format!(r#""name":"{inherited}""#)),
+            "a variable must be inherited verbatim when the overlay does not mention it at all \
              (env_clear() must never be called), got: {}",
             first
         );

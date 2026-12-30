@@ -63,15 +63,21 @@ fn registered_shortcut_keypress_dispatches_to_ext_host() {
 #[test]
 fn a_non_reserved_builtin_key_goes_to_the_extension() {
     let mut app = App::new(TestBackend::new(80, 24), UiTheme::dark()).unwrap();
+    // The key is `alt+q` on Windows and under WSL.
+    let (code, id) = if crate::KeybindingPlatform::current().windows_keybindings {
+        (KeyCode::Char('q'), "alt+q")
+    } else {
+        (KeyCode::Up, "alt+up")
+    };
     assert_eq!(
-        app.handle_input(&key(KeyCode::Up, KeyModifiers::ALT)),
+        app.handle_input(&key(code, KeyModifiers::ALT)),
         AppAction::Dequeue,
-        "precondition: alt+up is a live built-in binding"
+        "precondition: {id} is a live built-in binding"
     );
-    app.set_extension_shortcuts(["alt+up".to_string()]);
+    app.set_extension_shortcuts([id.to_string()]);
     assert_eq!(
-        app.handle_input(&key(KeyCode::Up, KeyModifiers::ALT)),
-        AppAction::ExtensionShortcut("alt+up".to_string())
+        app.handle_input(&key(code, KeyModifiers::ALT)),
+        AppAction::ExtensionShortcut(id.to_string())
     );
 }
 

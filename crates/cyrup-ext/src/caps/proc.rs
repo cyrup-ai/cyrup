@@ -1165,8 +1165,9 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn spawn_honors_an_already_resolved_tilde_cwd_verbatim() {
-        let real_home = std::fs::canonicalize(std::env::var("HOME").expect("HOME is set"))
-            .expect("HOME resolves to a real, canonical directory");
+        let real_home =
+            cyrup_core::real_path::canonicalize(std::env::var("HOME").expect("HOME is set"))
+                .expect("HOME resolves to a real, canonical directory");
         let caps = ProcCaps::new();
         let mut s = spec("pwd", &[]);
         s.cwd = Some(resolve_config_path("~"));
@@ -1181,7 +1182,7 @@ mod tests {
         let out = caps
             .read_stdout(handle, 4096)
             .expect("read_stdout after exit");
-        let printed = std::fs::canonicalize(String::from_utf8_lossy(&out).trim_end())
+        let printed = cyrup_core::real_path::canonicalize(String::from_utf8_lossy(&out).trim_end())
             .expect("pwd's real stdout is a real, canonical directory");
         assert_eq!(
             printed, real_home,

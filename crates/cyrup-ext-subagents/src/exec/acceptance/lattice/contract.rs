@@ -975,7 +975,11 @@ mod tests {
     async fn output_tail_captures_real_combined_stdout_and_stderr() {
         let dir = tempfile::tempdir().expect("tempdir");
         let result = run_one_verify_command(
-            &vc("echo out-marker; echo err-marker 1>&2; exit 1"),
+            &vc(if cfg!(windows) {
+                "echo out-marker& echo err-marker 1>&2& exit 1"
+            } else {
+                "echo out-marker; echo err-marker 1>&2; exit 1"
+            }),
             dir.path(),
         )
         .await;
@@ -1327,7 +1331,11 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let declared = VerifyCommand {
             env: Some([("CYRUP_VERIFY_MARKER".to_string(), "1".to_string())].into()),
-            ..VerifyCommand::shell(r#"test "$CYRUP_VERIFY_MARKER" = 1 && test -n "$PATH""#)
+            ..VerifyCommand::shell(if cfg!(windows) {
+                r#"if "%CYRUP_VERIFY_MARKER%"=="1" (if defined PATH (exit 0)) & exit 1"#
+            } else {
+                r#"test "$CYRUP_VERIFY_MARKER" = 1 && test -n "$PATH""#
+            })
         };
         let result = run_one_verify_command(&declared, dir.path()).await;
         assert!(
@@ -1336,8 +1344,15 @@ mod tests {
              {result:?}"
         );
 
-        let undeclared =
-            run_one_verify_command(&vc(r#"test "$CYRUP_VERIFY_MARKER" = 1"#), dir.path()).await;
+        let undeclared = run_one_verify_command(
+            &vc(if cfg!(windows) {
+                r#"if "%CYRUP_VERIFY_MARKER%"=="1" (exit 0) else (exit 1)"#
+            } else {
+                r#"test "$CYRUP_VERIFY_MARKER" = 1"#
+            }),
+            dir.path(),
+        )
+        .await;
         assert!(
             !passed(&undeclared),
             "the marker must come from the declared env, not the harness"

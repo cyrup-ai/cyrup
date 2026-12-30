@@ -46,7 +46,15 @@ use serde::{Deserialize, Serialize};
 /// held lock survives every atomic replacement this backend performs.
 pub(crate) const LOCK_FILE: &str = "store.lock";
 
-/// What the lock file holds while it is held: who holds it.
+/// Where the holder is recorded: in the lock file itself, and on Windows beside it, because nobody else
+/// can read a locked file there.
+const HOLDER_FILE: &str = if cfg!(windows) {
+    "store.lock.holder"
+} else {
+    LOCK_FILE
+};
+
+/// What the holder file has while the lock is held: who holds it.
 ///
 /// Diagnostic only, and it is the only reason the file has contents at all. `flock` identifies no
 /// holder, so without this a refusal could say *"busy"* and nothing else — and the user's question is
@@ -135,7 +143,7 @@ impl StoreLock {
             Err(TryLockError::WouldBlock) => {
                 return Err(StoreBusy::Held {
                     dir: dir.to_path_buf(),
-                    holder: read_holder(&path),
+                    holder: read_holder(&dir.join(HOLDER_FILE)),
                 });
             }
             Err(TryLockError::Error(e)) => return Err(unavailable(e)),
@@ -169,6 +177,10 @@ impl StoreLock {
         let Ok(line) = serde_json::to_string(&holder) else {
             return;
         };
+        if cfg!(windows) {
+            let _ = std::fs::write(self.dir.join(HOLDER_FILE), format!("{line}\n"));
+            return;
+        }
         let mut f: &File = &self.file;
         let _ = f.set_len(0);
         let _ = f.write_all(format!("{line}\n").as_bytes());

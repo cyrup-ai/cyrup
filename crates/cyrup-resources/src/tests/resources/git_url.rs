@@ -222,7 +222,15 @@ fn cfg052_a_github_shorthand_is_a_local_path_exactly_as_upstream_leaves_it() {
     let base = std::path::Path::new("/base");
     assert_eq!(
         crate::package::package_identity("github:owner/repo", base),
-        "local:/base/github:owner/repo"
+        // On Windows, on the current drive.
+        format!(
+            "local:{}",
+            std::path::absolute("/base")
+                .unwrap()
+                .join("github:owner")
+                .join("repo")
+                .display()
+        )
     );
     // …while a form `parseGitUrl` CAN read keys on `git:<host>/<path>`, proving the `local:` arm
     // above is reached by the git parser declining, not by the identity keyer being inert.

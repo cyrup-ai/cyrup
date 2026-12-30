@@ -246,22 +246,20 @@ pub fn trusted_dir(dir: &Path, deps: &InspectorDispatcherDeps) -> bool {
     if !std::fs::metadata(dir).is_ok_and(|meta| meta.is_dir()) {
         return false;
     }
-    let Ok(real) = std::fs::canonicalize(dir) else {
+    let Ok(real) = cyrup_core::real_path::canonicalize(dir) else {
         return false;
     };
     // Rung 1 — a directory this process is actively tracking.
-    if deps
-        .live_jobs
-        .iter()
-        .any(|job| std::fs::canonicalize(&job.async_dir).is_ok_and(|job_real| job_real == real))
-    {
+    if deps.live_jobs.iter().any(|job| {
+        cyrup_core::real_path::canonicalize(&job.async_dir).is_ok_and(|job_real| job_real == real)
+    }) {
         return true;
     }
     // Rung 2 — containment under the configured root, literally AND after realpath.
     let root = &deps.async_dir_root;
     root.exists()
         && crate::paths::path_within(root, dir)
-        && std::fs::canonicalize(root)
+        && cyrup_core::real_path::canonicalize(root)
             .is_ok_and(|real_root| crate::paths::path_within(&real_root, &real))
 }
 
@@ -806,7 +804,7 @@ async fn acquire_inspector_lease(
     cancel: Option<&CancelToken>,
 ) -> Result<cyrup_config::lock::FileLock, ToolError> {
     // pi `fs.realpathSync.native(target.asyncDir)` — throws on failure, which rejects the call.
-    let physical = tokio::fs::canonicalize(&target.async_dir)
+    let physical = cyrup_core::real_path::canonicalize_async(&target.async_dir)
         .await
         .map_err(|error| {
             ToolError::new(format!(
@@ -2059,7 +2057,7 @@ mod tests {
     /// `<realpath asyncDir>/inspector-<index|root>.lock`. `std::fs::File::lock` is `flock(2)` on
     /// unix, the lock `FileLock`'s layer 2 takes.
     fn hold_inspector_lock(run_dir: &Path, slot: &str) -> std::fs::File {
-        let physical = std::fs::canonicalize(run_dir).expect("canonical run dir");
+        let physical = cyrup_core::real_path::canonicalize(run_dir).expect("canonical run dir");
         let file = std::fs::OpenOptions::new()
             .create(true)
             .read(true)

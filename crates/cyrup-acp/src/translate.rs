@@ -1137,10 +1137,11 @@ mod tests {
     use cyrup_core::{AssistantMessage, ProviderId, StopReason, ToolCall};
     use cyrup_session::compaction::CompactionReason;
     use serde_json::json;
+    use std::path::Path;
     use std::sync::Arc;
 
     fn fresh() -> ToolCallLedger {
-        ToolCallLedger::new(AbsCwd::parse("/work").expect("absolute"))
+        ToolCallLedger::new(AbsCwd::parse(abs!("/work")).expect("absolute"))
     }
 
     fn as_json(update: &SessionUpdate) -> Value {
@@ -1637,7 +1638,10 @@ mod tests {
             "still pending: nothing ran yet"
         );
         assert_eq!(end[0]["rawInput"]["path"], "src/a.rs");
-        assert_eq!(end[0]["locations"][0]["path"], "/work/src/a.rs");
+        assert_eq!(
+            end[0]["locations"][0]["path"].as_str().map(Path::new),
+            Some(Path::new(abs!("/work/src/a.rs")))
+        );
         assert!(
             end[0]["locations"][0].get("line").is_none(),
             "line: None serialises with no line key: {}",
@@ -1747,7 +1751,10 @@ mod tests {
         assert_eq!(out[0]["status"], "in_progress");
         assert_eq!(out[0]["kind"], "search");
         assert_eq!(out[0]["title"], "grep");
-        assert_eq!(out[0]["locations"][0]["path"], "/work/src");
+        assert_eq!(
+            out[0]["locations"][0]["path"].as_str().map(Path::new),
+            Some(Path::new(abs!("/work/src")))
+        );
     }
 
     /// ACP-131 / ACP-156 — `snapshot_needed` asks for the pre-read for `edit`/`write` and for
@@ -1883,7 +1890,10 @@ mod tests {
         );
         let out = json_all(&out);
         assert_eq!(out[0]["kind"], "edit");
-        assert_eq!(out[0]["locations"][0]["path"], "/work/a.rs");
+        assert_eq!(
+            out[0]["locations"][0]["path"].as_str().map(Path::new),
+            Some(Path::new(abs!("/work/a.rs")))
+        );
         assert_eq!(out[0]["locations"][0]["line"], 3);
 
         // A `write` has no needles, so it gets a location with no line — upstream restricts the
@@ -2040,7 +2050,10 @@ mod tests {
         let out = json_all(&out);
         assert_eq!(out[0]["status"], "completed");
         assert_eq!(out[0]["content"][0]["type"], "diff");
-        assert_eq!(out[0]["content"][0]["path"], "/work/new.rs");
+        assert_eq!(
+            out[0]["content"][0]["path"].as_str().map(Path::new),
+            Some(Path::new(abs!("/work/new.rs")))
+        );
         assert_eq!(out[0]["content"][0]["newText"], "fresh\n");
         assert!(
             out[0]["content"][0].get("oldText").is_none(),

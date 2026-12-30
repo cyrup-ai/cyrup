@@ -320,8 +320,8 @@ fn validate_directory(root: &Path, directory: &Path) -> Result<PathBuf, RunFanou
             "Run fan-out budget directory is unavailable: {error}"
         ))
     };
-    let real_directory = std::fs::canonicalize(directory).map_err(unavailable)?;
-    let real_root = std::fs::canonicalize(root).map_err(unavailable)?;
+    let real_directory = cyrup_core::real_path::canonicalize(directory).map_err(unavailable)?;
+    let real_root = cyrup_core::real_path::canonicalize(root).map_err(unavailable)?;
     if real_directory != real_root && !real_directory.starts_with(&real_root) {
         return Err(invalid(
             "Run fan-out budget directory resolves outside the managed budget root.",
@@ -985,7 +985,7 @@ fn read_admission_lock_owner(lock_path: &Path) -> Option<AdmissionLockOwner> {
 /// lock be reclaimed. `EPERM` from the liveness probe means a live process owned by another user,
 /// so it counts as alive.
 ///
-/// `[CYRUP-DELTA]` (SUBA-230) — where the owner's pid cannot be probed (off unix: see
+/// `[CYRUP-DELTA]` (SUBA-230) — where the owner's pid cannot be probed (see
 /// [`process_is_alive`]), the lock is judged by the rule upstream applies to an unreadable owner,
 /// its age. Upstream holds the lock for one synchronous critical section, so a lock older than
 /// [`ADMISSION_LOCK_STALE_MS`] has outlived its owner. Calling the owner alive instead would wedge
@@ -1023,9 +1023,8 @@ fn admission_lock_is_stale_with(
 /// `#![forbid(unsafe_code)]`. `EPERM` is "alive but not ours", exactly as upstream's
 /// `code !== "EPERM"` test decides.
 ///
-/// `None` off unix (SUBA-230): there is no safe probe there (`nix` has none, and node's
-/// `process.kill(pid, 0)` opens the process through the Win32 API), so the caller decides without
-/// one — see [`admission_lock_is_stale`].
+/// Off unix the list of running processes answers. `None` when that cannot be read (SUBA-230), and the
+/// caller decides without a probe — see [`admission_lock_is_stale`].
 fn process_is_alive(pid: i32) -> Option<bool> {
     #[cfg(unix)]
     {
@@ -1039,8 +1038,7 @@ fn process_is_alive(pid: i32) -> Option<bool> {
     }
     #[cfg(not(unix))]
     {
-        let _ = pid;
-        None
+        cyrup_core::process_list::is_running(u32::try_from(pid).ok()?)
     }
 }
 
@@ -1400,7 +1398,7 @@ mod tests {
     fn the_descriptor_round_trips_through_the_env_encoding() {
         let temp = tempfile::tempdir().unwrap();
         // A descriptor that is read back names the real path; macOS's temp directory is a link.
-        let root = temp.path().canonicalize().unwrap();
+        let root = cyrup_core::real_path::canonicalize(temp.path()).unwrap();
         let descriptor = create_run_fanout_budget_in(&root, "run-1", 5).unwrap();
         let encoded = encode_run_fanout_budget_descriptor_in(&root, &descriptor).unwrap();
         let decoded = decode_run_fanout_budget_descriptor_in(&root, Some(&encoded))
@@ -1458,7 +1456,7 @@ mod tests {
     fn the_persisted_descriptor_is_absent_missing_and_refused_when_corrupt() {
         let temp = tempfile::tempdir().unwrap();
         // A descriptor that is read back names the real path; macOS's temp directory is a link.
-        let root = temp.path().canonicalize().unwrap();
+        let root = cyrup_core::real_path::canonicalize(temp.path()).unwrap();
         let async_dir = tempfile::tempdir().unwrap();
         assert_eq!(
             read_run_fanout_budget_descriptor_in(&root, None).unwrap(),
@@ -1565,6 +1563,20 @@ mod tests {
         assert!(!lock_path.exists());
     }
 
+    /// A handle on a directory that its times can be set through.
+    fn open_dir_to_touch(dir: &Path) -> std::fs::File {
+        let mut options = std::fs::OpenOptions::new();
+        #[cfg(not(windows))]
+        options.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // FILE_FLAG_BACKUP_SEMANTICS, which opening a directory takes.
+            options.write(true).custom_flags(0x0200_0000);
+        }
+        options.open(dir).unwrap()
+    }
+
     /// A lock owned by `pid`, last modified `age` ago.
     fn owned_lock_aged(age: Duration) -> (tempfile::TempDir, PathBuf) {
         let root = tempfile::tempdir().unwrap();
@@ -1580,8 +1592,7 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        std::fs::File::open(&lock_path)
-            .unwrap()
+        open_dir_to_touch(&lock_path)
             .set_modified(std::time::SystemTime::now() - age)
             .unwrap();
         (root, lock_path)

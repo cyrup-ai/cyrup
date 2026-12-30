@@ -500,7 +500,7 @@ pub(crate) fn lexical_normalize(base: &Path, relative: &Path) -> PathBuf {
 /// absolute path when realpath resolution is unavailable.
 pub(crate) fn normalize_comparable_cwd(cwd: &Path) -> PathBuf {
     let resolved = std::path::absolute(cwd).unwrap_or_else(|_| cwd.to_path_buf());
-    std::fs::canonicalize(&resolved).unwrap_or(resolved)
+    cyrup_core::real_path::canonicalize(&resolved).unwrap_or(resolved)
 }
 
 /// pi `safePatchAgentName`: replace every character outside `[\w.-]` with `_`.
@@ -1341,7 +1341,8 @@ fn remove_synthetic_path(worktree: &WorktreeInfo, synthetic_path: &str) {
         return;
     };
     if stat.file_type().is_symlink() {
-        let _ = std::fs::remove_file(&resolved);
+        // A link to a directory is itself removed as a directory on Windows. Neither call follows it.
+        let _ = std::fs::remove_file(&resolved).or_else(|_| std::fs::remove_dir(&resolved));
     } else if stat.is_dir() {
         let _ = std::fs::remove_dir_all(&resolved);
     } else {
@@ -2767,6 +2768,8 @@ mod tests {
         run(&["init", "-q"]);
         run(&["config", "user.email", "test@example.com"]);
         run(&["config", "user.name", "Worktree Tests"]);
+        // Git for Windows writes CRLF by default.
+        run(&["config", "core.autocrlf", "false"]);
         std::fs::write(dir.path().join(".gitignore"), "node_modules/\n").expect("gitignore");
         std::fs::write(dir.path().join("tracked.txt"), "initial\n").expect("tracked");
         run(&["add", "-A"]);
@@ -4597,7 +4600,13 @@ mod managed_isolation_tests {
         assert!(managed.child_cwd().join("tracked.txt").is_file());
         let listed = super::tests::git(repo.path(), &["worktree", "list", "--porcelain"]);
         assert!(
-            listed.contains(&setup.worktrees[0].path.to_string_lossy().into_owned()),
+            // Git writes `/` on Windows too, and the long form of a short name.
+            listed.contains(
+                &cyrup_core::real_path::canonicalize(&setup.worktrees[0].path)
+                    .unwrap()
+                    .to_string_lossy()
+                    .replace(std::path::MAIN_SEPARATOR, "/")
+            ),
             "git must know about the worktree:\n{listed}"
         );
 

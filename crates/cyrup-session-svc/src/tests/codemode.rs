@@ -570,7 +570,7 @@ async fn presents_callable_tools_per_codemode_mode_on() {
     assert!(rig.request_prompt(0).contains("\n- read: "));
     // The description announces `models`, which the session's own tool declares.
     assert!(codemode.contains("`models`: classifiers and image generation"));
-    assert!(codemode.contains("docs/codemode.md"));
+    assert!(codemode.replace('\\', "/").contains("docs/codemode.md"));
 }
 
 /// Upstream `presents callable tools per codemode.mode`, `only` half: codemode lists echo, which
@@ -2284,7 +2284,7 @@ async fn declares_models_for_the_sessions_own_codemode_tool() {
     rig.ask("go").await;
     let description = description(&rig.request_tools(0), "codemode");
     assert!(description.contains("`models`: classifiers and image generation"));
-    assert!(description.contains("docs/codemode.md"));
+    assert!(description.replace('\\', "/").contains("docs/codemode.md"));
 }
 
 /// `CODEMODE_DOCS_PATH = join(getDocsPath(), "codemode.md")` (`tool.ts:133`): the description a

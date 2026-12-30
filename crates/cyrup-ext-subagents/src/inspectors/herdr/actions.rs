@@ -156,8 +156,8 @@ pub fn read_herdr_inspector_binding_for_target(
     if binding.run_id != target.run_id || binding.child_index != target.child_index {
         return None;
     }
-    let bound = std::fs::canonicalize(&binding.async_dir).ok()?;
-    let asked = std::fs::canonicalize(&target.async_dir).ok()?;
+    let bound = cyrup_core::real_path::canonicalize(&binding.async_dir).ok()?;
+    let asked = cyrup_core::real_path::canonicalize(&target.async_dir).ok()?;
     (bound == asked).then_some(binding)
 }
 
