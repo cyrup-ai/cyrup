@@ -929,7 +929,7 @@ async fn run() -> anyhow::Result<i32> {
         let sessions_root = cyrup_acp::SessionsRoot(dirs.session_dir.clone());
         timings::print_timings();
         let host: Arc<dyn cyrup_acp::AcpHost> = Arc::new(cyrup::acp_host::BinaryAcpHost::new(
-            Box::new(move |cwd, mcp_servers| {
+            Box::new(move |cwd, mcp| {
                 let mut config = config.clone();
                 config.cwd = cwd.to_path_buf();
                 session_launch::build_factory_with_mcp_servers(
@@ -940,7 +940,7 @@ async fn run() -> anyhow::Result<i32> {
                     &dirs,
                     models_json.clone(),
                     None,
-                    mcp_servers,
+                    mcp,
                 )
             }),
             sessions_root,

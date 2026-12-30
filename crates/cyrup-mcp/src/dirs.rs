@@ -146,6 +146,7 @@ pub struct McpDirs {
     cwd: PathBuf,
     host_servers: Option<Arc<IndexMap<String, ServerEntry>>>,
     skip_files: bool,
+    host_opens_links: bool,
 }
 
 impl McpDirs {
@@ -159,6 +160,7 @@ impl McpDirs {
             cwd,
             host_servers: None,
             skip_files: false,
+            host_opens_links: false,
         }
     }
 
@@ -175,6 +177,19 @@ impl McpDirs {
     pub fn without_files(mut self) -> Self {
         self.skip_files = true;
         self
+    }
+
+    /// Say whether the front end can ask the person to open a page
+    /// ([`cyrup_ext::ElicitRequest::Link`]), so that a server is told that it may ask for one.
+    #[must_use]
+    pub fn with_host_links(mut self, opens_links: bool) -> Self {
+        self.host_opens_links = opens_links;
+        self
+    }
+
+    /// See [`Self::with_host_links`].
+    pub(crate) fn host_opens_links(&self) -> bool {
+        self.host_opens_links
     }
 
     /// The servers of [`Self::with_host_servers`].

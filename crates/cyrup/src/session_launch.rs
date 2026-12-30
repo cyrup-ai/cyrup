@@ -139,7 +139,7 @@ fn attach_native_extensions(
     dirs: &ConfigDirs,
     session_cwd: PathBuf,
     builtins: &BuiltinSelection,
-    mcp_servers: McpServers,
+    mcp: HostMcp,
 ) -> anyhow::Result<SessionFactory> {
     let agent_dir: &Path = &dirs.agent_dir;
     // `-e builtin:<name>` naming no built-in: pi's loader records `Unknown built-in extension:
@@ -301,7 +301,9 @@ fn attach_native_extensions(
     }
     if builtins.attaches(cyrup_mcp::EXTENSION_ID) {
         let ext = cyrup_mcp::McpExtension::new(
-            cyrup_mcp::dirs_for_env(agent_dir, session_cwd.clone()).with_host_servers(mcp_servers),
+            cyrup_mcp::dirs_for_env(agent_dir, session_cwd.clone())
+                .with_host_servers(mcp.servers)
+                .with_host_links(mcp.opens_links),
         );
         builder = builder.with_native_extension(
             if builtins.is_explicit(cyrup_mcp::EXTENSION_ID) {
@@ -417,6 +419,15 @@ fn subagent_attachment(
 /// MCP servers that a session has besides the ones in the configuration files, by name.
 pub type McpServers = indexmap::IndexMap<String, cyrup_mcp::config::ServerEntry>;
 
+/// What a host gives a session for MCP.
+#[derive(Default)]
+pub struct HostMcp {
+    /// Its servers.
+    pub servers: McpServers,
+    /// Whether it can ask the person to open a page.
+    pub opens_links: bool,
+}
+
 /// [`build_factory_with_mcp_servers`] with none but the ones in the configuration files.
 pub fn build_factory(
     provider: Arc<dyn Provider>,
@@ -435,7 +446,7 @@ pub fn build_factory(
         dirs,
         models_json,
         trust_prompt,
-        McpServers::new(),
+        HostMcp::default(),
     )
 }
 
@@ -456,7 +467,7 @@ pub fn build_factory_with_mcp_servers(
     dirs: &ConfigDirs,
     models_json: Arc<ModelFile>,
     trust_prompt: Option<TrustPromptFn>,
-    mcp_servers: McpServers,
+    mcp: HostMcp,
 ) -> anyhow::Result<Arc<SessionFactory>> {
     let session_cwd = config.cwd.clone();
     let builtins = BuiltinSelection::resolve(&mut config, &settings_store, dirs);
@@ -485,7 +496,7 @@ pub fn build_factory_with_mcp_servers(
         dirs,
         session_cwd,
         &builtins,
-        mcp_servers,
+        mcp,
     )?))
 }
 

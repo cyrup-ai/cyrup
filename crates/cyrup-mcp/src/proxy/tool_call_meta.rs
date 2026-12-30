@@ -14,20 +14,55 @@
 //! (`ui-server.ts:465-468`; Cut 2), and the runtime tool-call event (`index.ts:983`; unported,
 //! `MCP-599`, which when it lands passes `None` here as upstream passes no id).
 
-use cyrup_core::ToolCallId;
-use rmcp::model::{CallToolRequestParams, RequestParamsMeta};
-use serde_json::Value;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use cyrup_core::{Content, ToolCallId, ToolUpdate, ToolUpdateSink};
+use rmcp::model::{CallToolRequestParams, ProgressNotificationParam, RequestParamsMeta};
+use serde_json::{Value, json};
 
 /// `TOOL_CALL_ID_REQUEST_META_KEY` (`utils.ts:350` @v5.0.0, unchanged through v5.2.0).
 pub const TOOL_CALL_ID_META_KEY: &str = "pi-mcp-adapter/toolCallId";
+
+/// The session that a `tools/call` is made in, for a server that the host gave the session.
+///
+/// [CYRUP-DELTA, upward] The host knows its sessions by this id and gave the server itself, so the
+/// two can tell which chat a call belongs to. No other server is told.
+pub const SESSION_ID_META_KEY: &str = "cyrup/sessionId";
 
 /// The tool call a `tools/call` request is made for — the `toolCallId` upstream hands
 /// `withToolCallIdMeta` (`utils.ts:352-358` @v5.0.0).
 ///
 /// It exists only for a call with an id to be told apart by, so a request built without one cannot
 /// carry an empty or invented key: the absence is `Option::None`, not a value to check later.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OriginatingCall(ToolCallId);
+#[derive(Clone)]
+pub struct OriginatingCall {
+    id: ToolCallId,
+    progress: Option<ProgressSink>,
+}
+
+/// Where the progress of a call goes ([`OriginatingCall::reporting_to`]).
+pub type ProgressSink = Arc<dyn Fn(&ProgressNotificationParam) + Send + Sync>;
+
+impl std::fmt::Debug for OriginatingCall {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("OriginatingCall")
+            .field("id", &self.id)
+            .field("progress", &self.progress.is_some())
+            .finish()
+    }
+}
+
+/// What the person sees of one progress notification: the server's own words, and how far it is.
+fn progress_text(progress: &ProgressNotificationParam) -> String {
+    let count = match progress.total {
+        Some(total) => format!("{}/{total}", progress.progress),
+        None => progress.progress.to_string(),
+    };
+    match progress.message.as_deref().filter(|text| !text.is_empty()) {
+        Some(message) => format!("{message} ({count})"),
+        None => count,
+    }
+}
 
 impl OriginatingCall {
     /// `if (!toolCallId) return meta;` (`utils.ts:356`) — the empty id a provider records for a
@@ -44,13 +79,42 @@ impl OriginatingCall {
     /// turn to turn).
     #[must_use]
     pub fn of(call_id: &ToolCallId) -> Option<Self> {
-        (!call_id.is_anonymous()).then(|| Self(call_id.clone()))
+        (!call_id.is_anonymous()).then(|| Self {
+            id: call_id.clone(),
+            progress: None,
+        })
+    }
+
+    /// [CYRUP-DELTA, upward] Show the server's progress notifications as updates of the tool call.
+    /// Upstream only restarts the time limit with them.
+    #[must_use]
+    pub fn reporting_to(mut self, on_update: ToolUpdateSink) -> Self {
+        let on_update = Mutex::new(on_update);
+        self.progress = Some(Arc::new(move |progress: &ProgressNotificationParam| {
+            let mut on_update = on_update.lock().unwrap_or_else(PoisonError::into_inner);
+            on_update(ToolUpdate {
+                content: vec![Content::text(progress_text(progress))],
+                details: Some(json!({
+                    "progress": progress.progress,
+                    "total": progress.total,
+                    "message": progress.message,
+                })),
+                ..ToolUpdate::default()
+            });
+        }));
+        self
+    }
+
+    /// See [`Self::reporting_to`].
+    #[must_use]
+    pub fn progress(&self) -> Option<&ProgressSink> {
+        self.progress.as_ref()
     }
 
     /// The id the server is sent.
     #[must_use]
     pub fn id(&self) -> &ToolCallId {
-        &self.0
+        &self.id
     }
 
     /// `{ ...meta, [TOOL_CALL_ID_REQUEST_META_KEY]: toolCallId }` (`utils.ts:357`): added to the
@@ -62,7 +126,7 @@ impl OriginatingCall {
     pub fn stamp(&self, params: &mut CallToolRequestParams) {
         params.meta_or_default().insert(
             TOOL_CALL_ID_META_KEY.to_string(),
-            Value::String(self.0.as_str().to_string()),
+            Value::String(self.id.as_str().to_string()),
         );
     }
 }
@@ -132,7 +196,7 @@ mod tests {
     /// `the_originating_call_rides_the_request_meta_and_no_origin_sends_no_key` checks on the wire.
     #[test]
     fn an_empty_id_is_no_origin() {
-        assert_eq!(OriginatingCall::of(&ToolCallId::from("")), None);
+        assert!(OriginatingCall::of(&ToolCallId::from("")).is_none());
     }
 
     /// [CYRUP-DELTA, upward] — a nested call under an id-less caller has no origin, at any depth. A
@@ -142,8 +206,8 @@ mod tests {
         let anonymous = ToolCallId::from("");
         let first = ToolCallId::nested(&anonymous, 1);
         assert_eq!(first.as_str(), "/1");
-        assert_eq!(OriginatingCall::of(&first), None);
-        assert_eq!(OriginatingCall::of(&ToolCallId::nested(&first, 2)), None);
+        assert!(OriginatingCall::of(&first).is_none());
+        assert!(OriginatingCall::of(&ToolCallId::nested(&first, 2)).is_none());
 
         let real = ToolCallId::from("call_7");
         let nested = ToolCallId::nested(&real, 3);
@@ -162,5 +226,18 @@ mod tests {
                 "{provided:?} is forwarded"
             );
         }
+    }
+
+    #[test]
+    fn progress_shows_the_servers_words_and_how_far_it_is() {
+        let progress = ProgressNotificationParam::new(
+            rmcp::model::ProgressToken(rmcp::model::NumberOrString::Number(1)),
+            2.0,
+        );
+        assert_eq!(progress_text(&progress), "2");
+        let progress = progress.with_total(5.0);
+        assert_eq!(progress_text(&progress), "2/5");
+        let progress = progress.with_message("Compiling");
+        assert_eq!(progress_text(&progress), "Compiling (2/5)");
     }
 }

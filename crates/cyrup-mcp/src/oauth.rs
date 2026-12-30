@@ -2555,6 +2555,63 @@ pub type AuthorizationUrlHook =
 pub type AuthorizationInputHook =
     Arc<dyn Fn(String, CancelToken) -> BoxFuture<'static, McpResult<Option<String>>> + Send + Sync>;
 
+/// Asks the person to sign in with the front end's own means ([`ask_to_sign_in`]).
+///
+/// [CYRUP-DELTA, upward] Upstream has a terminal, prints the address and opens the browser. A front
+/// end that opens pages gets the request instead, so that it is one of its own questions, and
+/// nothing opens without the person's yes.
+#[derive(Clone)]
+pub struct SignIn(Arc<crate::owner::McpDialog>);
+
+/// [`AuthenticateOptions::sign_in`] through `dialog`.
+#[must_use]
+pub fn ask_to_sign_in(dialog: crate::owner::McpDialog) -> SignIn {
+    SignIn(Arc::new(dialog))
+}
+
+impl SignIn {
+    /// Ask to open `url`. The answer is what to call when the sign-in is over, or `None` when the
+    /// front end cannot ask this.
+    async fn ask(&self, server_name: &str, url: &str) -> McpResult<Option<SignInOpen>> {
+        use cyrup_ext::{ElicitReply, ElicitRequest};
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+        let id = format!(
+            "cyrup-sign-in-{}",
+            NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+        );
+        let request = ElicitRequest::Link {
+            id: id.clone(),
+            message: format!("Sign in to the MCP server {server_name}"),
+            url: url.to_string(),
+        };
+        match self.0.elicit(request).await {
+            None => Ok(None),
+            Some(ElicitReply::Accept(_)) => Ok(Some(SignInOpen {
+                dialog: Arc::clone(&self.0),
+                id,
+            })),
+            Some(ElicitReply::Decline | ElicitReply::Cancel) => {
+                Err(McpError::other(SIGN_IN_DECLINED))
+            }
+        }
+    }
+}
+
+/// The person did not want to sign in.
+pub const SIGN_IN_DECLINED: &str = "The sign-in was declined";
+
+/// A page the front end has open. Dropping it says that the sign-in is over, however it ended.
+struct SignInOpen {
+    dialog: Arc<crate::owner::McpDialog>,
+    id: String,
+}
+
+impl Drop for SignInOpen {
+    fn drop(&mut self) {
+        self.dialog.elicit_finished(&self.id);
+    }
+}
+
 /// `AuthenticateOptions` (`mcp-auth-flow.ts:50`).
 #[derive(Clone)]
 pub struct AuthenticateOptions {
@@ -2569,6 +2626,9 @@ pub struct AuthenticateOptions {
     pub on_authorization_url: Option<AuthorizationUrlHook>,
     /// The manual paste prompt. When absent the flow simply awaits the loopback callback.
     pub on_authorization_input: Option<AuthorizationInputHook>,
+    /// Ask the front end to open the page. Where it can, neither [`Self::on_authorization_url`] nor
+    /// [`Self::launcher`] is used.
+    pub sign_in: Option<SignIn>,
     /// How to open the browser.
     pub launcher: Arc<dyn BrowserLauncher>,
     /// The `WWW-Authenticate` value from the connect attempt's 401, when there was one — MCP-309's
@@ -2603,6 +2663,7 @@ impl AuthenticateOptions {
             storage,
             on_authorization_url: None,
             on_authorization_input: None,
+            sign_in: None,
             launcher: Arc::new(OpenerLauncher),
             challenge: None,
             skip_issuer_metadata_validation: false,
@@ -3637,38 +3698,46 @@ async fn authenticate_inner(
         // Register the callback BEFORE opening the browser.
         let callback = wait_for_callback(&state_value);
 
-        // Always surface the URL first so remote/headless users can copy it even when the OS
-        // browser handoff is unavailable or invisible.
-        match options.on_authorization_url.as_ref() {
-            Some(hook) => abortable(hook(authorization_url.clone()), signal).await??,
-            None => tracing::info!(
-                "MCP Auth: Open this URL to authenticate {server_name}:\n{authorization_url}"
-            ),
-        }
+        let page = match options.sign_in.as_ref() {
+            Some(sign_in) => {
+                abortable(sign_in.ask(server_name, &authorization_url), signal).await??
+            }
+            None => None,
+        };
+        if page.is_none() {
+            // Always surface the URL first so remote/headless users can copy it even when the OS
+            // browser handoff is unavailable or invisible.
+            match options.on_authorization_url.as_ref() {
+                Some(hook) => abortable(hook(authorization_url.clone()), signal).await??,
+                None => tracing::info!(
+                    "MCP Auth: Open this URL to authenticate {server_name}:\n{authorization_url}"
+                ),
+            }
 
-        let launcher = Arc::clone(&options.launcher);
-        let launch_url = authorization_url.clone();
-        let launch = tokio::task::spawn_blocking(move || launcher.open(&launch_url));
-        match abortable(launch, signal).await {
-            Err(abort) => return Err(abort),
-            Ok(Ok(Ok(()))) => {}
-            Ok(outcome) => {
-                // `if (isAbortError(error, signal)) throw error` — an abort propagates; every
-                // other launch failure is logged and **the flow continues**, because the URL has
-                // already been surfaced and the loopback callback may still arrive.
-                if signal.is_cancelled() {
-                    return Err(McpError::Aborted(
-                        crate::abort::ABORTED_FALLBACK_REASON.to_string(),
-                    ));
+            let launcher = Arc::clone(&options.launcher);
+            let launch_url = authorization_url.clone();
+            let launch = tokio::task::spawn_blocking(move || launcher.open(&launch_url));
+            match abortable(launch, signal).await {
+                Err(abort) => return Err(abort),
+                Ok(Ok(Ok(()))) => {}
+                Ok(outcome) => {
+                    // `if (isAbortError(error, signal)) throw error` — an abort propagates; every
+                    // other launch failure is logged and **the flow continues**, because the URL has
+                    // already been surfaced and the loopback callback may still arrive.
+                    if signal.is_cancelled() {
+                        return Err(McpError::Aborted(
+                            crate::abort::ABORTED_FALLBACK_REASON.to_string(),
+                        ));
+                    }
+                    let message = match outcome {
+                        Ok(Err(error)) => error.to_string(),
+                        Err(join) => join.to_string(),
+                        Ok(Ok(())) => String::new(),
+                    };
+                    tracing::warn!(
+                        "MCP Auth: Failed to open browser for {server_name}; waiting for manual callback: {message}"
+                    );
                 }
-                let message = match outcome {
-                    Ok(Err(error)) => error.to_string(),
-                    Err(join) => join.to_string(),
-                    Ok(Ok(())) => String::new(),
-                };
-                tracing::warn!(
-                    "MCP Auth: Failed to open browser for {server_name}; waiting for manual callback: {message}"
-                );
             }
         }
 
@@ -3687,7 +3756,9 @@ async fn authenticate_inner(
         // The callback listener accepted only the flow-local reserved state; manual input is
         // checked against the same state before token exchange.
         throw_if_aborted(signal, None)?;
-        complete_auth(server_name, response.input, &flow_options).await
+        let done = complete_auth(server_name, response.input, &flow_options).await;
+        drop(page);
+        done
     }
     .await;
 

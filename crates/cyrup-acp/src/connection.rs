@@ -191,6 +191,8 @@ pub struct ClientView {
     /// `Text(None)`, which is what it would have got from the declined form anyway — minus one
     /// wasted round trip and plus the chunk that tells the user why.
     pub elicitation: bool,
+    /// Whether the client advertised `elicitation.url`: it can ask the person to open a page.
+    pub elicitation_links: bool,
     /// `ClientCapabilities.session.{notices, compaction}` — whether [`crate::status`] may use the
     /// updates made for them, or has to write into the answer.
     pub features: ClientFeatures,
@@ -209,6 +211,7 @@ impl Default for ClientView {
             terminal_auth_meta: false,
             terminal: false,
             elicitation: false,
+            elicitation_links: false,
             features: ClientFeatures::default(),
         }
     }
@@ -239,6 +242,7 @@ impl ClientView {
             terminal: caps.terminal,
             // `.form`, not `.is_some()` — see the field's doc.
             elicitation: caps.elicitation.as_ref().is_some_and(|e| e.form.is_some()),
+            elicitation_links: caps.elicitation.as_ref().is_some_and(|e| e.url.is_some()),
             features: ClientFeatures {
                 notices: session.is_some_and(|s| s.notices.is_some()),
                 compaction: session.is_some_and(|s| s.compaction.is_some()),

@@ -24,11 +24,11 @@ use cyrup_mcp::config::{ServerEntry, StringRecord};
 use cyrup_sdk::core::CancelToken;
 use cyrup_session_svc::SessionFactory;
 
-use crate::session_launch::McpServers;
+use crate::session_launch::{HostMcp, McpServers};
 
-/// Builds the factory of one session, for its directory and the MCP servers that the client gave it.
+/// Builds the factory of one session, for its directory and what the client gave it for MCP.
 pub type BuildFactory =
-    Box<dyn Fn(&Path, McpServers) -> anyhow::Result<Arc<SessionFactory>> + Send + Sync>;
+    Box<dyn Fn(&Path, HostMcp) -> anyhow::Result<Arc<SessionFactory>> + Send + Sync>;
 
 /// The client's MCP servers as cyrup's own entries.
 ///
@@ -167,7 +167,11 @@ impl AcpHost for BinaryAcpHost {
             // The factory is this session's own, because the built-in extensions are made with it
             // and keep the directory, and the MCP servers, that they are made with. With one factory
             // for the connection a second project had the first one's permission policy and servers.
-            let factory = (self.factory)(req.cwd.as_path(), mcp_servers(&req.mcp_servers))
+            let mcp = HostMcp {
+                servers: mcp_servers(&req.mcp_servers),
+                opens_links: req.opens_links,
+            };
+            let factory = (self.factory)(req.cwd.as_path(), mcp)
                 .map_err(|error| AcpError::Host(format!("{error:#}")))?;
             AgentSessionRuntime::create_unannounced_at(
                 factory,

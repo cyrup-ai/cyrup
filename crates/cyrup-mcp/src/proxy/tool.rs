@@ -364,7 +364,7 @@ impl Tool for McpTool {
         call_id: ToolCallId,
         params: Value,
         cancel: CancelToken,
-        _on_update: ToolUpdateSink,
+        on_update: ToolUpdateSink,
     ) -> Result<ToolResult, ToolError> {
         let execute_owner = self.gate.current_owner();
         let mut params: McpToolParams = serde_json::from_value(params).unwrap_or_default();
@@ -504,7 +504,9 @@ impl Tool for McpTool {
                 params.server.as_deref().filter(|value| !value.is_empty()),
                 &cancel,
                 None,
-                OriginatingCall::of(&call_id).as_ref(),
+                OriginatingCall::of(&call_id)
+                    .map(|call| call.reporting_to(on_update))
+                    .as_ref(),
             )
             .await
             .map(|result| announce_call_activation(&ctx, result))

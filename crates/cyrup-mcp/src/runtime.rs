@@ -446,14 +446,15 @@ pub async fn initialize_mcp(
     // This is `set_elicitation_config`'s FIRST production caller, and it is what makes
     // `create_elicitation` do anything but rmcp's default `Decline`. The `allow_url` half is
     // `is_tui_mode`, which is stricter than `has_ui`: a non-TUI surface has nowhere sensible to
-    // hand a browser handoff back to.
+    // hand a browser handoff back to. A front end that opens pages itself is such a place too.
+    let allow_url = snapshot.is_tui_mode() || dirs.host_opens_links();
     if settings.elicitation(snapshot.has_ui)
         && let Some(ui) = ui.as_ref()
     {
         let validators = Arc::new(crate::schema::ValidatorCache::default());
         let accepted = Arc::downgrade(&manager);
         let options = Arc::new(crate::elicitation::ElicitationOptions {
-            allow_url: snapshot.is_tui_mode(),
+            allow_url,
             session: Arc::clone(&session),
             launcher: Arc::new(crate::oauth::OpenerLauncher)
                 as Arc<dyn crate::oauth::BrowserLauncher>,
@@ -484,12 +485,16 @@ pub async fn initialize_mcp(
                 cyrup_ext::HostServices::notify(ui.as_ref(), message, kind);
             }) as NotifyHook
         };
+        let finished = {
+            let ui = Arc::clone(ui);
+            Arc::new(move |id: &str| cyrup_ext::HostServices::elicit_finished(ui.as_ref(), id))
+                as Arc<dyn Fn(&str) + Send + Sync>
+        };
         manager.set_elicitation_config(Some(ElicitationConfig {
-            mode: ElicitationMode {
-                allow_url: snapshot.is_tui_mode(),
-            },
+            mode: ElicitationMode { allow_url },
             handler,
             notify,
+            finished,
         }));
     }
 
@@ -3639,6 +3644,8 @@ pub struct ElicitationConfig {
     pub handler: ElicitationHook,
     /// The completion notice's only route out.
     pub notify: NotifyHook,
+    /// Tells the front end that a page it opened is done, by [`crate::elicitation::link_id`].
+    pub finished: Arc<dyn Fn(&str) + Send + Sync>,
 }
 
 impl std::fmt::Debug for ElicitationConfig {
@@ -3890,6 +3897,7 @@ impl ClientHandler for McpClientHandler {
     ) -> impl std::future::Future<Output = ()> + MaybeSendFuture + '_ {
         if let Some(deadlines) = self.shared.call_deadlines.as_ref() {
             deadlines.progress(&params.progress_token);
+            deadlines.report(&params);
         }
         std::future::ready(())
     }

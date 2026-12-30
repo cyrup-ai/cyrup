@@ -140,6 +140,20 @@ pub struct UiRequest {
 /// fall back to the deny defaults (== Pi `noOpUIContext`, runner.ts:230-261).
 pub type UiSink = UnboundedSender<UiRequest>;
 
+/// What a session sends to a front end that can show whole forms or open pages.
+pub enum ElicitEvent {
+    /// Ask the person. The reply is `None` when the front end cannot ask this.
+    Ask {
+        request: cyrup_ext::ElicitRequest,
+        reply: tokio::sync::oneshot::Sender<Option<cyrup_ext::ElicitReply>>,
+    },
+    /// See [`HostServices::elicit_finished`].
+    Finished(String),
+}
+
+/// Where [`HostServices::elicit`] goes ([`LiveHostServices::set_elicit_sink`]).
+pub type ElicitSink = UnboundedSender<ElicitEvent>;
+
 /// A live interactive modal an extension handed to the host, plus the one-shot the renderer fulfils
 /// once the user closes it.
 ///
@@ -1067,6 +1081,8 @@ pub struct LiveHostServices {
     /// [`UiRequest`] here and BLOCKS on the one-shot reply. `None` in headless (print/json): the
     /// overrides then fall through to the trait deny defaults (== Pi `noOpUIContext`) and never block.
     ui_sink: Mutex<Option<UiSink>>,
+    /// The front end's forms and pages, for the ones that have them ([`Self::set_elicit_sink`]).
+    elicit_sink: Mutex<Option<ElicitSink>>,
     /// The active mode's fire-and-forget effect drain (interactive TUI / RPC), attached post-build
     /// via [`Self::set_ui_effect_sink`]. A guest's `ui.{notify,set-status,set-widget,set-header,
     /// set-footer,set-title,set-editor-text,paste-editor-text,set-tools-expanded}` capability reaches
@@ -1324,6 +1340,7 @@ impl LiveHostServices {
             shutdown_requested: std::sync::atomic::AtomicBool::new(false),
             control: Mutex::new(None),
             ui_sink: Mutex::new(None),
+            elicit_sink: Mutex::new(None),
             ui_effect_sink: Mutex::new(EffectDrain::default()),
             overlay_sink: Mutex::new(None),
             control_rx: Mutex::new(None),
@@ -1567,6 +1584,12 @@ impl LiveHostServices {
     /// absence of a sink IS the headless policy, mirroring Pi's absence of a `uiContext`.
     pub fn set_ui_sink(&self, sink: UiSink) {
         *Self::lock(&self.ui_sink) = Some(sink);
+    }
+
+    /// Attach the front end's forms and pages. Without it [`HostServices::elicit`] answers `None`
+    /// at once.
+    pub fn set_elicit_sink(&self, sink: ElicitSink) {
+        *Self::lock(&self.elicit_sink) = Some(sink);
     }
 
     /// Attach the mode's fire-and-forget effect drain (see [`UiEffectSink`]/[`Self::ui_effect_sink`]).
@@ -1942,6 +1965,31 @@ impl HostServices for LiveHostServices {
         ) {
             Some(UiReply::Text(t)) => t,
             _ => None,
+        }
+    }
+
+    fn elicit(&self, request: &cyrup_ext::ElicitRequest) -> Option<cyrup_ext::ElicitReply> {
+        let sink = Self::lock(&self.elicit_sink).clone()?;
+        let title = match request {
+            cyrup_ext::ElicitRequest::Form { message, .. }
+            | cyrup_ext::ElicitRequest::Link { message, .. } => message,
+        };
+        let _prompt = self.begin_ui_prompt(cyrup_ext::UiPromptKind::Custom, Some(title));
+        let (reply, answer) = tokio::sync::oneshot::channel();
+        sink.send(ElicitEvent::Ask {
+            request: request.clone(),
+            reply,
+        })
+        .ok()?;
+        // As in `ui_roundtrip`.
+        tokio::task::block_in_place(|| {
+            tokio::runtime::Handle::current().block_on(async move { answer.await.ok().flatten() })
+        })
+    }
+
+    fn elicit_finished(&self, id: &str) {
+        if let Some(sink) = Self::lock(&self.elicit_sink).as_ref() {
+            let _ = sink.send(ElicitEvent::Finished(id.to_string()));
         }
     }
 

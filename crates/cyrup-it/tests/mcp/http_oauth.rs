@@ -115,7 +115,8 @@ use cyrup_provider::faux::{
     FauxProvider, FauxResponseStep, faux_assistant_message, faux_text, faux_tool_call,
 };
 use cyrup_session_svc::{
-    AgentSession, AppMode, NotifyKind, SessionBuilder, SessionConfig, UiEffect,
+    AgentSession, AppMode, ElicitEvent, ElicitReply, ElicitRequest, NotifyKind, SessionBuilder,
+    SessionConfig, UiEffect,
 };
 use serde_json::Value;
 use tempfile::TempDir;
@@ -2352,6 +2353,59 @@ async fn the_mcp_auth_command_logs_in_against_a_real_server_and_stores_a_usable_
     );
     assert!(!echoed.is_error, "{echoed:#?}");
     cold_model.session.dispose("quit").await;
+}
+
+/// Where the front end opens pages, `/mcp-auth` asks it to, and says when the page is done. The
+/// address is then in the request, and in no notice.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_front_end_that_opens_pages_is_asked_to_open_the_sign_in() {
+    let fixture = HttpMcpFixture::start().await;
+    let hx = harness(&fixture, true);
+    let (session, ext, mut notices) = start_ui_session(&hx).await;
+    await_settled(&ext).await;
+    let (sink, mut asked) = tokio::sync::mpsc::unbounded_channel();
+    session.services().host_services.set_elicit_sink(sink);
+
+    // The person says no.
+    let refuse = async {
+        let Some(ElicitEvent::Ask { reply, .. }) = asked.recv().await else {
+            panic!("no request to open the page");
+        };
+        let _ = reply.send(Some(ElicitReply::Decline));
+    };
+    let both = futures::future::join(slash(&session, "/mcp-auth fixture"), refuse);
+    tokio::time::timeout(STEP_TIMEOUT, both).await.unwrap();
+    assert!(!vault_holds(&hx.store, &fixture.url).await);
+    let said = notices.settled();
+    assert!(
+        any_notice(&said, cyrup_mcp::oauth::SIGN_IN_DECLINED),
+        "{said:#?}"
+    );
+
+    // The person says yes, and signs in.
+    let sign_in = async {
+        let Some(ElicitEvent::Ask {
+            request: ElicitRequest::Link { id, message, url },
+            reply,
+        }) = asked.recv().await
+        else {
+            panic!("no request to open the page");
+        };
+        assert!(message.contains(SERVER), "{message}");
+        let _ = reply.send(Some(ElicitReply::Accept(serde_json::json!({}))));
+        assert_eq!(loopback_get(&browser_redirect(&url)).await, 200);
+        let Some(ElicitEvent::Finished(finished)) = asked.recv().await else {
+            panic!("the front end does not hear that the sign-in is over");
+        };
+        assert_eq!(finished, id);
+    };
+    let both = futures::future::join(slash(&session, "/mcp-auth fixture"), sign_in);
+    tokio::time::timeout(STEP_TIMEOUT, both).await.unwrap();
+    assert!(vault_holds(&hx.store, &fixture.url).await);
+    let said = notices.settled();
+    assert!(any_notice(&said, AUTH_SUCCEEDED), "{said:#?}");
+    assert!(!any_notice(&said, URL_NOTICE_PREFIX), "{said:#?}");
+    session.dispose("quit").await;
 }
 
 /// **A denied authorization is reported as a failure, and nothing is stored.**

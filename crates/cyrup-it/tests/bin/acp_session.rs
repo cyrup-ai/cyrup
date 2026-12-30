@@ -99,6 +99,11 @@ impl Acp {
     }
 
     fn start_with(extra: &[&str], env: &[(&str, &str)]) -> Self {
+        Self::start_for(json!({"terminal": true}), extra, env)
+    }
+
+    /// [`Self::start_with`] for a client with these capabilities.
+    fn start_for(capabilities: Value, extra: &[&str], env: &[(&str, &str)]) -> Self {
         let tmp = TempDir::new().unwrap();
         let home = tmp.path().join("home");
         let project = tmp.path().join("project");
@@ -149,7 +154,7 @@ impl Acp {
         // the dialog capabilities, so it is sent once here rather than per test.
         acp.send(json!({
             "jsonrpc": "2.0", "id": 1, "method": "initialize",
-            "params": {"protocolVersion": 1, "clientCapabilities": {"terminal": true}}
+            "params": {"protocolVersion": 1, "clientCapabilities": capabilities}
         }));
         acp.answer(1);
         acp
@@ -252,6 +257,16 @@ impl Acp {
                         .is_some_and(|t| t.starts_with(prefix))
             },
         )
+    }
+
+    /// Read until the agent sends a `method` of its own, and return the whole frame.
+    fn request(&mut self, method: &str) -> Value {
+        loop {
+            let frame = self.next_frame(&format!("`{method}` from the agent"));
+            if frame["method"] == method {
+                return frame;
+            }
+        }
     }
 
     /// Read until a `session/update` of `kind` arrives, and return its `update` object.
@@ -1588,5 +1603,81 @@ fn the_editors_mcp_servers_come_on_top_of_the_users() {
     assert!(response.get("error").is_none(), "{response}");
     listed(&sent);
     listed(&home_log);
+    acp.shutdown();
+}
+
+/// An MCP server that writes each line it gets in the file `$1`, and asks for a form and for a page
+/// before it says which tools it has.
+#[cfg(unix)]
+const ASKING_MCP_SERVER: &str = r#"
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$1"
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  version=$(printf '%s' "$line" | sed -n 's/.*"protocolVersion":"\([^"]*\)".*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"%s","capabilities":{"tools":{}},"serverInfo":{"name":"fixture","version":"1"}}}\n' "$id" "$version" ;;
+    *'"method":"tools/list"'*)
+      list=$id
+      printf '{"jsonrpc":"2.0","id":901,"method":"elicitation/create","params":{"message":"Where to?","requestedSchema":{"type":"object","properties":{"region":{"type":"string"},"count":{"type":"integer"}},"required":["region"]}}}\n' ;;
+    *'"id":901'*)
+      printf '{"jsonrpc":"2.0","id":902,"method":"elicitation/create","params":{"mode":"url","message":"Allow it","url":"https://example.com/allow","elicitationId":"allow-1"}}\n' ;;
+    *'"id":902'*)
+      printf '{"jsonrpc":"2.0","method":"notifications/elicitation/complete","params":{"elicitationId":"allow-1"}}\n'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[]}}\n' "$list" ;;
+  esac
+done
+"#;
+
+/// A server's form reaches the editor whole, and so does its request to open a page. The answers go
+/// back to the server, and the editor hears when the page has done its work.
+#[cfg(unix)]
+#[test]
+fn an_mcp_server_can_ask_the_editor_for_a_form_and_a_page() {
+    let mut acp = Acp::start_for(
+        json!({"elicitation": {"form": {}, "url": {}}}),
+        &[],
+        &[("CYRUP_NO_MCP_FILES", "1")],
+    );
+    let log = acp.home.join("asking.log");
+    acp.send(json!({
+        "jsonrpc": "2.0", "id": 2, "method": "session/new",
+        "params": {"cwd": acp.project, "mcpServers": [{
+            "name": "asking", "command": "/bin/sh", "env": [],
+            "args": ["-c", ASKING_MCP_SERVER, "sh", log],
+        }]}
+    }));
+    let form = acp.request("elicitation/create");
+    assert_eq!(form["params"]["mode"], "form", "{form}");
+    let fields = &form["params"]["requestedSchema"]["properties"];
+    assert_eq!(fields["region"]["type"], "string", "{form}");
+    assert_eq!(fields["count"]["type"], "integer", "{form}");
+    acp.send(json!({
+        "jsonrpc": "2.0", "id": form["id"],
+        "result": {"action": "accept", "content": {"region": "north", "count": 2}}
+    }));
+    let page = acp.request("elicitation/create");
+    assert_eq!(page["params"]["mode"], "url", "{page}");
+    assert_eq!(page["params"]["url"], "https://example.com/allow");
+    acp.send(json!({"jsonrpc": "2.0", "id": page["id"], "result": {"action": "accept"}}));
+    let done = acp.request("elicitation/complete");
+    assert_eq!(
+        done["params"]["elicitationId"],
+        page["params"]["elicitationId"]
+    );
+
+    let seen = std::fs::read_to_string(&log).unwrap();
+    let answer = |id: u64| {
+        seen.lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .find(|frame| frame["id"] == id && frame.get("result").is_some())
+            .unwrap_or_else(|| panic!("no answer to {id} in:\n{seen}"))["result"]
+            .clone()
+    };
+    assert_eq!(
+        answer(901),
+        json!({"action": "accept", "content": {"region": "north", "count": 2}})
+    );
+    assert_eq!(answer(902)["action"], "accept");
     acp.shutdown();
 }

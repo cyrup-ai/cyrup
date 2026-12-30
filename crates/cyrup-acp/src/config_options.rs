@@ -1199,6 +1199,7 @@ mod tests {
                 terminal_auth_meta: meta,
                 terminal: false,
                 elicitation: false,
+                elicitation_links: false,
                 features: crate::ClientFeatures::default(),
             };
             serde_json::to_value(&auth_methods(&view)[0]).unwrap()

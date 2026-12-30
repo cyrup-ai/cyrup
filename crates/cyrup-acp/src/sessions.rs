@@ -100,7 +100,7 @@ use cyrup_session::header::SessionHeader;
 use cyrup_session::layout::SessionsRoot;
 use cyrup_session::listing::SessionInfo as StoredInfo;
 use cyrup_session_svc::{
-    AgentSession, AgentSessionEvent, AgentSessionRuntime, InputSource, ReplayItem,
+    AgentSession, AgentSessionEvent, AgentSessionRuntime, ElicitSink, InputSource, ReplayItem,
     SessionServiceError, SessionTarget, UiEffectSink, UiSink, UserInput, delete_session_file_at,
 };
 use futures::StreamExt as _;
@@ -126,6 +126,8 @@ pub struct RuntimeRequest {
     pub target: SessionTarget,
     /// The MCP servers that the client gave this session, besides the ones cyrup is configured with.
     pub mcp_servers: Vec<McpServer>,
+    /// Whether the client can ask the person to open a page (`elicitation.url`).
+    pub opens_links: bool,
 }
 
 /// The session-building capability that lives in the `cyrup` **binary** and cannot be reached from
@@ -1088,6 +1090,12 @@ impl DialogClient for WireClient {
             Self::Detached => Box::pin(async { Err(detached_client()) }),
         }
     }
+
+    fn complete_elicitation(&self, id: &str) {
+        if let Self::Live(cx, _) = self {
+            cx.complete_elicitation(id);
+        }
+    }
 }
 
 fn detached_client() -> agent_client_protocol::Error {
@@ -1108,7 +1116,7 @@ impl TurnSink for WireSink {
     }
 }
 
-/// The two sinks a live session must carry for the dialog seam to work at all (`ACP-144`,
+/// The three sinks a live session must carry for the dialog seam to work at all (`ACP-144`,
 /// `ACP-148`).
 ///
 /// Held together because installing one without the other is a silent half-failure: `set_ui_sink`
@@ -1118,10 +1126,11 @@ impl TurnSink for WireSink {
 struct SessionSinks {
     ui: UiSink,
     effect: UiEffectSink,
+    elicit: ElicitSink,
 }
 
 impl SessionSinks {
-    /// Install both onto `session`'s host services — `cyrup_modes::rpc`'s `rebind_session`, minus
+    /// Install them onto `session`'s host services — `cyrup_modes::rpc`'s `rebind_session`, minus
     /// the error listener (ACP has no `extension_error` projection; a guest error reaches the
     /// client as the failing tool call's own result).
     fn install(&self, session: &AgentSession) {
@@ -1133,6 +1142,10 @@ impl SessionSinks {
             .services()
             .host_services
             .set_ui_effect_sink(self.effect.clone());
+        session
+            .services()
+            .host_services
+            .set_elicit_sink(self.elicit.clone());
     }
 }
 
@@ -1673,6 +1686,12 @@ impl SessionManager {
         *self.last_cwd.lock().await = Some(cwd);
     }
 
+    fn opens_links(&self) -> bool {
+        self.client
+            .get()
+            .is_some_and(|client| client.elicitation_links)
+    }
+
     /// The three tasks a live session needs, spawned together so a half-installed session cannot
     /// exist.
     ///
@@ -1695,6 +1714,7 @@ impl SessionManager {
         let sinks = SessionSinks {
             ui: bridge.sink(),
             effect: bridge.effect_sink(),
+            elicit: bridge.elicit_sink(),
         };
         sinks.install(&session);
         let caps = self
@@ -2007,6 +2027,7 @@ impl SessionManager {
             cwd: cwd.clone(),
             target,
             mcp_servers: mcp_servers.clone(),
+            opens_links: self.opens_links(),
         };
         let runtime = self
             .host
@@ -2154,6 +2175,7 @@ impl SessionManager {
                 cwd: cwd.clone(),
                 target: SessionTarget::New,
                 mcp_servers: req.mcp_servers.clone(),
+                opens_links: self.opens_links(),
             })
             .await
             .map_err(AcpFailure::from)?;

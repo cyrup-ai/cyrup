@@ -3568,6 +3568,7 @@ pub fn manager_handler_factory(manager: Weak<McpServerManager>) -> crate::runtim
         let complete = elicitation.as_ref().map(|config| {
             let back = Weak::clone(&manager);
             let notify = Arc::clone(&config.notify);
+            let finished = Arc::clone(&config.finished);
             Arc::new(move |event: crate::runtime::ElicitationCompleteEvent| {
                 let Some(live) = back.upgrade() else { return };
                 // `if (!accepted?.delete(id)) return;` — the notice fires ONLY on a delete that
@@ -3581,6 +3582,10 @@ pub fn manager_handler_factory(manager: Weak<McpServerManager>) -> crate::runtim
                 // false by the time it is read. Ordered after the delete deliberately: a duplicate
                 // completion notification must touch nothing, exactly as it notifies nothing.
                 live.touch(&event.server);
+                finished(&crate::elicitation::link_id(
+                    &event.server,
+                    &event.elicitation_id,
+                ));
                 notify(
                     &url_elicitation_complete_notice(&event.server),
                     cyrup_ext::NotifyKind::Info,
@@ -5193,6 +5198,7 @@ mod tests {
                     .unwrap_or_else(PoisonError::into_inner)
                     .push(message.to_string());
             }),
+            finished: Arc::new(|_id: &str| {}),
         }));
         // Half one — accepting the URL, through the PRODUCTION entry point
         // (`proxy/call.rs:1103`'s callee), so upstream's `onUrlAccepted` is what is exercised and

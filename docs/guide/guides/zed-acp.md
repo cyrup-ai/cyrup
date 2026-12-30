@@ -138,10 +138,16 @@ Everything the terminal interface gives you, inside the editor:
 
 ## MCP servers
 
-A session has the MCP servers that the editor sends with it, and the ones from your own
-MCP configuration files, such as `~/.cyrup/agent/mcp.json` and `.mcp.json` in the project. If both name a server alike, the editor's is used. Its values are
-used exactly as they are sent: no `${VAR}` and no `!command` is resolved in them. cyrup has no
-support for servers over SSE.
+A session has the MCP servers that the editor sends with it, and the ones from your own MCP
+configuration files, such as `~/.cyrup/agent/mcp.json` and `.mcp.json` in the project. If both name
+a server alike, the editor's is used. Its values are used exactly as they are sent: no `${VAR}` and
+no `!command` is resolved in them. cyrup has no support for servers over SSE.
+
+While a tool of a server runs, its progress is shown with the tool call. When a server asks for
+input, an editor that has forms shows all fields at once. When a server needs you to sign in, or to
+open a page, an editor that can open pages asks you first. Other editors get one question at a time,
+and cyrup opens the browser itself. The subagents that cyrup starts do not have the editor's
+servers.
 
 For the authors of an editor:
 
@@ -155,6 +161,13 @@ For the authors of an editor:
     "_meta": { "cyrup": { "requestTimeoutMs": 3600000 } } }
   ```
 
+- **Forms and pages.** Advertise `elicitation.form` and `elicitation.url` in `clientCapabilities`.
+  cyrup then sends `elicitation/create` for a server's form, for a page that a server wants to show,
+  and for a sign-in, and `elicitation/complete` when a page has done its work. The fields of a form
+  come in alphabetical order, because ACP keeps no other.
+- **Which chat and which call.** Each `tools/call` has the id of the ACP tool call in
+  `_meta["pi-mcp-adapter/toolCallId"]`. A server that the editor sent also gets the session's id, in
+  `_meta["cyrup/sessionId"]`. No other server is told that one.
 - **Another list for an open session.** Send `session/resume` for it with the new list. The
   conversation goes on, a server that is no longer in the list is stopped, and a new one is started.
   Do it between two prompts, because it ends the one that is running.
