@@ -118,6 +118,10 @@ pub struct SessionConfig {
     pub app_mode: AppMode,
     /// Model selection pattern (`provider/id[:level]`); `None` ⇒ settings default ⇒ first catalog.
     pub model_pattern: Option<String>,
+    /// Whether [`Self::model_pattern`] is only the launch's DEFAULT (pi `findInitialModel`), not a
+    /// model anyone asked for (pi `options.model`). A default starts a new session; it never
+    /// overrides the model a reopened session was left on (`ACP-306`).
+    pub model_pattern_is_default: bool,
     /// Whether the CLI named a provider explicitly (`--provider`, Pi `cliProvider`). Lets the model
     /// resolver build a Pi `buildFallbackModel` custom-id model for an unresolvable `--model` id on a
     /// *known* provider even when the pattern carries no `provider/` prefix (Pi model-resolver.ts:475).
@@ -246,6 +250,7 @@ impl SessionConfig {
             session_dir: None,
             app_mode: AppMode::Print,
             model_pattern: None,
+            model_pattern_is_default: false,
             cli_provider_explicit: false,
             thinking_level: None,
             trust_override: None,
@@ -1261,15 +1266,41 @@ impl SessionBuilder {
             has_session: has_existing_session,
             has_thinking_entry,
         };
+        // `ACP-306` — which provider holds the model this session was left on. pi's `modelRuntime`
+        // holds every provider, so its restore finds a saved model wherever it lives
+        // (`sdk.ts:213-222`), and `findInitialModel` runs only when that fails. cyrup is handed ONE
+        // provider and, on a fresh launch, a pattern naming its default model; a host that then
+        // reopens a session (every ACP `session/load`, `/resume`, `/reload`) must not let either
+        // stand in for the saved choice.
+        let RestoreSource {
+            cfg: model_cfg,
+            provider: mut initial_provider,
+            lost: lost_selection,
+        } = restore_source(
+            &self.provider,
+            self.provider_resolver.as_deref(),
+            &cfg,
+            &restore,
+            &model_file,
+            &auth,
+        );
         let mut deferred_model_pattern: Option<String> = None;
         let (mut resolved_model, mut model_ref, mut thinking, mut model_fallback_message) =
-            match resolve_model(&*self.provider, &cfg, &settings, &restore, &model_file) {
-                Err(SessionServiceError::ModelNotFound(pattern)) if cfg.model_pattern.is_some() => {
-                    let mut without_pattern = cfg.clone();
+            match resolve_model(
+                &*initial_provider,
+                &model_cfg,
+                &settings,
+                &restore,
+                &model_file,
+            ) {
+                Err(SessionServiceError::ModelNotFound(pattern))
+                    if model_cfg.model_pattern.is_some() =>
+                {
+                    let mut without_pattern = model_cfg.clone();
                     without_pattern.model_pattern = None;
                     deferred_model_pattern = Some(pattern);
                     resolve_model(
-                        &*self.provider,
+                        &*initial_provider,
                         &without_pattern,
                         &settings,
                         &restore,
@@ -1278,9 +1309,17 @@ impl SessionBuilder {
                 }
                 resolved => resolved?,
             };
-        // The provider the session starts on: the injected one, replaced at 3b when the extension
-        // provider that owns a deferred `--model` takes over.
-        let mut initial_provider: Arc<dyn Provider> = self.provider.clone();
+        // `initial_provider` is the provider the session starts on: the injected one or the one that
+        // holds the restored model, replaced at 3b when the extension provider that owns a deferred
+        // `--model` or the restored model takes over.
+        if let (Some(lost), None, Some(now)) =
+            (&lost_selection, &model_fallback_message, &model_ref)
+        {
+            model_fallback_message = Some(format!(
+                "Could not restore model {}/{}. Using {}/{}",
+                lost.provider, lost.model, now.provider, now.model
+            ));
+        }
 
         // ---- 4. tools + isolation + policy (cyrup-tools) --------------------------------------
         // `shellPath`/`shellCommandPrefix` settings (Pi `getShellPath`/`getShellCommandPrefix`,
@@ -1448,7 +1487,7 @@ impl SessionBuilder {
         // `execCommand`, exec.ts:34-46): a granted extension execs argv (shell:false) through the
         // SAME process backend the `bash` seam uses, defaulting to the session cwd.
         let host_services = Arc::new(crate::host_services::LiveHostServices::new(
-            self.provider.clone(),
+            initial_provider.clone(),
             bash_proc.clone(),
             cwd.clone(),
         ));
@@ -1989,7 +2028,21 @@ impl SessionBuilder {
         // `baseUrl` back over the registration's — so the session started on a row `/model` does
         // not list.
         //
-        // The three `resolve_model` calls in this file: the two at step 3 (`self.provider`, before
+        // `ACP-306` — a reopened session whose saved model step 3 could not find is looked for here
+        // too: an extension registered since may own it.
+        let restored_guest = lost_selection.as_ref().and_then(|saved| {
+            guest_providers
+                .models()
+                .iter()
+                .any(|m| m.provider == saved.provider && m.id == saved.model)
+                .then(|| guest_providers.provider(saved.provider.as_str()))
+                .flatten()
+        });
+        let mut model_cfg = model_cfg;
+        if restored_guest.is_some() {
+            model_cfg.model_pattern = None;
+        }
+        // The three `resolve_model` calls in this file: the two at step 3 (`initial_provider`, before
         // `guest_providers` exists, so no guest-composed row can reach them) and this one.
         let reresolve_against = if let Some(pattern) = deferred_model_pattern {
             let owner = {
@@ -2021,14 +2074,21 @@ impl SessionBuilder {
             };
             Some(owner)
         } else {
-            model_ref
-                .as_ref()
-                .and_then(|reference| guest_providers.provider(reference.provider.as_str()))
+            restored_guest.or_else(|| {
+                model_ref
+                    .as_ref()
+                    .and_then(|reference| guest_providers.provider(reference.provider.as_str()))
+            })
         };
         if let Some(owner) = reresolve_against {
             let guest_free_model_file = guest_providers.without_guest_blocks(&model_file);
-            let (model, reference, level, fallback) =
-                resolve_model(&*owner, &cfg, &settings, &restore, &guest_free_model_file)?;
+            let (model, reference, level, fallback) = resolve_model(
+                &*owner,
+                &model_cfg,
+                &settings,
+                &restore,
+                &guest_free_model_file,
+            )?;
             read_model_vision.set(
                 model
                     .as_ref()
@@ -2088,7 +2148,7 @@ impl SessionBuilder {
         // The routing step installs the ROUTED model's owning provider per request
         // (`session/virtual_models.rs`), and `set_model_resolved` skips the install for a virtual
         // selection for the same reason.
-        if cfg.model_pattern.is_none()
+        if (cfg.model_pattern.is_none() || cfg.model_pattern_is_default)
             && has_existing_session
             && !virtual_models.is_empty()
             && let Some(held) = manager.branch_selection(|p, id| virtual_models.model_ref(p, id))
@@ -3121,6 +3181,67 @@ struct RestoreInputs<'a> {
     has_session: bool,
     /// pi `hasThinkingEntry` (`sdk.ts:202`).
     has_thinking_entry: bool,
+}
+
+/// Where [`resolve_model`] looks for the model of the session being opened (`ACP-306`).
+struct RestoreSource {
+    /// The config to resolve with: without the launch's default pattern once the saved model is found.
+    cfg: SessionConfig,
+    /// The provider to resolve against: the one that lists the saved model, else the injected one.
+    provider: Arc<dyn Provider>,
+    /// The saved model, when neither the injected provider nor the resolver has it.
+    lost: Option<ModelRef>,
+}
+
+/// Find the provider of the model a reopened session was left on.
+///
+/// The injected provider is asked first, then the resolver, for the provider the saved model names,
+/// and only when that provider is signed in (pi `hasConfiguredAuth(restoredModel.provider)`,
+/// `sdk.ts:216`). A pattern somebody asked for (`--model`) wins over the saved model, as pi's
+/// `options.model` does, so nothing is looked up then.
+fn restore_source(
+    injected: &Arc<dyn Provider>,
+    resolver: Option<&dyn ProviderResolver>,
+    cfg: &SessionConfig,
+    restore: &RestoreInputs<'_>,
+    model_config: &cyrup_config::ModelFile,
+    auth: &AuthStore,
+) -> RestoreSource {
+    let mut source = RestoreSource {
+        cfg: cfg.clone(),
+        provider: Arc::clone(injected),
+        lost: None,
+    };
+    let asked_for = cfg.model_pattern.is_some() && !cfg.model_pattern_is_default;
+    let Some(saved) = restore
+        .selection
+        .filter(|_| restore.has_session && !asked_for)
+    else {
+        return source;
+    };
+    let lists_saved = |provider: &dyn Provider| {
+        let (mut rows, _errors) = model_config.compose(provider.models());
+        restore.virtual_models.apply_to_catalog(&mut rows);
+        rows.iter()
+            .any(|m| m.provider == saved.provider && m.id == saved.model)
+    };
+    if !lists_saved(&**injected) {
+        let owner = resolver
+            .filter(|_| {
+                cyrup_config::provider_is_configured(auth, model_config, &saved.provider, None)
+            })
+            .and_then(|resolver| resolver.resolve(saved.provider.as_str()).ok())
+            .filter(|owner| lists_saved(&**owner));
+        match owner {
+            Some(owner) => source.provider = owner,
+            None => {
+                source.lost = Some(saved.clone());
+                return source;
+            }
+        }
+    }
+    source.cfg.model_pattern = None;
+    source
 }
 
 fn resolve_model(
