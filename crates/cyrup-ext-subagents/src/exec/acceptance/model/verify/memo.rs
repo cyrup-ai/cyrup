@@ -72,7 +72,7 @@ pub async fn read_verify_workspace_state(cwd: &Path) -> Option<VerifyWorkspaceSt
     }
     // `fs.realpathSync` (`acceptance.ts:1049`) — both sides are canonicalized so the
     // `path.relative` below cannot be defeated by a symlinked cwd.
-    let repo_root = std::fs::canonicalize(repo_root_raw).ok()?;
+    let repo_root = cyrup_core::real_path::canonicalize(repo_root_raw).ok()?;
 
     let head = tokio::process::Command::new("git")
         .args(["rev-parse", "HEAD"])
@@ -98,7 +98,7 @@ pub async fn read_verify_workspace_state(cwd: &Path) -> Option<VerifyWorkspaceSt
     // `path.relative(repoRoot, fs.realpathSync(cwd)) || "."` (`acceptance.ts:1056`). `cwd` is
     // always inside `repoRoot` here — `repoRoot` was derived by running `rev-parse` FROM it —
     // so a plain prefix strip is exactly `path.relative`, and `""` becomes `"."`.
-    let cwd_real = std::fs::canonicalize(cwd).ok()?;
+    let cwd_real = cyrup_core::real_path::canonicalize(cwd).ok()?;
     let relative = cwd_real.strip_prefix(&repo_root).ok()?;
     let cwd_relative = if relative.as_os_str().is_empty() {
         ".".to_string()

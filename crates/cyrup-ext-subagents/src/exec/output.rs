@@ -1624,7 +1624,8 @@ impl ContainedPath {
     /// upstream's propagated exceptions.
     pub fn assert_within(root: &Path, output_path: &Path, key: &str) -> Result<Self, String> {
         let outside = || format!("runs.host('{key}') output resolves outside the workflow cwd.");
-        let root_real = std::fs::canonicalize(root).map_err(|error| error.to_string())?;
+        let root_real =
+            cyrup_core::real_path::canonicalize(root).map_err(|error| error.to_string())?;
         let output_parent = dirname(output_path);
 
         // Step 2 — nearest existing ancestor (`while (!fs.existsSync(existingParent)) …`).
@@ -1637,16 +1638,16 @@ impl ContainedPath {
             existing_parent = parent;
         }
         // Step 3 — first containment check.
-        let existing_real =
-            std::fs::canonicalize(&existing_parent).map_err(|error| error.to_string())?;
+        let existing_real = cyrup_core::real_path::canonicalize(&existing_parent)
+            .map_err(|error| error.to_string())?;
         if !existing_real.starts_with(&root_real) {
             return Err(outside());
         }
         // Step 4 — create the parent.
         std::fs::create_dir_all(&output_parent).map_err(|error| error.to_string())?;
         // Step 5 — second containment check, over the now-existing parent.
-        let parent_real =
-            std::fs::canonicalize(&output_parent).map_err(|error| error.to_string())?;
+        let parent_real = cyrup_core::real_path::canonicalize(&output_parent)
+            .map_err(|error| error.to_string())?;
         if !parent_real.starts_with(&root_real) {
             return Err(outside());
         }
@@ -1744,7 +1745,7 @@ pub fn resolve_single_output_claim_path(output_path: &Path) -> std::path::PathBu
         }
         existing = parent;
     }
-    let resolved = std::fs::canonicalize(&existing).unwrap_or(existing);
+    let resolved = cyrup_core::real_path::canonicalize(&existing).unwrap_or(existing);
     missing_segments
         .into_iter()
         .fold(resolved, |resolved, segment| resolved.join(segment))
@@ -3115,7 +3116,7 @@ mod tests {
     #[test]
     fn claim_path_resolves_existing_prefix_and_keeps_missing_tail() {
         let dir = tempfile::tempdir().expect("tempdir");
-        let real_dir = std::fs::canonicalize(dir.path()).expect("realpath");
+        let real_dir = cyrup_core::real_path::canonicalize(dir.path()).expect("realpath");
         let missing = dir.path().join("a/b/c.log");
         assert_eq!(
             resolve_single_output_claim_path(&missing),

@@ -550,9 +550,19 @@ fn consecutive_clicks_are_counted_and_a_drag_is_not_a_click() {
     assert_eq!(clicks, vec![1, 2], "the drag produced no click");
 }
 
+fn right_click_answer() -> AppAction {
+    if cfg!(windows) {
+        AppAction::Redraw
+    } else {
+        AppAction::None
+    }
+}
+
 /// Any other report over the modal (a right press, hover) is not the overlay's to handle: it goes
 /// no further than the text selection, which ignores it, and outside the box it is a miss. The
 /// overlay is never offered it.
+///
+/// On Windows a right click pastes, which repaints.
 #[test]
 fn a_right_click_inside_the_overlay_goes_no_further_than_the_selection() {
     let mut app = fullscreen_app();
@@ -569,7 +579,7 @@ fn a_right_click_inside_the_overlay_goes_no_further_than_the_selection() {
     assert_eq!(app.handle_overlay_pointer(&inside), OverlayRoute::Over);
     assert_eq!(
         app.handle_input(&InputEvent::Mouse(inside)),
-        AppAction::None,
+        right_click_answer(),
         "nothing beneath the modal answers it"
     );
     let outside = MouseEvent {

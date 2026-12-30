@@ -32,7 +32,7 @@ use super::stable_json::stable_json_digest;
 /// own schema description now STATES them
 /// (`extension/schemas.ts:7,227` @v0.75.0, ``${MAX_ARGS_FIELDS} fields/object, …``), and a
 /// literal in the description beside a literal in the validator is how a caller is told one bound
-/// and refused by another. [`crate::extension::tool::schema::subagent_tool_parameters`] formats
+/// and refused by another. `crate::extension::tool::schema::subagent_tool_parameters` formats
 /// the description from these four, and the `validate` action arm runs [`normalize_args`], so the
 /// advertised bound, the launch bound and the `validate` bound are one value in three places.
 pub(crate) const MAX_ARGS_BYTES: usize = 16 * 1024;

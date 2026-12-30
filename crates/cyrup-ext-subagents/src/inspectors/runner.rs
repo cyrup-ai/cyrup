@@ -932,7 +932,8 @@ mod tests {
         );
         assert_eq!(
             parsed.mission_path,
-            Some(PathBuf::from("/m/mission.json")),
+            // On Windows, on the current drive.
+            Some(std::path::absolute("/m/mission.json").unwrap()),
             "an absolute --mission-path survives `path.resolve` unchanged"
         );
 

@@ -199,7 +199,7 @@ pub fn resolve_memory_dir(root_dir: &Path, scoped_path: &str) -> Result<PathBuf,
             return Ok(Err("memory root must not be a symlink".to_string()));
         }
         let root_real = if root_dir.exists() {
-            std::fs::canonicalize(root_dir)?
+            cyrup_core::real_path::canonicalize(root_dir)?
         } else {
             root_dir.to_path_buf()
         };
@@ -209,7 +209,7 @@ pub fn resolve_memory_dir(root_dir: &Path, scoped_path: &str) -> Result<PathBuf,
             if !current.exists() {
                 break;
             }
-            let current_real = std::fs::canonicalize(&current)?;
+            let current_real = cyrup_core::real_path::canonicalize(&current)?;
             if !is_within(&current_real, &root_real) {
                 return Ok(Err(
                     "memory path resolves outside the memory root".to_string()

@@ -377,6 +377,7 @@ pub(crate) fn seed_scope_fixture(cwd: &Path, agent: &str, settings_json: Option<
 /// `routing_tests::write_detaching_child_binary`'s failure shape. A workflow child driven by it
 /// settles `ok`, which is what lands it on the workflow's `status.json` as a `complete` step row
 /// with a `runId` — the row `children.list` lists.
+#[cfg(unix)]
 pub(crate) fn write_completing_child_binary(dir: &Path) -> PathBuf {
     write_scripted_child_binary(dir, "completing-child.sh", 0)
 }
@@ -386,10 +387,12 @@ pub(crate) fn write_completing_child_binary(dir: &Path) -> PathBuf {
 /// is one of `ok`'s conjuncts), which `workflow_step_statuses` writes as a `failed` step row —
 /// the row `children.list` must print as `failed` even when the workflow caught the failure and
 /// completed.
+#[cfg(unix)]
 pub(crate) fn write_failing_child_binary(dir: &Path) -> PathBuf {
     write_scripted_child_binary(dir, "failing-child.sh", 1)
 }
 
+#[cfg(unix)]
 fn write_scripted_child_binary(dir: &Path, name: &str, exit_code: u8) -> PathBuf {
     let script = dir.join(name);
     std::fs::write(

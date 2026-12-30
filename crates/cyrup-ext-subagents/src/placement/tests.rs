@@ -294,6 +294,7 @@ async fn machine_settings_are_read_from_both_scopes_project_first() {
 
 /// The catalog is read from the herdr binary itself (`herdr machine list --json`) through the
 /// ladder the launch uses, and its failures are upstream's sentences.
+#[cfg(unix)]
 #[tokio::test]
 async fn the_catalog_is_read_from_the_herdr_binary() {
     let dir = tempfile::tempdir().unwrap();
@@ -353,9 +354,13 @@ fn unsupported_runners_and_worktrees_are_refused_before_launch() {
             "Agent 'w' requested machine 'gpu-box', but managed worktrees are local git operations and cannot be combined with a Herdr saved machine."
         )
     );
+    // What is left is refused only because of the system cyrup runs on.
+    let host_refusal = cfg!(windows).then(|| {
+        "Herdr saved-machine pane transport requires hardened OpenSSH StreamLocal forwarding, which is not supported from a Windows host yet.".to_string()
+    });
     assert_eq!(
         format_herdr_machine_runner_unsupported(Some("gpu-box"), "w", None, false),
-        None
+        host_refusal.clone()
     );
     assert_eq!(
         format_herdr_machine_runner_unsupported(
@@ -364,7 +369,7 @@ fn unsupported_runners_and_worktrees_are_refused_before_launch() {
             Some(&external(Some(AdapterId::ClaudeCode))),
             false
         ),
-        None
+        host_refusal
     );
     assert_eq!(
         format_herdr_machine_runner_unsupported(None, "w", Some(&job), true),
@@ -385,6 +390,7 @@ fn json_resolver() -> PlacementResolver {
 /// pi `s.machine ?? launchMachine ?? a.machine` (`async-execution.ts:990` @v0.68.0): the step's
 /// own machine beats the call's, which beats the agent's; the step cwd (else the call's
 /// `machineCwd`) moves INTO the resolved reference and leaves the step.
+#[cfg(not(windows))] // Windows refuses a machine, which the test above holds.
 #[tokio::test]
 async fn step_beats_call_beats_agent_and_the_cwd_moves_onto_the_machine() {
     let agent = PlacementAgent {
@@ -472,6 +478,7 @@ async fn step_beats_call_beats_agent_and_the_cwd_moves_onto_the_machine() {
 
 /// The call rung reaches every step of a graph at the tool boundary; the agent rung and the
 /// resolution happen at launch over the whole graph, and the first refusal stops the launch.
+#[cfg(not(windows))] // Windows refuses a machine, which the test above holds.
 #[tokio::test]
 async fn a_graph_launch_resolves_every_member_and_refuses_the_first_bad_one() {
     use crate::spawn::chain_graph::{ParallelGroupSpec, RunnerStep};
@@ -550,6 +557,7 @@ async fn a_graph_launch_resolves_every_member_and_refuses_the_first_bad_one() {
 
 /// A SINGLE run: `params.machine ?? a.machine`. A blank machine never places "nothing": the tool
 /// boundary refuses it first (upstream's schema `minLength: 1`), and the resolver refuses it too.
+#[cfg(not(windows))] // Windows refuses a machine, which the test above holds.
 #[tokio::test]
 async fn a_single_run_takes_the_call_machine_over_the_agents() {
     let agent = PlacementAgent {
@@ -861,11 +869,14 @@ fn the_native_launch_serializes_for_the_machine_or_refuses() {
     );
     let dir = tempfile::tempdir().unwrap();
     let local = dir.path().display().to_string();
-    assert!(
-        serialize_placed_launch(&child_spec(&[], &[("SOME_DIR", &local)]), ctx.clone())
-            .unwrap_err()
-            .contains("cannot transfer the local path in child contract 'SOME_DIR'")
-    );
+    // A Windows host launches nothing on another machine, so it recognizes no path of its own.
+    if !cfg!(windows) {
+        assert!(
+            serialize_placed_launch(&child_spec(&[], &[("SOME_DIR", &local)]), ctx.clone())
+                .unwrap_err()
+                .contains("cannot transfer the local path in child contract 'SOME_DIR'")
+        );
+    }
 
     let prompt = dir.path().join("prompt.md");
     std::fs::write(&prompt, "persona").unwrap();
@@ -1046,6 +1057,7 @@ fn placed_mutation_evidence_is_the_remote_git_pair() {
 // End to end: a placed native run through `run_sync`, against a fake machine
 // ------------------------------------------------------------------------------------------------
 
+#[cfg(unix)]
 fn write_executable(path: &Path, body: &str) {
     use std::os::unix::fs::PermissionsExt;
     std::fs::write(path, body).unwrap();
@@ -1064,6 +1076,7 @@ pub(crate) struct FakeMachine {
     server: tokio::task::JoinHandle<()>,
 }
 
+#[cfg(unix)]
 impl Drop for FakeMachine {
     fn drop(&mut self) {
         self.server.abort();
@@ -1090,6 +1103,7 @@ struct FakeState {
     agent_status: Option<&'static str>,
 }
 
+#[cfg(unix)]
 impl FakeMachine {
     /// Start the fake. `remote_cyrup` is the body of the `cyrup` on the machine's `PATH`.
     pub(crate) fn start(remote_cyrup: &str) -> Self {
@@ -1232,6 +1246,7 @@ fn pane_json(pane_id: &str, workspace_id: &str, tab_id: &str, cwd: &str) -> serd
         "tab_id":tab_id,"focused":false,"cwd":cwd,"agent_status":"idle","revision":1})
 }
 
+#[cfg(unix)]
 async fn serve_one(
     stream: tokio::net::UnixStream,
     calls: Arc<Mutex<Vec<serde_json::Value>>>,
@@ -1412,11 +1427,16 @@ async fn serve_one(
 }
 
 /// The remote `cyrup`: records where it ran and with what, then speaks the child protocol.
+#[cfg(unix)]
 fn recording_cyrup(text: &str, exit: i32) -> String {
     format!(
         r#"#!/bin/sh
 pwd > "$HOME/ran-in"
-for a in "$@"; do printf '%s\n' "$a"; done > "$HOME/argv"
+for a in "$@"; do
+  printf '%s\n' "$a"
+  # The task travels as a file on macOS and when it is long; its text is recorded all the same.
+  case "$a" in @*) cat "${{a#@}}"; echo ;; esac
+done > "$HOME/argv"
 printf '%s\n' "${{CYRUP_SUBAGENT_DEPTH-unset}}" > "$HOME/depth"
 printf '%s\n' '{{"type":"message_end","message":{{"role":"assistant","content":[{{"type":"text","text":"{text}"}}]}}}}'
 printf '%s\n' '{{"type":"agent_settled"}}'
@@ -1426,6 +1446,7 @@ exit {exit}
     )
 }
 
+#[cfg(unix)]
 fn placed_opts(cwd: &Path, machine: &FakeMachine) -> crate::exec::RunOptions {
     let mut opts = crate::exec::testsupport::base_opts(cwd, &["m1"]);
     opts.machine = Some(machine.reference());
@@ -1441,6 +1462,7 @@ fn placed_opts(cwd: &Path, machine: &FakeMachine) -> crate::exec::RunOptions {
 /// machine, in the machine's directory, with the native child argv; its event stream comes back
 /// through the ssh relay and settles the run exactly as a local child's would; the pane is closed
 /// and the run-private runtime dir removed afterwards; nothing is spawned locally.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_placed_native_run_executes_in_a_herdr_pane_on_the_machine() {
     let machine = FakeMachine::start(&recording_cyrup("remote hello", 0));
@@ -1536,6 +1558,7 @@ async fn a_placed_native_run_executes_in_a_herdr_pane_on_the_machine() {
 
 /// A placed child that fails is a failure with the remote stderr and upstream's remote-failure
 /// hint; its pane is still closed and its runtime dir removed.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_failed_placed_child_reports_the_remote_error_with_the_machine_hint() {
     let machine = FakeMachine::start("#!/bin/sh\necho 'sh: 1: claude: not found' >&2\nexit 127\n");
@@ -1554,6 +1577,7 @@ async fn a_failed_placed_child_reports_the_remote_error_with_the_machine_hint() 
 }
 
 /// A launch the machine cannot honour is refused before anything is provisioned on it.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_placed_run_with_a_local_session_is_refused_before_touching_the_machine() {
     let machine = FakeMachine::start(&recording_cyrup("unused", 0));
@@ -1583,6 +1607,7 @@ async fn a_placed_run_with_a_local_session_is_refused_before_touching_the_machin
 
 /// A run that times out while its placed child is still running closes the pane (which ends the
 /// child) and removes the runtime dir.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_timed_out_placed_run_closes_its_pane() {
     let machine = FakeMachine::start("#!/bin/sh\nexec sleep 30\n");
@@ -1606,6 +1631,7 @@ async fn a_timed_out_placed_run_closes_its_pane() {
 /// load) then fails with "Directory not empty". This machine's `rm` widens that window
 /// deterministically: it clears the dir, waits up to 2 s for any entry to reappear, then
 /// `rmdir`s.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_timed_out_placed_run_removes_its_runtime_dir_while_the_relay_still_writes() {
     let machine = FakeMachine::start("#!/bin/sh\nexec sleep 30\n");
@@ -1645,6 +1671,7 @@ exec /bin/rm "$@"
 /// stand-in that started it is a separate process whose command line also holds both, so a dead
 /// (or zombie: empty command line) wrapper does not count, but a live one would — callers only
 /// look after the local side has been killed.
+#[cfg(unix)]
 fn relay_processes(machine: &FakeMachine) -> Vec<u32> {
     let needle = machine.remote_tmp.display().to_string().into_bytes();
     let contains = |haystack: &[u8], needle: &[u8]| {
@@ -1653,6 +1680,27 @@ fn relay_processes(machine: &FakeMachine) -> Vec<u32> {
                 .windows(needle.len())
                 .any(|window| window == needle)
     };
+    if !Path::new("/proc").exists() {
+        // macOS.
+        let mut system = sysinfo::System::new();
+        system.refresh_processes_specifics(
+            sysinfo::ProcessesToUpdate::All,
+            true,
+            sysinfo::ProcessRefreshKind::nothing().with_cmd(sysinfo::UpdateKind::Always),
+        );
+        return system
+            .processes()
+            .iter()
+            .filter(|(_, process)| {
+                let has = |needle: &[u8]| {
+                    let mut args = process.cmd().iter();
+                    args.any(|arg| contains(arg.as_encoded_bytes(), needle))
+                };
+                has(b"relay-old") && has(&needle)
+            })
+            .map(|(pid, _)| pid.as_u32())
+            .collect();
+    }
     std::fs::read_dir("/proc")
         .unwrap()
         .filter_map(Result::ok)
@@ -1677,6 +1725,7 @@ fn relay_processes(machine: &FakeMachine) -> Vec<u32> {
 /// starts every remote command with `$HOME/.local/bin` in front, as the relay's own `PATH` does)
 /// with its stderr discarded, leaving the directory check as the only thing that can end the
 /// relay.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_timed_out_placed_run_leaves_no_relay_running_on_the_machine() {
     for bash_sh in [false, true] {
@@ -1732,6 +1781,7 @@ async fn a_timed_out_placed_run_leaves_no_relay_running_on_the_machine() {
 /// HERDR-006: `run.sh` never builds the runtime dir. A cleanup that beat a slow pane to it leaves
 /// nothing for the script to start in: it stops (status 66) before creating anything, instead of
 /// `mkdir -p` rebuilding the removed tree.
+#[cfg(unix)]
 #[test]
 fn the_run_script_refuses_to_recreate_a_removed_runtime_dir() {
     let rt = "/tmp/cyrup-subagents-herdr-run-x-abcdefgh";
@@ -1804,6 +1854,7 @@ fn the_run_script_refuses_to_recreate_a_removed_runtime_dir() {
 /// parent's reply is delivered to the child ON THE MACHINE, a steer request the parent drops into
 /// the child's local inbox reaches the child there, and the child's acknowledgement and capability
 /// record come back to the parent's local paths.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_placed_childs_supervisor_and_steer_channels_reach_the_parent() {
     let machine = FakeMachine::start(
@@ -2035,6 +2086,7 @@ async fn a_placed_child_resolves_its_agent_skills_and_reads_on_the_machine() {
 /// same native pid — reads the agent's settled state, and settles from the pane as upstream's
 /// placed external run settles: `[best-effort/unverified]` terminal evidence at exit 1, the pane
 /// closed afterwards.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_placed_external_run_reconnects_a_lost_transport_and_settles() {
     let machine = FakeMachine::start_with(
@@ -2362,6 +2414,7 @@ async fn the_codex_monitor_settles_on_stable_ready_output_and_retains_on_drift()
 /// still `launch_pending`, and not `working`. The non-Codex assertion is the scoping: herdr's
 /// fallback-to-`unknown` is Codex-only (`agents.mdx:73` @v0.9.3), so a later pass must not widen
 /// this.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_ready_codex_reporting_unknown_passes_managed_startup_and_no_other_kind_does() {
     use super::external::{ExternalKind, managed_startup_ready};
@@ -2486,6 +2539,7 @@ async fn a_ready_codex_reporting_unknown_passes_managed_startup_and_no_other_kin
 /// evidence, and NOTHING else does — not another kind at `unknown` (herdr's fallback to `unknown`
 /// is Codex-only, `agents.mdx:73` @v0.9.3), not a Codex herdr can SEE is `working`, and not one
 /// still `launch_pending`. The non-Codex assertion is the scoping a later pass must not widen.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_codex_reporting_unknown_reads_settleable_evidence_and_no_other_kind_does() {
     use super::external::{ExternalKind, codex_evidence_source};

@@ -211,7 +211,7 @@ impl Drop for MouseSetup {
 ///
 /// # Routing
 /// The armed branch carries the report as [`InputEvent::Mouse`], which `App::handle_input` hands to
-/// [`crate::AltScreen::handle_mouse`] — §B-3's dispatcher over `scrollbar_drag`, `selection` and
+/// `crate::AltScreen::handle_mouse` — §B-3's dispatcher over `scrollbar_drag`, `selection` and
 /// `wheel`, in upstream's `:526-604`-before-`:605-963` order.
 pub(crate) fn map_reader_event(ev: MouseEvent) -> Option<InputEvent> {
     if !reporting_enabled() {

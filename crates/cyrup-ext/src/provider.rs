@@ -666,6 +666,14 @@ pub fn resolve_api_key(spec: Option<&str>) -> Result<Option<String>, String> {
     if raw.is_empty() {
         return Ok(None);
     }
+    // Windows has no `sh` of its own: the shell is looked for as for every other `!command`.
+    #[cfg(windows)]
+    if raw.starts_with('!') {
+        return cyrup_config::resolve_config_value_uncached(raw, None)
+            .map(Some)
+            .ok_or_else(|| "apiKey command failed or printed nothing".to_string());
+    }
+    #[cfg(not(windows))]
     if let Some(cmd) = raw.strip_prefix('!') {
         // Run via the platform shell; trim the trailing newline (Pi `!command`).
         let output = std::process::Command::new("sh")

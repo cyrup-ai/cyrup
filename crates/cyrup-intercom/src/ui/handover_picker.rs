@@ -160,7 +160,7 @@ enum RemoteEvent {
 }
 
 /// `isSubagentChild(session)` (`:52-55`, `29de444`): "pi-subagents registers children under a
-/// "subagent-<agent>-<run>" session id; their name is the task text." cyrup's subagent children
+/// `subagent-<agent>-<run>` session id; their name is the task text." cyrup's subagent children
 /// register under the same prefix (`cyrup-ext-subagents/src/spawn/intercom_target.rs`).
 #[must_use]
 pub fn is_subagent_child(session: &SessionInfo) -> bool {

@@ -862,6 +862,7 @@ mod tests {
     }
 
     /// `:37-50` — every session-file sentence, over real files.
+    #[cfg(unix)]
     #[tokio::test]
     async fn the_session_file_rung_says_why() {
         let dir = tempfile::tempdir().unwrap();

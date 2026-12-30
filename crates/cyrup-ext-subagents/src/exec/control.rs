@@ -1286,10 +1286,7 @@ fn matches_mutating_bash_pattern(command: &str) -> bool {
         }
     }
     // `/\bopen\s*\([^)]*,\s*["'][wa]/`
-    if matches_python_open_write_mode(command) {
-        return true;
-    }
-    false
+    matches_python_open_write_mode(command)
 }
 
 /// True if `word` occurs in `command` at a position preceded by start-of-string or one of

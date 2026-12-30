@@ -903,7 +903,7 @@ impl RenameEcho {
     #[must_use]
     pub fn take(&self) -> bool {
         self.outstanding
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
             .is_ok()
     }
 }
@@ -927,7 +927,7 @@ impl Drop for RenameClaim<'_> {
             // rename, and going negative is not representable.
             let _ = echo
                 .outstanding
-                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1));
         }
     }
 }
@@ -1257,8 +1257,12 @@ fn export_updates(name: String, uri: String) -> Vec<SessionUpdate> {
     ]
 }
 
-/// `file://<absolute path>` — upstream's `` `file://${resultPath}` ``, unencoded.
+/// `file://<absolute path>` — upstream's `` `file://${resultPath}` ``, unencoded. On Windows a path
+/// becomes `file:///C:/dir/file`.
 fn file_uri(path: &Path) -> String {
+    if cfg!(windows) {
+        return format!("file:///{}", path.display().to_string().replace('\\', "/"));
+    }
     format!("file://{}", path.display())
 }
 
@@ -2374,12 +2378,12 @@ mod tests {
     /// containment holds, against the wrong directory.
     #[test]
     fn the_export_directory_is_the_sessions_own_cwd_not_the_slot() {
-        let session_cwd = std::path::Path::new("/tmp/project-a");
+        let session_cwd = std::path::Path::new(abs!("/tmp/project-a"));
         // The agreeing case: identical, and the session's is returned.
-        let agreeing = AbsCwd::parse("/tmp/project-a").unwrap();
+        let agreeing = AbsCwd::parse(abs!("/tmp/project-a")).unwrap();
         assert_eq!(export_dir(&agreeing, session_cwd), session_cwd);
         // The race: the slot has moved to another project. The SESSION wins.
-        let moved = AbsCwd::parse("/tmp/project-b").unwrap();
+        let moved = AbsCwd::parse(abs!("/tmp/project-b")).unwrap();
         assert_eq!(
             export_dir(&moved, session_cwd),
             session_cwd,
@@ -2390,9 +2394,9 @@ mod tests {
         let path = id.export_path_in(export_dir(&moved, session_cwd)).unwrap();
         assert_eq!(
             path.as_path(),
-            std::path::Path::new("/tmp/project-a/cyrup-session-2026-09-05_abc123.html")
+            std::path::Path::new(abs!("/tmp/project-a/cyrup-session-2026-09-05_abc123.html"))
         );
-        assert!(!path.as_path().starts_with("/tmp/project-b"));
+        assert!(!path.as_path().starts_with(abs!("/tmp/project-b")));
     }
 
     /// ACP-286 / ACP-287 — the wire spelling of a queue mode, and the two labels that make the two
@@ -2422,16 +2426,20 @@ mod tests {
     /// a `cyrup-it` assertion; the composition is what carries the security property.
     #[test]
     fn the_export_path_is_agent_composed_and_contained() {
-        let cwd = AbsCwd::parse("/tmp/project").unwrap();
+        let cwd = AbsCwd::parse(abs!("/tmp/project")).unwrap();
         let id = AcpSessionId::parse("2026-09-05_abc123").unwrap();
         let path = id.export_path_in(cwd.as_path()).unwrap();
         assert_eq!(
             path.as_path(),
-            std::path::Path::new("/tmp/project/cyrup-session-2026-09-05_abc123.html")
+            std::path::Path::new(abs!("/tmp/project/cyrup-session-2026-09-05_abc123.html"))
         );
         assert_eq!(
             file_uri(path.as_path()),
-            "file:///tmp/project/cyrup-session-2026-09-05_abc123.html"
+            if cfg!(windows) {
+                "file:///C:/tmp/project/cyrup-session-2026-09-05_abc123.html"
+            } else {
+                "file:///tmp/project/cyrup-session-2026-09-05_abc123.html"
+            }
         );
         // A hostile id never reaches a path at all: the boundary rejects it.
         for hostile in ["../../etc/passwd", "/etc/passwd", "a/b", ".."] {

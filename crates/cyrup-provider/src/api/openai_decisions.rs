@@ -16,15 +16,15 @@
 //! `providers/openai.ts:27-29`).
 //!
 //! The state text is `JSON.stringify(context.state)` as JS prints it — own-key order and number
-//! text included ([`super::classifier_shared::json_stringify`]; PROV-110 corners (1) and (2)),
+//! text included (`super::classifier_shared::json_stringify`; PROV-110 corners (1) and (2)),
 //! because it is the text the model reads.
 //!
 //! pi's `ClassifierOptions.temperature` is ignored: the Decisions request has no temperature field
 //! (pi's test passes `1.5` and asserts the body has none).
 //!
 //! `[CYRUP-DELTA, mechanism]` — `lazy.ts` defers the module import to the first call; Rust has
-//! nothing to defer, so [`openai_decisions_api`] returns the implementation directly, the same
-//! substitution [`super::typesafe_system_one`] documents.
+//! nothing to defer, so `openai_decisions_api` returns the implementation directly, the same
+//! substitution `super::typesafe_system_one` documents.
 
 use std::sync::Arc;
 

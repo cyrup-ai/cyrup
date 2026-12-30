@@ -1,0 +1,3 @@
+# The same bytes on every system. Prompts, docs and schemas are built into the program and tests read
+# the sources, so Git for Windows must not turn their line ends into CRLF.
+* text=auto eol=lf

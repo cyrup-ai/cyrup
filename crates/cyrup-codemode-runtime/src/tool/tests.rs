@@ -359,7 +359,9 @@ fn the_docs_path_is_the_shipped_docs_directory_joined_with_the_page() {
 
     assert_eq!(
         super::docs_path_in(Some(Path::new("/opt/cyrup/docs"))),
-        "/opt/cyrup/docs/codemode.md"
+        Path::new("/opt/cyrup/docs")
+            .join("codemode.md")
+            .to_string_lossy()
     );
     assert_eq!(super::docs_path_in(None), "docs/codemode.md");
     assert_eq!(

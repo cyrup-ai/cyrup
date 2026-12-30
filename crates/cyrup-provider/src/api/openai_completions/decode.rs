@@ -30,7 +30,7 @@ where
     decode_stream_with_grammar_inputs(frames, model, api, sink, HashMap::new()).await;
 }
 
-/// [`decode_stream`] for a request that declared grammar tools: `grammar_inputs` is pi's
+/// `decode_stream` for a request that declared grammar tools: `grammar_inputs` is pi's
 /// `grammarToolInputProperties` (tool name → the argument property its raw text is stored under),
 /// which decides where a streamed `custom` tool call's text goes (PROV-101).
 pub(crate) async fn decode_stream_with_grammar_inputs<S>(

@@ -1023,7 +1023,7 @@ impl ServerConnection {
     pub fn increment_in_flight(&self) {
         let _ = self
             .in_flight
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |count| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |count| {
                 Some(count.saturating_add(1))
             });
     }
@@ -1033,7 +1033,7 @@ impl ServerConnection {
     pub fn decrement_in_flight(&self) {
         let _ = self
             .in_flight
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |count| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |count| {
                 Some(count.saturating_sub(1))
             });
     }
@@ -1042,7 +1042,7 @@ impl ServerConnection {
     pub fn raise_in_flight_to(&self, floor: u32) {
         let _ = self
             .in_flight
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |count| {
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |count| {
                 Some(count.max(floor))
             });
     }
@@ -5792,7 +5792,17 @@ mod tests {
 
         /// Alive means "exists and is not a zombie". A killed-but-unreaped child still has a
         /// `/proc/<pid>` entry, so a test that only checked for the directory would pass on a leak.
+        ///
+        /// Without `/proc` (macOS) `ps` gives the same state letter.
         fn process_alive(pid: u32) -> bool {
+            if !cfg!(target_os = "linux") {
+                let out = std::process::Command::new("ps")
+                    .args(["-o", "stat=", "-p", &pid.to_string()])
+                    .output()
+                    .expect("run ps");
+                let state = String::from_utf8_lossy(&out.stdout);
+                return state.trim().chars().next().is_some_and(|s| s != 'Z');
+            }
             let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
                 return false;
             };

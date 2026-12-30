@@ -17,15 +17,15 @@
 //!
 //! Upstream spells the rule twice, once inline in each listener (`wait-tool.ts:33`:
 //! `event.source === "extension" || !event.streamingBehavior`, and `runtime.ts:514`+`:516`). Here
-//! it is written once, in [`admits`], and both consumers call it: two copies are how the two
+//! it is written once, in `admits`, and both consumers call it: two copies are how the two
 //! listeners would drift apart.
 //!
 //! What the rule deliberately does NOT cover: upstream's watchdog also resets an in-flight review
 //! on ANY non-extension input, idle or not, when clarification is on (`runtime.ts:515` @ad11b7ab,
-//! SUBA-234). That is a WEAKER rule — [`is_operator_input`], not disposed and not extension, with no
-//! streaming condition — and it is kept separate rather than folded into [`admits`]: a predicate
+//! SUBA-234). That is a WEAKER rule — `is_operator_input`, not disposed and not extension, with no
+//! streaming condition — and it is kept separate rather than folded into `admits`: a predicate
 //! that admitted idle input would end `bg_wait` on a message that is about to start a new run, and
-//! [`admits`] would drop the idle case upstream's own reset test covers
+//! `admits` would drop the idle case upstream's own reset test covers
 //! (`watchdog-runtime.test.ts:278` @ad11b7ab, `handleUserInput({ text, source: "interactive" })`
 //! with no `streamingBehavior`).
 //!
@@ -39,7 +39,7 @@
 //! `sendUserMessage(text, { deliverAs })` while a run is active is admitted here, where pi would
 //! skip it. The fix is the host's label — filed as `SEAM-172` against the session service — and
 //! this rule is already the right one for when the label lands. The same label decides
-//! [`is_operator_input`], so until it lands an extension's mid-review `sendUserMessage` also aborts
+//! `is_operator_input`, so until it lands an extension's mid-review `sendUserMessage` also aborts
 //! a clarification-enabled watchdog review that pi would leave running.
 
 use cyrup_ext::{InputEventSource, InputStreamingBehavior};

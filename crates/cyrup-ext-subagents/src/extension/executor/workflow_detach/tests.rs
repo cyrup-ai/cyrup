@@ -1509,10 +1509,11 @@ async fn the_settled_step_keeps_the_output_path_mapping_derived_from_this_result
 /// An ABSOLUTE requested path that normalizes onto the saved path is not a remap at all.
 #[test]
 fn an_absolute_requested_path_equal_to_the_saved_path_is_not_a_mapping() {
+    let root = if cfg!(windows) { "C:/tmp" } else { "/tmp" };
     assert_eq!(
         output_path_mapping_from_task(
-            "Write your findings to exactly this path: /tmp/out/./report.md",
-            Some("/tmp/out/report.md"),
+            &format!("Write your findings to exactly this path: {root}/out/./report.md"),
+            Some(&format!("{root}/out/report.md")),
         ),
         None
     );

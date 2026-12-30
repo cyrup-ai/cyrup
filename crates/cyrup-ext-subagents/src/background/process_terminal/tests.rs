@@ -594,7 +594,12 @@ async fn finalize_over_a_swept_session_file_is_observed_and_over_an_unreadable_o
     let blocker = unreadable.run_dir.as_path().join("not-a-directory");
     std::fs::write(&blocker, b"i am a file\n").expect("write blocker");
     let mut candidate = one_clean_step(&unreadable.run_id, &unreadable.instance);
-    candidate.session_file = Some(blocker.join("session.jsonl"));
+    // Windows answers `ENOTDIR` as "not found", so there the name is one it cannot resolve.
+    candidate.session_file = Some(if cfg!(windows) {
+        unreadable.run_dir.as_path().join("session?.jsonl")
+    } else {
+        blocker.join("session.jsonl")
+    });
     write_process_terminal_candidate(&unreadable.run_dir, &candidate)
         .await
         .expect("write candidate");

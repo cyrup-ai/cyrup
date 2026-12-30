@@ -1975,7 +1975,7 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         let path = tmp.path().join("settings.json");
         std::fs::write(&path, r#"{"theme":"dark"}"#).expect("seed");
-        let sidecar = std::fs::canonicalize(tmp.path())
+        let sidecar = cyrup_core::real_path::canonicalize(tmp.path())
             .expect("canonical dir")
             .join("settings.json.lock");
         let mut held_during_edit = None;
@@ -2081,7 +2081,7 @@ mod tests {
         let link = link_dir.join("settings.json");
         std::fs::write(&target, r#"{"theme":"dark"}"#).expect("seed");
         std::os::unix::fs::symlink(&target, &link).expect("symlink");
-        let target_sidecar = std::fs::canonicalize(&real_dir)
+        let target_sidecar = cyrup_core::real_path::canonicalize(&real_dir)
             .expect("canonical real dir")
             .join("settings.json.lock");
         let link_sidecar = link_dir.join("settings.json.lock");
@@ -2121,7 +2121,7 @@ mod tests {
         let tmp = tempfile::tempdir().expect("tempdir");
         let path = tmp.path().join("settings.json");
         std::fs::write(&path, "{}").expect("seed");
-        let absolute = std::fs::canonicalize(tmp.path())
+        let absolute = cyrup_core::real_path::canonicalize(tmp.path())
             .expect("canonical dir")
             .join("settings.json");
         let peer = std::fs::OpenOptions::new()

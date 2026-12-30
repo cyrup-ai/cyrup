@@ -3740,10 +3740,11 @@ mod tests {
                 CancelToken::new(),
             )
             .expect("pwd runs");
-        let printed = std::fs::canonicalize(out.stdout.trim_end()).unwrap_or_default();
+        let printed =
+            cyrup_core::real_path::canonicalize(out.stdout.trim_end()).unwrap_or_default();
         assert_eq!(
             printed,
-            std::fs::canonicalize(&tmp).unwrap_or(tmp),
+            cyrup_core::real_path::canonicalize(&tmp).unwrap_or(tmp),
             "exec ran in the given cwd"
         );
 
@@ -3847,10 +3848,11 @@ mod tests {
             out.code, 0,
             "must NOT silently degrade to code:1 the way a hard current_dir(\"\") spawn failure would"
         );
-        let printed = std::fs::canonicalize(out.stdout.trim_end()).unwrap_or_default();
+        let printed =
+            cyrup_core::real_path::canonicalize(out.stdout.trim_end()).unwrap_or_default();
         assert_eq!(
             printed,
-            std::fs::canonicalize(&session_cwd).unwrap_or(session_cwd),
+            cyrup_core::real_path::canonicalize(&session_cwd).unwrap_or(session_cwd),
             "an empty guest cwd must fall back to the SESSION's cwd, exactly like an omitted one"
         );
     }
@@ -3924,10 +3926,10 @@ mod tests {
             .proc_spawn(&spec)
             .expect("pwd spawns with no cwd override");
         let stdout = wait_for_exit_and_read_stdout(&svc, handle).await;
-        let printed = std::fs::canonicalize(stdout.trim_end()).unwrap_or_default();
+        let printed = cyrup_core::real_path::canonicalize(stdout.trim_end()).unwrap_or_default();
         assert_eq!(
             printed,
-            std::fs::canonicalize(&session_cwd).unwrap_or(session_cwd),
+            cyrup_core::real_path::canonicalize(&session_cwd).unwrap_or(session_cwd),
             "an omitted cwd must default to the SESSION's cwd, not the host process's ambient one"
         );
 
@@ -3945,10 +3947,10 @@ mod tests {
             .proc_spawn(&spec)
             .expect("pwd spawns with an explicit cwd");
         let stdout = wait_for_exit_and_read_stdout(&svc, handle).await;
-        let printed = std::fs::canonicalize(stdout.trim_end()).unwrap_or_default();
+        let printed = cyrup_core::real_path::canonicalize(stdout.trim_end()).unwrap_or_default();
         assert_eq!(
             printed,
-            std::fs::canonicalize(&explicit).unwrap_or(explicit),
+            cyrup_core::real_path::canonicalize(&explicit).unwrap_or(explicit),
             "an explicit cwd is honored verbatim, not overridden by the session-cwd fallback"
         );
     }
@@ -3989,8 +3991,8 @@ mod tests {
             .expect("pwd must spawn successfully in the session's literal cwd, not ENOENT");
         let stdout = wait_for_exit_and_read_stdout(&svc, handle).await;
         assert_eq!(
-            std::fs::canonicalize(stdout.trim_end()).unwrap_or_default(),
-            std::fs::canonicalize(&weird).unwrap_or(weird),
+            cyrup_core::real_path::canonicalize(stdout.trim_end()).unwrap_or_default(),
+            cyrup_core::real_path::canonicalize(&weird).unwrap_or(weird),
             "the host-injected default cwd must survive byte-for-byte, not have ${{MY_REPRO_VAR}} \
              interpolated out of it"
         );

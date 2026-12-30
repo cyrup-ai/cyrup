@@ -12,7 +12,7 @@
 //! `parseSavedMachines` requires `label` and `target` and keys on `label`. Upstream carries both
 //! readers for the same reason — the two surfaces address machines by different fields — so this is
 //! a second reader by parity, not by duplication. The shared mechanics (spawning a binary under a
-//! deadline) are [`super::transport::run_command`], one runner for `herdr` and `ssh` alike, exactly
+//! deadline) are `super::transport::run_command`, one runner for `herdr` and `ssh` alike, exactly
 //! as upstream threads one `CommandRunner` through both files.
 
 use std::time::Duration;

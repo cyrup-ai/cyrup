@@ -559,7 +559,11 @@ mod tests {
         // number was recycled onto a different process.
         let mut owner = owner_for(&id, "recycled", NOW);
         owner.pid = std::process::id();
-        owner.process_start_identity = Some(ProcessStartIdentity::from_token("linux:0"));
+        // In this platform's own form (`linux:` or `start:`): another form is not comparable.
+        let form = process_start_identity(owner.pid)
+            .and_then(|own| Some(own.as_str().split_once(':')?.0.to_string()))
+            .unwrap_or_else(|| "linux".to_string());
+        owner.process_start_identity = Some(ProcessStartIdentity::from_token(format!("{form}:0")));
         seed_lock(&lock, &owner).await;
 
         let mut mine = owner_for(&id, "mine", NOW);

@@ -792,9 +792,9 @@ impl AgentSessionRuntime {
         // `session_before_switch` names the path actually used. `fs::copy` onto an existing stored
         // session truncated it and replaced its transcript with the (usually older) import.
         let mut destination = session_dir.join(file_name);
-        let source_already_stored = std::fs::canonicalize(&destination)
+        let source_already_stored = cyrup_core::real_path::canonicalize(&destination)
             .ok()
-            .is_some_and(|d| Some(d) == std::fs::canonicalize(&resolved).ok());
+            .is_some_and(|d| Some(d) == cyrup_core::real_path::canonicalize(&resolved).ok());
         if !source_already_stored {
             destination = free_import_destination(&session_dir, Path::new(file_name));
         }

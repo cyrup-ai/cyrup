@@ -322,7 +322,7 @@ impl FsOps for LocalFs {
         let meta = tokio::fs::metadata(path)
             .await
             .map_err(|e| error::io(&error::show(path), &e))?;
-        let canonical = tokio::fs::canonicalize(path)
+        let canonical = cyrup_core::real_path::canonicalize_async(path)
             .await
             .unwrap_or_else(|_| path.to_path_buf());
         Ok(Meta {

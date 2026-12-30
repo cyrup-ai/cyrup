@@ -136,10 +136,9 @@ impl Liveness {
 /// - `Err(_)` (most commonly `Errno::EPERM` under sandboxing, or any other unexpected errno) →
 ///   [`Liveness::Unknown`]: the probe is inconclusive, never treated as death.
 ///
-/// On non-Unix targets, `nix::sys::signal::kill` is unavailable; conservatively reports
-/// [`Liveness::Unknown`] for every pid rather than guessing, which routes every non-Unix
-/// reconciliation decision through the same staleness-threshold path `Alive` uses, never the
-/// immediate-failure `Dead` path.
+/// Elsewhere (Windows) there is no `kill(pid, 0)`, and the list of running processes answers: the
+/// pid is in it, or it is not. When the list cannot be read, this process is missing from it too,
+/// and that is [`Liveness::Unknown`].
 #[must_use]
 pub fn check_pid_liveness(pid: u32) -> Liveness {
     #[cfg(unix)]
@@ -153,8 +152,11 @@ pub fn check_pid_liveness(pid: u32) -> Liveness {
     }
     #[cfg(not(unix))]
     {
-        let _ = pid;
-        Liveness::Unknown
+        match cyrup_core::process_list::is_running(pid) {
+            Some(true) => Liveness::Alive,
+            Some(false) => Liveness::Dead,
+            None => Liveness::Unknown,
+        }
     }
 }
 /// SUBA-159 — pi `currentPidNamespaceScope` (`runs/background/pid-namespace.ts:6-18` @ad11b7ab):

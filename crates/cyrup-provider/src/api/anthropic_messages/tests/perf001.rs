@@ -325,15 +325,16 @@ async fn a_prose_response_is_linear() {
         scaling_report(small_cost, big_cost),
         big_cost.as_secs_f64() / one_copy.as_secs_f64(),
     );
-    // The prose equivalent of DoD 1's bar, in the unit this path deals in: copies of the finished
-    // buffer. A linear implementation does a bounded number of them (measured: 12-60); a per-delta
-    // re-materialisation at 1 MB in 40-byte deltas does ~13,000. 500 clears the observed figures
-    // eight times over and still catches the regression by twenty-six.
-    let copies = big_cost.as_secs_f64() / one_copy.as_secs_f64();
+    // The bar is a fifth of what one copy of the text so far would cost at every delta, which is
+    // what the code did before (on average half the finished buffer, ~26,000 times). A fixed number
+    // of copies does not work as a bar: most of the measured cost is one small allocation per
+    // delta, which does not get cheaper on a machine that copies memory faster.
+    let deltas = delta_count(&text_frames(&big, 40));
+    let copy_per_delta = one_copy.mul_f64(deltas as f64 / 2.0);
     assert!(
-        copies <= 500.0,
-        "prose content axis {big_cost:?} is {copies:.0} copies of the buffer ({one_copy:?} each); \
-         a linear implementation does a bounded few and a per-delta copy does thousands"
+        big_cost <= copy_per_delta / 5,
+        "prose content axis is {big_cost:?} over {deltas} deltas; a copy of the text at every \
+         delta would take about {copy_per_delta:?}, and a linear implementation far less"
     );
 }
 

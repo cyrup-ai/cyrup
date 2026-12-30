@@ -259,7 +259,7 @@ fn is_uuid(value: &str) -> bool {
 /// a URN and sent as the authorize request's `ext_agent_host_id`. It is **not** a secret the user
 /// types and not an RFC 8628 device code; it is how OpenAI recognises repeat logins from the same
 /// install. A missing or non-UUID id fails the login **before** any authorization starts (`:237`
-/// runs ahead of [`Self::start_callback_server`]), which is what upstream's own test
+/// runs ahead of `Self::start_callback_server`), which is what upstream's own test
 /// `"requires a device ID before starting authorization"` pins.
 fn agent_host_id(device_id: Option<&str>) -> Result<String, OAuthError> {
     match device_id {

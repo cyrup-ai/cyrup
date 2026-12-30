@@ -53,12 +53,14 @@ struct BlackHoleHerdr {
     _dir: tempfile::TempDir,
 }
 
+#[cfg(unix)]
 impl Drop for BlackHoleHerdr {
     fn drop(&mut self) {
         self.accept.abort();
     }
 }
 
+#[cfg(unix)]
 impl BlackHoleHerdr {
     fn start() -> Self {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -103,6 +105,7 @@ impl BlackHoleHerdr {
 /// assertion beside it refuses that at compile time, which is the point of it being a `const`);
 /// deleting the join's `tokio::time::timeout` so the handler waits out the full
 /// `RELEASE_TIMEOUT` after the teardown and is dropped at the deadline anyway.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread")]
 async fn a_hung_herdr_cannot_starve_the_rest_of_the_session_shutdown() {
     let herdr = BlackHoleHerdr::start();

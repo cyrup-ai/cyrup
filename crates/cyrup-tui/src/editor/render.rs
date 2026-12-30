@@ -281,7 +281,7 @@ pub(super) fn scroll_border(direction: char, hidden: usize, width: u16) -> Strin
 /// `custom-editor.ts:32-34`) because its `StatusIndicator` is a live `Loader` driven by a
 /// `setInterval`, which cyrup has no equivalent of.
 pub(crate) struct EmbeddedStatus<'a> {
-    /// The live indicator. Idle is a no-op: [`StatusIndicator::border_spans`] returns no spans,
+    /// The live indicator. Idle is a no-op: `StatusIndicator::border_spans` returns no spans,
     /// which is pi's `statusWidth === 0` fall-through (`custom-editor.ts:43`).
     pub(crate) indicator: &'a crate::status_indicator::StatusIndicator,
     /// The live-keymap label for `app.interrupt`, as the band form takes it.

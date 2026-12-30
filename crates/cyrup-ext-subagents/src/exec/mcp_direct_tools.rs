@@ -982,10 +982,7 @@ fn is_server_cache_valid_with_age(
     let Some(cached_at) = entry.cached_at.filter(|ms| *ms != 0) else {
         return false;
     };
-    if max_age_ms > 0 && crate::time::now_epoch_millis().saturating_sub(cached_at) > max_age_ms {
-        return false;
-    }
-    true
+    max_age_ms <= 0 || crate::time::now_epoch_millis().saturating_sub(cached_at) <= max_age_ms
 }
 
 /// The config-identity **pre-image** for a server definition — the exact byte sequence
@@ -3728,11 +3725,19 @@ mod tests {
     /// it is the one variable a hermetic test can rely on.
     #[test]
     fn the_url_is_hashed_after_interpolation() {
-        let literal: ServerEntry =
-            serde_json::from_str(r#"{ "url": "https://x.example/${HOME}/mcp" }"#).expect("literal");
+        // Windows has no `HOME`, and always a `COMPUTERNAME`.
+        let name = if cfg!(windows) {
+            "COMPUTERNAME"
+        } else {
+            "HOME"
+        };
+        let literal: ServerEntry = serde_json::from_value(serde_json::json!({
+            "url": format!("https://x.example/${{{name}}}/mcp"),
+        }))
+        .expect("literal");
         let pre_image = server_identity_pre_image(&literal).expect("hashable");
-        assert!(!pre_image.contains("${HOME}"), "{pre_image}");
-        let home = std::env::var("HOME").unwrap_or_default();
+        assert!(!pre_image.contains(&format!("${{{name}}}")), "{pre_image}");
+        let home = std::env::var(name).unwrap_or_default();
         assert!(
             pre_image.contains(&format!("https://x.example/{home}/mcp")),
             "{pre_image}"

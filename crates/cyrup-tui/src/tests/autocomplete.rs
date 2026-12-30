@@ -303,7 +303,7 @@ fn enter_on_an_absolute_path_popup_does_not_submit() {
         .expect("Tab opens the absolute-path list on a non-slash line");
     assert_eq!(ac.context, crate::CompletionContext::Path);
     assert!(
-        ac.prefix.starts_with('/'),
+        cfg!(windows) || ac.prefix.starts_with('/'),
         "pi's `:806` string test would fire on this prefix: {:?}",
         ac.prefix
     );
@@ -751,12 +751,15 @@ fn an_unforced_slash_line_never_falls_through_to_paths() {
         compute_at_end("/export ./sr", false, cwd).is_none(),
         "`/export` owns no completer, so its slash branch answers nothing"
     );
-    let absolute = format!("{}/sr", cwd.display());
-    assert!(absolute.starts_with('/'));
-    assert!(
-        compute_at_end(&absolute, false, cwd).is_none(),
-        "an absolute path typed at line start is a slash line to pi, not a path: {absolute}"
-    );
+    // On Windows an absolute path begins with a drive, so it is no slash line.
+    if !cfg!(windows) {
+        let absolute = format!("{}/sr", cwd.display());
+        assert!(absolute.starts_with('/'));
+        assert!(
+            compute_at_end(&absolute, false, cwd).is_none(),
+            "an absolute path typed at line start is a slash line to pi, not a path: {absolute}"
+        );
+    }
     let plain = compute_at_end("./sr", false, cwd).expect("a bare path still completes");
     assert_eq!(plain.context, crate::CompletionContext::Path);
     // pi's forced request skips the slash branch entirely, so Tab still completes the path.
@@ -786,7 +789,9 @@ fn an_open_slash_popup_does_not_become_a_file_list() {
 
 /// pi's `handleTabCompletion` (`components/editor.ts:2263-2274` @v0.86.0): Tab on a first-line
 /// `/name` with no space is an UNFORCED slash request, so an absolute path typed at line start gets
-/// nothing — not a directory listing, and not a silently auto-applied lone match.
+/// nothing — not a directory listing, and not a silently auto-applied lone match. Not on Windows,
+/// where an absolute path begins with a drive.
+#[cfg(not(windows))]
 #[test]
 fn tab_on_a_slash_line_without_a_space_is_not_a_file_request() {
     let dir = tempfile::tempdir().unwrap();

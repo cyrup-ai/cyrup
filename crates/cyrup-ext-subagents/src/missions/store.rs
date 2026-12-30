@@ -2131,15 +2131,16 @@ mod tests {
             relative.mission_dir,
             normalize_lexically(&tmp.path().join("..").join("shared").join("missions"))
         );
+        let root = std::path::absolute("/var").unwrap();
         let absolute = resolve_mission_store_location(
             tmp.path(),
             Some(&MissionStoreConfig {
-                directory: Some("/var/missions/./here".to_string()),
+                directory: Some(root.join("missions/./here").display().to_string()),
                 ..Default::default()
             }),
             Some(Path::new("/agent")),
         );
-        assert_eq!(absolute.mission_dir, PathBuf::from("/var/missions/here"));
+        assert_eq!(absolute.mission_dir, root.join("missions").join("here"));
     }
 
     #[test]

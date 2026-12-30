@@ -1208,10 +1208,7 @@ pub fn is_server_cache_valid(
         // `<`, not `<=` — upstream's TTL branch is strict where the age branch below is not.
         return now_ms() - cached_at < effective;
     }
-    if max_age_ms > 0.0 && now_ms() - cached_at > max_age_ms {
-        return false;
-    }
-    true
+    !(max_age_ms > 0.0 && now_ms() - cached_at > max_age_ms)
 }
 
 /// The valid cache entry for `server_name`, or `None` — the exact guard every loop below opens with.

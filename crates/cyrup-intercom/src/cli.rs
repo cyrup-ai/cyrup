@@ -17,7 +17,7 @@
 //! (`v0.16.0 cli.ts:232-244`): the target is resolved through Herdr's saved machines and the
 //! message is carried over `ssh` to the remote host's `relay` subcommand. `relay` is that
 //! subcommand — the RECEIVING half (`cli.ts:181-230`): it reads one envelope from stdin, refuses
-//! anything [`parse_relay_envelope`] refuses, and delivers `[Unverified cross-machine origin]` plus
+//! anything `parse_relay_envelope` refuses, and delivers `[Unverified cross-machine origin]` plus
 //! the body to a LOCAL session with the SSH-asserted origin attached as `crossMachine` provenance.
 //! `relay` is deliberately absent from the usage text (`cli.test.ts`: `doesNotMatch(CLI_USAGE,
 //! /relay/)`): it is the protocol the sender's `ssh` speaks, not a command for people.

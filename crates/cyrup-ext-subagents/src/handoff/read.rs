@@ -278,7 +278,7 @@ pub async fn resolve_retained_worktree_cwd(
     if !root_meta.is_dir() {
         return Err(missing());
     }
-    let worktree_root = tokio::fs::canonicalize(&cleanup.path)
+    let worktree_root = cyrup_core::real_path::canonicalize_async(&cleanup.path)
         .await
         .map_err(|_| missing())?;
     let target_meta = tokio::fs::metadata(&required_cwd)
@@ -287,7 +287,7 @@ pub async fn resolve_retained_worktree_cwd(
     if !target_meta.is_dir() {
         return Err(missing());
     }
-    let resolved = tokio::fs::canonicalize(&required_cwd)
+    let resolved = cyrup_core::real_path::canonicalize_async(&required_cwd)
         .await
         .map_err(|_| missing())?;
     if repo_relative(&worktree_root, &resolved).is_none() {

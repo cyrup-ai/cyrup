@@ -1916,8 +1916,6 @@ mod tests {
         );
     }
 
-    // Only the `#[cfg(unix)]` socket tests below build the fixture sessions it makes.
-    #[cfg(unix)]
     fn test_session_info(id: &str) -> SessionInfo {
         SessionInfo {
             endpoint_epoch: None,

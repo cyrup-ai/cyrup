@@ -249,11 +249,17 @@ fn execute_shell(command: &str) -> Option<String> {
 /// The default-shell command (Pi `executeWithDefaultShell` = `execSync`, :186-196): `cmd /C` on
 /// Windows (via `%ComSpec%`), `sh -c` elsewhere.
 fn default_shell_command(command: &str) -> Command {
-    if cfg!(windows) {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
         let mut c = Command::new("cmd");
-        c.arg("/C").arg(command);
+        // Verbatim between the quotes that `/S` strips, as node passes it. `arg` would escape every
+        // `"` in the command as `\"`, which `cmd` does not understand.
+        c.raw_arg(format!("/D /S /C \"{command}\""));
         c
-    } else {
+    }
+    #[cfg(not(windows))]
+    {
         let mut c = Command::new("sh");
         c.arg("-c").arg(command);
         c

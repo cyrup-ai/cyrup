@@ -370,6 +370,14 @@ fn x7c_the_docs_guard_needs_the_separator() {
     }
 }
 
+/// `/x` as an absolute path with `/` separators, which on Windows has the current drive in front.
+fn absolute(path: &str) -> String {
+    std::path::absolute(path)
+        .unwrap()
+        .to_string_lossy()
+        .replace(std::path::MAIN_SEPARATOR, "/")
+}
+
 /// **X7d — a `resource` read that resolves OUTSIDE the cwd renders ONE leading slash.**
 ///
 /// `formatPathRelativeToCwdOrAbsolute` (`utils/paths.ts:119-122`) falls back to the absolute path
@@ -390,13 +398,22 @@ fn x7d_a_resource_read_outside_the_cwd_keeps_one_leading_slash() {
     // A plain absolute path outside the cwd.
     assert_eq!(
         header("/etc/cyrup/AGENTS.md"),
-        " read resource /etc/cyrup/AGENTS.md (ctrl+o to expand)"
+        format!(
+            " read resource {} (ctrl+o to expand)",
+            absolute("/etc/cyrup/AGENTS.md")
+        )
     );
 
     // A `file://` URL — resolved by `resolve_to_cwd`, so it too takes the fallback.
     assert_eq!(
-        header("file:///etc/cyrup/CLAUDE.md"),
-        " read resource /etc/cyrup/CLAUDE.md (ctrl+o to expand)"
+        header(&format!(
+            "file:///{}",
+            absolute("/etc/cyrup/CLAUDE.md").trim_start_matches('/')
+        )),
+        format!(
+            " read resource {} (ctrl+o to expand)",
+            absolute("/etc/cyrup/CLAUDE.md")
+        )
     );
 
     // A `~`-expanded path. The home dir is environment-dependent, so derive the expectation from
@@ -434,11 +451,11 @@ fn x7d_a_resource_read_outside_the_cwd_keeps_one_leading_slash() {
 /// The live blast radius is narrow, and that is exactly why this was easy to leave unfixed: the
 /// `resource` arm only fires when the BASENAME is in `COMPACT_RESOURCE_FILE_NAMES`
 /// (`AGENTS.override.md`, `AGENTS.md`, `AGENTS.MD`, `CLAUDE.md`, `CLAUDE.MD`), so equality with the
-/// cwd is only expressible when the cwd's own basename is one of those names. `/w/AGENTS.md` is also
+/// cwd is only expressible when the cwd's own basename is one of those names. `/work/AGENTS.md` is also
 /// outside `cyrup_config::asset_dir()`, so `docs_classification` cannot intercept first.
 #[test]
 fn x7e_a_resource_read_of_the_cwd_itself_renders_a_dot() {
-    let cwd = std::path::Path::new("/w/AGENTS.md");
+    let cwd = std::path::Path::new("/work/AGENTS.md");
     let opts = ImageOpts {
         cwd: Some(cwd),
         ..ImageOpts::default()
@@ -451,7 +468,7 @@ fn x7e_a_resource_read_of_the_cwd_itself_renders_a_dot() {
     // Both spellings that resolve ONTO the cwd: the relative `.` and the absolute path itself.
     assert_eq!(header("."), " read resource . (ctrl+o to expand)");
     assert_eq!(
-        header("/w/AGENTS.md"),
+        header("/work/AGENTS.md"),
         " read resource . (ctrl+o to expand)"
     );
 }

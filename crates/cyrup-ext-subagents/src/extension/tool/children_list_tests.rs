@@ -24,8 +24,10 @@ use crate::extension::SubagentExecutor;
 use crate::extension::executor::paths::{default_async_root_in, default_results_dir_in};
 use crate::extension::testsupport::{
     FixedSessionHost, arm_scoped_missions, bare_single_step, dispatch_tool, tool_text,
-    workflow_script_path, write_completing_child_binary, write_failing_child_binary,
+    workflow_script_path,
 };
+#[cfg(unix)]
+use crate::extension::testsupport::{write_completing_child_binary, write_failing_child_binary};
 use crate::spawn::chain_graph::RunnerStep;
 use std::path::Path;
 use std::sync::Arc;
@@ -132,6 +134,7 @@ async fn write_descriptor_with_the_production_writer(
 /// candidate source to the indexed fleet history → case A′ answers the empty sentence; drop
 /// `carry_step_settle_times` → the `endedAt` pin fails; collapse the cwd rung's ENOENT arm →
 /// case D prints `required cwd is missing`.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn children_list_lists_a_settled_workflow_child_with_the_real_predicate() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -422,6 +425,7 @@ async fn children_list_lists_a_settled_workflow_child_with_the_real_predicate() 
 /// not the workflow's `complete`.
 ///
 /// Gutted: read the workflow's `state` for the row → the row prints `complete`.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn children_list_prints_the_childs_own_state_under_a_completed_workflow() {
     let dir = tempfile::tempdir().expect("tempdir");

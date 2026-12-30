@@ -71,6 +71,11 @@ fn walkdir_wrapped(path: &str, errno: i32) -> std::io::Error {
     )
 }
 
+/// What this system says for `errno`; Windows has other words, and other meanings.
+fn os_text(errno: i32) -> String {
+    std::io::Error::from_raw_os_error(errno).to_string()
+}
+
 /// The regression itself: `WithPath { Io(<walkdir wrapper over EACCES>) }`.
 #[test]
 fn with_path_over_walkdir_wrapper_states_the_path_once() {
@@ -83,11 +88,14 @@ fn with_path_over_walkdir_wrapper_states_the_path_once() {
     // rather than assumed.
     assert_eq!(
         err.to_string(),
-        "/srv/locked: IO error for operation on /srv/locked: Permission denied (os error 13)"
+        format!(
+            "/srv/locked: IO error for operation on /srv/locked: {}",
+            os_text(13)
+        )
     );
 
     let msg = walk_error_message(&err);
-    assert_eq!(msg, "/srv/locked: Permission denied (os error 13)");
+    assert_eq!(msg, format!("/srv/locked: {}", os_text(13)));
     assert!(
         !msg.contains("IO error for operation on"),
         "walkdir's wording leaked through: {msg}"
@@ -109,7 +117,7 @@ fn with_path_over_plain_os_error_is_unchanged() {
 
     assert_eq!(
         walk_error_message(&err),
-        "/nope/does/not/exist: No such file or directory (os error 2)"
+        format!("/nope/does/not/exist: {}", os_text(2))
     );
     assert_eq!(walk_error_message(&err), err.to_string());
 }
@@ -120,7 +128,7 @@ fn bare_io_error_has_no_path_prefix() {
     let err = ignore::Error::Io(std::io::Error::from_raw_os_error(13));
     let msg = walk_error_message(&err);
 
-    assert_eq!(msg, "Permission denied (os error 13)");
+    assert_eq!(msg, os_text(13));
     assert!(!msg.starts_with(": "), "empty prefix: {msg}");
 }
 

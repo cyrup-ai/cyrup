@@ -422,7 +422,7 @@ pub fn validate_transcript_path(
             )),
         );
     }
-    let real_path = match std::fs::canonicalize(&resolved) {
+    let real_path = match cyrup_core::real_path::canonicalize(&resolved) {
         Ok(p) => p,
         Err(e) => {
             return (
@@ -434,7 +434,7 @@ pub fn validate_transcript_path(
     let real_roots: Vec<PathBuf> = trusted_roots
         .iter()
         .filter(|root| root.exists())
-        .filter_map(|root| std::fs::canonicalize(root).ok())
+        .filter_map(|root| cyrup_core::real_path::canonicalize(root).ok())
         .collect();
     if !real_roots
         .iter()

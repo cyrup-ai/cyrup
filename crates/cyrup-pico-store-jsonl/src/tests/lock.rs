@@ -44,12 +44,13 @@ fn a_released_lock_can_be_retaken() {
     StoreLock::acquire(dir.path()).expect("the lock after release");
 }
 
-/// A genuinely separate process, through `flock(1)`: while this process holds the store, a second one's
-/// non-blocking `flock` fails, and once it is released the same command succeeds.
+/// A genuinely separate process: while this process holds the store, a second one's non-blocking
+/// `flock` fails, and once it is released the same command succeeds.
 ///
-/// `flock(1)` rather than a child built from this test binary, because the thing under test is the
-/// kernel's lock and not this crate's code: a command that takes `LOCK_EX | LOCK_NB` on the same file
-/// is the most direct statement of *"another `cyrup` in this directory is refused"* available.
+/// A command rather than a child built from this test binary, because the thing under test is the
+/// kernel's lock and not this crate's code: one that takes `LOCK_EX | LOCK_NB` on the same file is
+/// the most direct statement of *"another `cyrup` in this directory is refused"* available. That is
+/// `flock(1)`, and Perl's `flock` on macOS, which has no such command.
 #[cfg(unix)]
 #[test]
 fn a_real_second_process_cannot_take_the_lock() {
@@ -57,30 +58,35 @@ fn a_real_second_process_cannot_take_the_lock() {
 
     let dir = fixture::dir();
     let lock_path = dir.path().join("store.lock");
+    let second_process_takes_it = || {
+        let mut command = if cfg!(target_os = "macos") {
+            let mut perl = Command::new("perl");
+            let script =
+                r#"open(my $f, "+<", $ARGV[0]) or die "open: $!"; exit(flock($f, 2 | 4) ? 0 : 1)"#;
+            perl.arg("-e").arg(script).arg(&lock_path);
+            perl
+        } else {
+            let mut flock = Command::new("flock");
+            flock.arg("-n").arg(&lock_path).arg("-c").arg("true");
+            flock
+        };
+        let status = command.status().expect("running the locking command");
+        match status.code() {
+            Some(0) => true,
+            Some(1) => false,
+            _ => panic!("the locking command itself failed: {status}"),
+        }
+    };
 
     let held = StoreLock::acquire(dir.path()).expect("the lock");
-    let refused = Command::new("flock")
-        .arg("-n")
-        .arg(&lock_path)
-        .arg("-c")
-        .arg("true")
-        .status()
-        .expect("running flock(1)");
     assert!(
-        !refused.success(),
+        !second_process_takes_it(),
         "a second process took a lock this process holds"
     );
 
     drop(held);
-    let allowed = Command::new("flock")
-        .arg("-n")
-        .arg(&lock_path)
-        .arg("-c")
-        .arg("true")
-        .status()
-        .expect("running flock(1)");
     assert!(
-        allowed.success(),
+        second_process_takes_it(),
         "the lock was not released when the guard dropped"
     );
 }

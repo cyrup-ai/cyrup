@@ -1,12 +1,12 @@
-//! The unix fd loop: `poll(2)` + `read(2)` on the terminal, framed by [`StdinBuffer`] and decoded
-//! by [`decode`] — the part of pi's `ProcessTerminal` that feeds `StdinBuffer`
+//! The unix fd loop: `poll(2)` + `read(2)` on the terminal, framed by `StdinBuffer` and decoded
+//! by `decode` — the part of pi's `ProcessTerminal` that feeds `StdinBuffer`
 //! (`terminal.ts:173-259` @v0.87.1), with crossterm's event source gone.
 //!
 //! - **Which fd.** Stdin if it is a terminal, else `/dev/tty` — crossterm's own choice
 //!   (`tty_fd`), so nothing changes for a user whose stdin is redirected.
-//! - **Reads keep their boundaries.** Each `read(2)` of up to 1 KiB is one [`StdinBuffer::push`],
+//! - **Reads keep their boundaries.** Each `read(2)` of up to 1 KiB is one `StdinBuffer::push`,
 //!   so the framer sees the same chunks pi's `data` events carry.
-//! - **Timeouts.** The poll never outlasts [`StdinBuffer::deadline`], so a held `ESC` becomes
+//! - **Timeouts.** The poll never outlasts `StdinBuffer::deadline`, so a held `ESC` becomes
 //!   the Escape key on time (pi's `setTimeout`, `stdin-buffer.ts:387-396`).
 //! - **Resize.** `SIGWINCH` wakes the poll through a socket a tokio signal task writes to, and
 //!   becomes [`Event::Resize`] with the size crossterm's `terminal::size` reports — what crossterm's

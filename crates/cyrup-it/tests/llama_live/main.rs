@@ -55,7 +55,7 @@
 //! free loopback port with `-t 1` and `--api-key`, and killed when the test ends, pass or fail; its
 //! children exit on their own when their stdin closes (`server-models.cpp:1834-1853` @b11436).
 //!
-//! This repo has no CI, so there is no nightly job to put this in: the run above is the documented
+//! There is no nightly job to put this in: the run above is the documented
 //! manual opt-in, and the ledger (EXT-100) records each run.
 
 #![allow(

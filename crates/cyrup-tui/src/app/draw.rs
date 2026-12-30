@@ -69,7 +69,7 @@ fn image_opts<'a>(
 /// With the built-in header disabled (`quietStartup`) the container holds just an empty `Text`
 /// (`:1067-1068`), which a custom header replaces: no spacers.
 ///
-/// The startup block's own framing blanks are part of the block ([`chrome::compact_hint_lines`]).
+/// The startup block's own framing blanks are part of the block (`chrome::compact_hint_lines`).
 fn document_header(state: &AppState, width: usize) -> Vec<Line<'static>> {
     let builtin = state.startup_header.is_shown();
     let lines: Vec<Line<'static>> = match state.extension_header.as_deref() {

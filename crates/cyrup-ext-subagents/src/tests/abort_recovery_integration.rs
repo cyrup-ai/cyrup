@@ -43,6 +43,7 @@ const TASK: &str = "Audit the crate and write the report";
 /// `compaction settlement not verified` (`abort-recovery.ts:114`).
 ///
 /// Every later launch emits an ordinary successful turn and exits 0.
+#[cfg(unix)]
 fn child(dir: &Path, with_compaction: bool) -> PathBuf {
     let script = dir.join("aborting-child.sh");
     let quote = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
@@ -119,6 +120,7 @@ fn child(dir: &Path, with_compaction: bool) -> PathBuf {
     script
 }
 
+#[cfg(unix)]
 async fn run(dir: &Path, with_compaction: bool) -> crate::exec::run_result::SingleResult {
     let agent = sample_agent_config("m1", &[]);
     let mut opts = base_opts(dir, &["m1"]);
@@ -153,6 +155,7 @@ fn tasks(dir: &Path) -> Vec<String> {
 ///
 /// The absence of assistant TEXT is load-bearing: prose would make the attempt a plain success at
 /// ladder time and the whole question would never be asked.
+#[cfg(unix)]
 fn structured_child(dir: &Path) -> PathBuf {
     let script = dir.join("structured-aborting-child.sh");
     let quote = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
@@ -203,6 +206,7 @@ fn structured_child(dir: &Path) -> PathBuf {
 ///
 /// The budget is enforced CHILD-side in this crate (it crosses as `CYRUP_SUBAGENT_TOOL_BUDGET`), so
 /// this fixture plays the child's part: it emits the blocked result the real runtime would.
+#[cfg(unix)]
 fn budget_blocked_child(dir: &Path, blocked_result: &str) -> PathBuf {
     let script = dir.join("budget-blocked-child.sh");
     let quote = |text: &str| format!("'{}'", text.replace('\'', r"'\''"));
@@ -267,6 +271,7 @@ fn launches(dir: &Path) -> usize {
 }
 
 /// The row's `Verify`, positive half.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_compaction_induced_abort_is_resumed_once_with_the_recovery_prompt_and_the_run_succeeds()
 {
@@ -324,6 +329,7 @@ async fn a_compaction_induced_abort_is_resumed_once_with_the_recovery_prompt_and
 /// The row's `Verify`, negative half: the SAME abort, with no compaction outstanding when the child
 /// settled, is not resumed at all — `afterCompactionSettlement` is the gate
 /// (`abort-recovery.ts:114`).
+#[cfg(unix)]
 #[tokio::test]
 async fn the_same_abort_without_the_compaction_evidence_settles_with_no_relaunch() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -361,6 +367,7 @@ async fn the_same_abort_without_the_compaction_evidence_settles_with_no_relaunch
 ///
 /// RED with the flag computed after the empty-output gate instead of before it: two launches, and no
 /// diagnostic.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_declared_schema_with_no_captured_value_refuses_the_resume_and_says_why() {
     let dir = tempfile::tempdir().expect("tempdir");
@@ -402,6 +409,7 @@ async fn a_declared_schema_with_no_captured_value_refuses_the_resume_and_says_wh
 ///
 /// RED without the recognizer in the drive loop: both cases resume, and the first one's diagnostic
 /// is absent.
+#[cfg(unix)]
 #[tokio::test]
 async fn a_child_its_own_tool_budget_stopped_is_not_resumed() {
     let budget = crate::exec::tool_budget::validate_tool_budget_config(

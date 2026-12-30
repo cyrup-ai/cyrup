@@ -1,0 +1,33 @@
+name: Install cargo-nextest
+description: Downloads the pinned cargo-nextest release and checks its hash.
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        VERSION: 0.9.144
+      run: |
+        case "$RUNNER_OS" in
+          Linux)
+            target=x86_64-unknown-linux-gnu
+            hash=8a4f726272b0a1c499bd87ca3978bfbb1a8c20bb08ccf075b9996e2081bd1e1e ;;
+          macOS)
+            target=universal-apple-darwin
+            hash=87472b2c3ee09154cadd34d168a5cdede478806810f095c3dc4dc499943da42e ;;
+          Windows)
+            target=x86_64-pc-windows-msvc
+            hash=b0d6a6569d4ef63a095c5a574a6856c17fb755b51a02a17e4651e738e9192831 ;;
+        esac
+        cd "$RUNNER_TEMP"
+        curl -sSfL --retry 3 -o nextest.tar.gz \
+          "https://github.com/nextest-rs/nextest/releases/download/cargo-nextest-$VERSION/cargo-nextest-$VERSION-$target.tar.gz"
+        if [ "$RUNNER_OS" = macOS ]; then
+          echo "$hash  nextest.tar.gz" | shasum -a 256 -c -
+        else
+          echo "$hash  nextest.tar.gz" | sha256sum -c -
+        fi
+        tar xzf nextest.tar.gz
+        mkdir -p "$HOME/.cargo/bin"
+        mv cargo-nextest* "$HOME/.cargo/bin/"
+        cargo nextest --version

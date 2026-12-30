@@ -19,6 +19,7 @@ use crate::spawn::chain_graph::{RunnerStep, SingleStepSpec};
 
 /// A child that waits for the first request in its steer inbox, keeps a copy, and answers; it
 /// answers `no checkpoint` if none arrives within ten seconds.
+#[cfg(unix)]
 fn child(dir: &Path) -> std::path::PathBuf {
     let script = dir.join("checkpoint-child.sh");
     let received = dir.join("received.json");
@@ -142,6 +143,7 @@ fn config(dir: &Path, run_id: &RunId, deadline_at_ms: u64) -> RunnerConfig {
 /// pi's "Verify": a run with `timeoutMs` and `checkpointBeforeDeadlineMs` receives the checkpoint
 /// steer about `checkpointBeforeDeadlineMs` before the timeout, so the child can hand off and
 /// finish instead of being killed.
+#[cfg(unix)]
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_running_child_receives_the_deadline_checkpoint_and_hands_off_before_the_kill() {
     let dir = tempfile::tempdir().expect("tempdir");

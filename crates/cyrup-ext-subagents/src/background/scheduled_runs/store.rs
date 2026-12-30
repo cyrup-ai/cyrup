@@ -311,7 +311,7 @@ impl ScheduleStore {
             }
             return Ok(());
         };
-        let project_path = match tokio::fs::canonicalize(project_cwd).await {
+        let project_path = match cyrup_core::real_path::canonicalize_async(project_cwd).await {
             Ok(path) => path,
             Err(error) if !create && error.kind() == io::ErrorKind::NotFound => return Ok(()),
             Err(error) => return Err(error.into()),
@@ -333,7 +333,7 @@ impl ScheduleStore {
             }
             existing = parent.to_path_buf();
         }
-        let existing_path = tokio::fs::canonicalize(&existing).await?;
+        let existing_path = cyrup_core::real_path::canonicalize_async(&existing).await?;
         if !crate::paths::path_within(&project_path, &existing_path) {
             return Err(refusal());
         }
@@ -341,7 +341,7 @@ impl ScheduleStore {
             return Ok(());
         }
         create_private_dir(&self.root).await?;
-        let created = tokio::fs::canonicalize(&self.root).await?;
+        let created = cyrup_core::real_path::canonicalize_async(&self.root).await?;
         if crate::paths::path_within(&project_path, &created) {
             Ok(())
         } else {
@@ -384,8 +384,8 @@ impl ScheduleStore {
             }
             Err(error) => return Err(error.into()),
         }
-        let root_path = tokio::fs::canonicalize(&self.root).await?;
-        let dir_path = tokio::fs::canonicalize(&dir).await?;
+        let root_path = cyrup_core::real_path::canonicalize_async(&self.root).await?;
+        let dir_path = cyrup_core::real_path::canonicalize_async(&dir).await?;
         if dir_path == root_path.join(id.as_str()) {
             Ok(dir)
         } else {
@@ -679,7 +679,9 @@ impl ScheduleStore {
 
         // pi `withFileLease` (`file-lease.ts:62-64`): `path.join(realpathSync.native(dirname),
         // basename)` — the lock and the timeout sentence both name the PHYSICAL file.
-        let history_file = tokio::fs::canonicalize(&dir).await?.join(HISTORY_FILE);
+        let history_file = cyrup_core::real_path::canonicalize_async(&dir)
+            .await?
+            .join(HISTORY_FILE);
         let _lock = match tokio::time::timeout(
             self.history_lease_wait,
             cyrup_config::lock::FileLock::acquire(&history_file, None),
@@ -887,6 +889,9 @@ impl ScheduleStore {
             }
         }
         drop(file);
+        // Nobody else can have put another file there while this one was open.
+        #[cfg(not(unix))]
+        let _ = tokio::fs::remove_file(&path).await;
         Err(error.into())
     }
 
@@ -1861,7 +1866,7 @@ mod tests {
             error.to_string(),
             format!(
                 "Timed out waiting for another process to finish updating {}.",
-                std::fs::canonicalize(&dir)
+                cyrup_core::real_path::canonicalize(&dir)
                     .expect("realpath")
                     .join(HISTORY_FILE)
                     .display()

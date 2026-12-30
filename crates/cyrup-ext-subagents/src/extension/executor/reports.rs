@@ -836,11 +836,18 @@ mod tests {
         let dir = tempfile::tempdir().expect("tempdir");
         let executor = SubagentExecutor::new();
 
+        // On Windows, on the current drive, and written with `/`.
+        let line = |path: &str| {
+            let path = std::path::absolute(path).unwrap().display().to_string();
+            let path = path.replace(std::path::MAIN_SEPARATOR, "/");
+            format!("- configured session dir: {path}")
+        };
+
         let report = executor
             .run_doctor(dir.path(), Some("/abs/custom-sessions"))
             .await;
         assert!(
-            report.contains("- configured session dir: /abs/custom-sessions"),
+            report.contains(&line("/abs/custom-sessions")),
             "an explicit per-call sessionDir must be rendered verbatim (resolved): {report}"
         );
 
@@ -858,7 +865,7 @@ mod tests {
         }
         let report_configured_default = executor.run_doctor(dir.path(), None).await;
         assert!(
-            report_configured_default.contains("- configured session dir: /abs/configured-default"),
+            report_configured_default.contains(&line("/abs/configured-default")),
             "the extension's own configured default_session_dir must be consulted when no \
              per-call override is present: {report_configured_default}"
         );

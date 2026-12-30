@@ -113,7 +113,7 @@ pub struct ModelInputLimits {
 /// (`core/cache-warmer.ts:38-47` @v1.0.4).
 ///
 /// `None` when the model publishes no lifetime for that tier, or when the request asked for
-/// [`CacheRetention::None`]. Prompt-cache warming treats `None` as "do not schedule anything".
+/// `CacheRetention::None`. Prompt-cache warming treats `None` as "do not schedule anything".
 ///
 /// **The retention ladder here defaults to `Short`, and that is deliberate.** It is
 /// [`crate::utils::provider_plumbing::resolve_cache_retention`], the ladder every wire adapter

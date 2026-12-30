@@ -333,7 +333,7 @@ static NEGOTIATED_SUPPORT: AtomicBool = AtomicBool::new(false);
 /// confirmation can re-send it (`:576-585`).
 static LAST: Mutex<Option<ProgramStatus>> = Mutex::new(None);
 
-/// Poison-tolerant access to [`LAST`], for the reason [`crate::terminal_progress::lock_progress_armed`]
+/// Poison-tolerant access to [`LAST`], for the reason `crate::terminal_progress::lock_progress_armed`
 /// gives for its own: a sibling that panicked has already reported its failure, and refusing the
 /// lock here would turn that into a second, misleading one.
 fn last() -> std::sync::MutexGuard<'static, Option<ProgramStatus>> {

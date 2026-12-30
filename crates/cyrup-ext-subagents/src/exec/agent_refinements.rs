@@ -546,6 +546,9 @@ mod tests {
                     .join("refinements")
                     .join("reviewer.md")
                     .display()
+                    .to_string()
+                    // The path is a quoted attribute.
+                    .replace('\\', "\\\\")
             )
         );
     }

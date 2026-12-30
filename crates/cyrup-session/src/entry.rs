@@ -165,7 +165,7 @@ pub enum KnownEntry {
     /// (`:439-465`), so it projects no message, costs 0 tokens in the compaction budget walk, and
     /// is FOLDED INTO the kept region by the cut-point back-scan.
     ///
-    /// Both of those behaviours arrive here through CATCH-ALLS — [`crate::context::push_as_raw`]'s
+    /// Both of those behaviours arrive here through CATCH-ALLS — `crate::context::push_as_raw`'s
     /// and [`crate::context::context_message_role`]'s `_ =>`, and
     /// `crate::compaction::cutpoint`'s `is_context_visible` test. Nothing will make a future
     /// reviewer notice if one of them grows an arm by accident, so the invisibility is pinned by

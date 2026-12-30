@@ -1152,6 +1152,8 @@ fn home_dir_is_the_process_home() {
         "--test-threads=1",
     ]);
     cmd.env("HOME", &home);
+    // The home directory on Windows.
+    cmd.env("USERPROFILE", &home);
     cmd.env(HOME_PROBE_ENV, TOKEN);
     // The probe passes an EMPTY env map, but `HF_*` in the real process environment must not reach
     // it by accident through the child's inherited environment either.

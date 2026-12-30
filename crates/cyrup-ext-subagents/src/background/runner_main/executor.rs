@@ -1922,6 +1922,7 @@ mod tests {
     }
 
     /// A child that answers with the session name it was handed in its env, then settles.
+    #[cfg(unix)]
     fn session_name_echo_child(dir: &std::path::Path) -> crate::spawn::SpawnCommand {
         use std::os::unix::fs::PermissionsExt as _;
         let script = dir.join("echo-session-name.sh");
@@ -1954,6 +1955,7 @@ mod tests {
     /// GUT the `child_env` insert in `build_step_run_options` and the runner's child sees the
     /// task derivation, not the label; GUT the `names_child_sessions` gate and the foreground child
     /// sees the label; GUT the `step_result.session_name` hop and the step result carries none.
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_runner_step_names_its_child_from_its_label_and_the_foreground_walk_does_not() {
         let dir = tempfile::tempdir().expect("real tempdir");
@@ -2033,6 +2035,7 @@ mod tests {
     /// GUT the spawn-time `hook.report` in `run_external_cli_process` and the first report is the
     /// close one (it has an end); GUT the `with_external_process_sink` wiring and no report
     /// arrives; GUT `external_log_dir: self.run_dir.clone()` and the logs land in the scratch dir.
+    #[cfg(unix)]
     #[tokio::test]
     async fn an_external_cli_step_publishes_its_process_live_and_logs_into_the_run_dir() {
         use std::os::unix::fs::PermissionsExt as _;
@@ -2113,6 +2116,7 @@ mod tests {
     /// - Native model resolution is skipped (`primaryModel = externalRunner ? undefined`), so an
     ///   enforced `inherit` scope with no parent model refuses the step with the CLAUDE CODE scope
     ///   check's text, not the native reserved-token refusal.
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_claude_code_step_takes_its_own_model_and_never_the_sessions_thinking_or_model() {
         let dir = tempfile::tempdir().expect("real tempdir");

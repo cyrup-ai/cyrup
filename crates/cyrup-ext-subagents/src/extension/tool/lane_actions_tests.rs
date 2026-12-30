@@ -91,8 +91,8 @@ fn fixture(child_status: &str) -> Fixture {
     let repo_dir = tempfile::tempdir().expect("repo tempdir");
     let base_dir = tempfile::tempdir().expect("base tempdir");
     make_real_git_repo(repo_dir.path());
-    let repo = std::fs::canonicalize(repo_dir.path()).expect("repo realpath");
-    let base = std::fs::canonicalize(base_dir.path()).expect("base realpath");
+    let repo = cyrup_core::real_path::canonicalize(repo_dir.path()).expect("repo realpath");
+    let base = cyrup_core::real_path::canonicalize(base_dir.path()).expect("base realpath");
 
     let worktree = base.join(format!("cyrup-worktree-{RUN_ID}-0"));
     git(
@@ -106,7 +106,7 @@ fn fixture(child_status: &str) -> Fixture {
             &worktree.to_string_lossy(),
         ],
     );
-    let worktree = std::fs::canonicalize(&worktree).expect("worktree realpath");
+    let worktree = cyrup_core::real_path::canonicalize(&worktree).expect("worktree realpath");
     let base_commit = git(&repo, &["rev-parse", "HEAD"]);
 
     let artifacts = crate::artifacts::project_artifacts_dir(&repo);
@@ -306,7 +306,10 @@ async fn lane_status_reads_the_manifest_through_the_tool() {
     );
     assert!(
         text.contains("worktree.cleanup")
-            && text.contains(&fixture.manifest.to_string_lossy().to_string()),
+            // In a JSON string, where the backslashes of a Windows path are doubled.
+            && text.contains(
+                &serde_json::to_string(&fixture.manifest.to_string_lossy()).unwrap()
+            ),
         "the render must hand back a plan command naming THIS manifest: {text}"
     );
 }

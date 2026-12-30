@@ -177,3 +177,80 @@ async fn exec_pre_cancelled_never_spawns() {
          process execution, matching Pi's pre-spawn `signal?.aborted` check"
     );
 }
+
+/// How the two tests below stop a command.
+#[derive(Clone, Copy)]
+enum Stop {
+    Cancel,
+    Drop,
+}
+
+/// Start a shell whose background part keeps starting new processes, stop it, and check that
+/// nothing goes on writing. On Windows such a shell can start a process just after `taskkill` has
+/// listed the tree.
+async fn nothing_goes_on_after(stop: Stop) {
+    let dir = tempfile::tempdir().unwrap();
+    let log = dir.path().join("log");
+    let written = || std::fs::metadata(&log).map_or(0, |m| m.len());
+    // Forward slashes, which `sh` on Windows takes as well.
+    let path = log.display().to_string().replace('\\', "/");
+    let spec = exec_spec(&format!(
+        "(while :; do sh -c 'echo x' >> '{path}'; done) & wait"
+    ));
+
+    let cancel = CancelToken::new();
+    let token = cancel.clone();
+    let mut call = tokio::spawn(async move {
+        LocalProc::new()
+            .exec(spec, token, None, &mut |_data: &[u8]| {})
+            .await
+    });
+    let started = std::time::Instant::now();
+    while written() < 6 {
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "fixture: the background part never wrote"
+        );
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+
+    match stop {
+        Stop::Cancel => {
+            cancel.cancel();
+            let status = tokio::time::timeout(Duration::from_secs(30), &mut call)
+                .await
+                .expect("a cancelled command returns")
+                .unwrap()
+                .unwrap();
+            assert_eq!(status, ExitStatus::Killed);
+        }
+        Stop::Drop => {
+            call.abort();
+            assert!(call.await.unwrap_err().is_cancelled());
+        }
+    }
+
+    // A write that had already begun may still land.
+    tokio::time::sleep(Duration::from_millis(200)).await;
+    let before = written();
+    tokio::time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(
+        written(),
+        before,
+        "a process that the shell started is still running"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_cancelled_shell_that_keeps_starting_processes_leaves_none_behind() {
+    for _ in 0..5 {
+        nothing_goes_on_after(Stop::Cancel).await;
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_dropped_shell_that_keeps_starting_processes_leaves_none_behind() {
+    for _ in 0..5 {
+        nothing_goes_on_after(Stop::Drop).await;
+    }
+}

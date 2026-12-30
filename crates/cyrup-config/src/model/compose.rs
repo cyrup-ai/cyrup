@@ -993,7 +993,7 @@ mod tests {
         let file: ModelFile = serde_json::from_str(&format!(
             r#"{{"providers":{{"mycorp":{{"baseUrl":"https://g.test/v1",
                  "apiKey":"!touch {}","models":[{{"id":"m"}}]}}}}}}"#,
-            marker.display()
+            marker.display().to_string().replace('\\', "/")
         ))
         .unwrap();
 

@@ -204,7 +204,7 @@ fn canonicalize_json(value: &serde_json::Value) -> serde_json::Value {
 /// a stable key, or every approval for it would be unfindable.
 #[must_use]
 pub fn canonical_project_root(cwd: &Path) -> PathBuf {
-    std::fs::canonicalize(cwd).unwrap_or_else(|_| resolve_lexical(cwd))
+    cyrup_core::real_path::canonicalize(cwd).unwrap_or_else(|_| resolve_lexical(cwd))
 }
 
 /// `resolve(cwd)` — lexical normalisation against the process cwd, with no filesystem access.
@@ -301,13 +301,13 @@ fn linked_worktree_repo_scope(dot_git: &Path) -> Option<String> {
     if pointer.is_empty() {
         return None;
     }
-    let admin_dir = std::fs::canonicalize(dot_git.parent()?.join(pointer)).ok()?;
+    let admin_dir = cyrup_core::real_path::canonicalize(dot_git.parent()?.join(pointer)).ok()?;
     // The BACK-LINK check. Git writes `<admin>/gitdir` pointing at the worktree's own `.git` file;
     // without this test any directory could ship a `.git` file aimed at another checkout's admin
     // entry and inherit that checkout's approvals.
     let back_link = std::fs::read_to_string(admin_dir.join("gitdir")).ok()?;
-    let back_target = std::fs::canonicalize(admin_dir.join(back_link.trim())).ok()?;
-    if back_target != std::fs::canonicalize(dot_git).ok()? {
+    let back_target = cyrup_core::real_path::canonicalize(admin_dir.join(back_link.trim())).ok()?;
+    if back_target != cyrup_core::real_path::canonicalize(dot_git).ok()? {
         return None;
     }
     // `<repo>/.git/worktrees/<name>` → `<repo>/.git`, then `<repo>`.
@@ -1255,7 +1255,7 @@ mod tests {
     #[test]
     fn worktrees_share_approvals_and_a_planted_pointer_does_not() {
         let dir = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let root = cyrup_core::real_path::canonicalize(dir.path()).unwrap();
 
         // A regular checkout at `<root>/repo` with a linked worktree at `<root>/wt`.
         let repo = root.join("repo");
@@ -1335,7 +1335,7 @@ mod tests {
     #[test]
     fn a_symlinked_git_pointer_is_not_a_linked_worktree() {
         let dir = tempfile::tempdir().unwrap();
-        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let root = cyrup_core::real_path::canonicalize(dir.path()).unwrap();
         let repo = root.join("repo");
         let admin = repo.join(".git").join("worktrees").join("wt");
         std::fs::create_dir_all(&admin).unwrap();

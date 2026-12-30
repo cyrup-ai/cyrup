@@ -1961,7 +1961,7 @@ pub enum GuestReentry {
 }
 
 /// Why one `events.route-model` dispatch did not produce a route. Every arm becomes a
-/// [`cyrup_provider::ModelRouteError`] in [`GuestModelRouter::route`], which upstream's contract
+/// [`cyrup_provider::ModelRouteError`] in `GuestModelRouter::route`, which upstream's contract
 /// turns into an error response for the request — *"If `route()` throws, or returns a virtual model
 /// or a model without credentials, the request ends with an error response"*
 /// (`docs/virtual-models.md` @v1.0.4).
@@ -4507,10 +4507,11 @@ mod tests {
     /// `ProcCaps::spawn`'s `block_in_place`-wrapped `npx_resolver::resolve_npx_binary`, which on a
     /// cold cache blocks up to `npx_resolver::FORCE_CACHE_TIMEOUT` (30s) — six times the ~5s WASM
     /// epoch budget — with no way for the guest to observe or interrupt it. Proven by arming a short
-    /// epoch budget, calling the REAL production `proc::Host::spawn` once, and observing
-    /// `take_dialog_extra_ticks()` return NONZERO (floor-1) forgiveness, which only happens when a
-    /// wait was actually recorded: `take_dialog_extra_ticks_is_zero_with_no_recorded_wait`
-    /// (`host/services.rs`) proves the converse — no recorded wait means exactly `0`. Before this
+    /// epoch budget, calling the REAL production `proc::Host::spawn` once, and observing that a wait
+    /// was recorded, without which `take_dialog_extra_ticks` is `0`:
+    /// `take_dialog_extra_ticks_is_zero_with_no_recorded_wait` (`host/services.rs`). The ticks
+    /// themselves are not asked for here, as a machine that pauses for 20 ms before the question
+    /// makes them `0`. Before this
     /// fix, `spawn` never called `note_dialog_wait` at all, so this assertion would have failed.
     #[tokio::test]
     async fn spawn_records_a_dialog_wait_for_epoch_forgiveness() {
@@ -4526,7 +4527,7 @@ mod tests {
             .expect("spawn succeeds");
 
         assert!(
-            guest.take_dialog_extra_ticks() > 0,
+            guest.has_recorded_dialog_wait(),
             "proc.spawn must record a dialog wait so the epoch trap forgives the call's real \
              wall-clock duration — without it, a slow npx/npm cold-cache resolution would trap the \
              instance the instant the guest resumes execution right after this call returns"
@@ -4551,7 +4552,7 @@ mod tests {
         UiHost::custom(&mut state, "{}".into()).await;
 
         assert!(
-            guest.take_dialog_extra_ticks() > 0,
+            guest.has_recorded_dialog_wait(),
             "ui.custom must record a dialog wait so the epoch trap forgives the call's real \
              wall-clock duration — without it, a slow custom-overlay answer would trap the instance \
              the instant the guest resumes execution right after this call returns"
@@ -4579,7 +4580,7 @@ mod tests {
             .expect("canned oauth prompt answers Ok");
 
         assert!(
-            guest.take_dialog_extra_ticks() > 0,
+            guest.has_recorded_dialog_wait(),
             "oauth.on-prompt must record a dialog wait so the epoch trap forgives the call's real \
              wall-clock duration — without it, a slow real OAuth prompt answer would trap the \
              instance the instant the guest resumes execution right after this call returns"
@@ -4601,7 +4602,7 @@ mod tests {
         let _ = OauthHost::on_select(&mut state, "pick an account".into(), "[]".into()).await;
 
         assert!(
-            guest.take_dialog_extra_ticks() > 0,
+            guest.has_recorded_dialog_wait(),
             "oauth.on-select must record a dialog wait so the epoch trap forgives the call's real \
              wall-clock duration — without it, a slow real OAuth selection answer would trap the \
              instance the instant the guest resumes execution right after this call returns"

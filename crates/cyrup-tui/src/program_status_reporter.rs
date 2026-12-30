@@ -15,7 +15,7 @@
 //!
 //! ## Why the write is deferred
 //!
-//! [`Self::take_pending`] exists for the reason [`crate::terminal_progress::TerminalProgress`]'s
+//! `Self::take_pending` exists for the reason [`crate::terminal_progress::TerminalProgress`]'s
 //! `pending` does: pi's reporter calls `terminal.setProgramStatus` synchronously from inside its
 //! event handler, while cyrup's session-event fold
 //! ([`crate::App::ingest_event_rendered_owned`]) is a pure state transition that the run loop turns

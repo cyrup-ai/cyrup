@@ -24,14 +24,14 @@
 //!
 //! # Two orderings in here are OBSERVABLE, not incidental
 //!
-//! **1. [`SUBAGENT_FEATURES`] is in upstream's declaration order.** `Object.keys(...)` follows it,
-//! and [`validate_disabled_features`]'s unknown-entry refusal interpolates that join — so the
+//! **1. `SUBAGENT_FEATURES` is in upstream's declaration order.** `Object.keys(...)` follows it,
+//! and `validate_disabled_features`'s unknown-entry refusal interpolates that join — so the
 //! sentence an operator reads lists the 15 names in pi's own order.
 //!
-//! **2. [`DisabledSurfaceMap`] is insertion-ordered because
-//! [`disabled_feature_use_error`] returns the FIRST disabled param it finds.** Upstream iterates a
+//! **2. `DisabledSurfaceMap` is insertion-ordered because
+//! `disabled_feature_use_error` returns the FIRST disabled param it finds.** Upstream iterates a
 //! JS `Map` in insertion order, which follows the `Set` iteration order of
-//! [`DisabledFeatureSurface::features`], which is **the operator's own config array order**, with
+//! `DisabledFeatureSurface::features`, which is **the operator's own config array order**, with
 //! the synthetic `schedules` appended last. A request carrying two disabled params therefore gets
 //! a refusal naming whichever group the operator listed first. A `HashMap` would destroy that and
 //! a `BTreeMap` would silently reorder it to alphabetical, so neither is usable here;
@@ -311,7 +311,7 @@ const SCHEDULE_SURFACE: SubagentFeatureEntry = SubagentFeatureEntry {
 impl SubagentFeature {
     /// The `config.disabledFeatures` wire name, or `None` for anything else — the crate's
     /// established `from_wire` shape (compare
-    /// [`crate::extension::tool::lane_actions`]'s `LaneAction::from_wire`).
+    /// `crate::extension::tool::lane_actions`'s `LaneAction::from_wire`).
     ///
     /// The literal `"schedules"` is deliberately NOT accepted here: it is not a
     /// [`SubagentFeature`] upstream either, and [`validate_disabled_features`] gives it its own

@@ -44,7 +44,7 @@ pub fn normalize_cwd(cwd: &str) -> String {
         return hit.clone();
     }
     let resolved = resolve_lexical(Path::new(cwd));
-    let normalized = std::fs::canonicalize(&resolved).map_or_else(
+    let normalized = cyrup_core::real_path::canonicalize(&resolved).map_or_else(
         |_| resolved.to_string_lossy().to_string(),
         |p| p.to_string_lossy().to_string(),
     );
@@ -169,13 +169,18 @@ mod tests {
         assert!(same_cwd(&target.to_string_lossy(), &link.to_string_lossy()));
     }
 
+    /// `/x` as an absolute path, which on Windows takes a drive: the current one, as node does.
+    fn on_this_drive(path: &str) -> PathBuf {
+        std::path::absolute(path).unwrap()
+    }
+
     /// `realpathSync` throwing falls back to the RESOLVED path (`v0.10.1 cwd.ts:22-24`) rather than
     /// propagating — a peer whose cwd was deleted must still be comparable, not an error.
     #[test]
     fn a_missing_directory_falls_back_to_the_resolved_path() {
         assert_eq!(
             normalize_cwd("/definitely/not/here/../here/"),
-            "/definitely/not/here"
+            on_this_drive("/definitely/not/here").to_string_lossy()
         );
         assert!(same_cwd("/definitely/not/here", "/definitely/not/here/"));
     }
@@ -186,15 +191,15 @@ mod tests {
     fn resolve_path_absolutizes_relative_segments_against_the_base() {
         assert_eq!(
             resolve_path(Path::new("/w/project"), "sub"),
-            PathBuf::from("/w/project/sub")
+            on_this_drive("/w/project/sub")
         );
         assert_eq!(
             resolve_path(Path::new("/w/project"), "../other"),
-            PathBuf::from("/w/other")
+            on_this_drive("/w/other")
         );
         assert_eq!(
             resolve_path(Path::new("/w/project"), "/abs"),
-            PathBuf::from("/abs")
+            on_this_drive("/abs")
         );
     }
 
@@ -204,7 +209,7 @@ mod tests {
         assert_eq!(expand_home_path_with("~", home), "/home/me");
         assert_eq!(
             expand_home_path_with("~/dev/project", home),
-            "/home/me/dev/project"
+            Path::new("/home/me").join("dev/project").to_string_lossy()
         );
         assert_eq!(expand_home_path_with("~other/x", home), "~other/x");
         assert_eq!(expand_home_path_with("./a/~/b", home), "./a/~/b");

@@ -193,7 +193,7 @@ fn path_executable(file_path: &Path) -> bool {
 
 /// `pathExecutableNames` (`lsp-diagnostics.ts:96-102`): on unix the bare name; on Windows the bare
 /// name plus every `PATHEXT` suffix in both cases.
-fn path_executable_names(name: &str) -> Vec<String> {
+pub(crate) fn path_executable_names(name: &str) -> Vec<String> {
     if !cfg!(windows) {
         return vec![name.to_string()];
     }
@@ -318,16 +318,7 @@ pub fn collect_target_files(
 /// encode-set does (space, `#`, `?`, `%`, control characters and non-ASCII).
 #[must_use]
 pub fn path_to_file_uri(path: &Path) -> String {
-    let mut out = String::from("file://");
-    for byte in path.to_string_lossy().as_bytes() {
-        match byte {
-            b'/' | b'-' | b'.' | b'_' | b'~' | b'!' | b'$' | b'&' | b'\'' | b'(' | b')' | b'*'
-            | b'+' | b',' | b';' | b'=' | b':' | b'@' => out.push(*byte as char),
-            b if b.is_ascii_alphanumeric() => out.push(*b as char),
-            b => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
+    cyrup_tools::path::path_to_file_url(path)
 }
 
 /// `diagnosticIdentity` (`lsp-diagnostics.ts:173-178`).
@@ -1296,6 +1287,11 @@ mod tests {
             "file:///a/b%20c.ts"
         );
         assert!(path_to_file_uri(Path::new("/a/é.ts")).starts_with("file:///a/%C3%A9"));
+        #[cfg(windows)]
+        assert_eq!(
+            path_to_file_uri(Path::new(r"C:\a\b.ts")),
+            "file:///C:/a/b.ts"
+        );
     }
 
     #[test]

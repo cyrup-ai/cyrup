@@ -611,6 +611,9 @@ fn materialize_tree(tree: &gix::Tree<'_>, dst: &std::path::Path) -> Result<(), R
 }
 
 /// Recursively copy a directory tree (used to materialize a local git repo into the store).
+///
+/// A file that is gone by the time it is copied is left out. The repository may be in use: `git`
+/// starts its maintenance in the background after a commit, and its `*.lock` files come and go.
 fn copy_tree(src: &std::path::Path, dst: &std::path::Path) -> Result<(), ResourceError> {
     std::fs::create_dir_all(dst)?;
     for entry in std::fs::read_dir(src)? {
@@ -620,7 +623,14 @@ fn copy_tree(src: &std::path::Path, dst: &std::path::Path) -> Result<(), Resourc
         if entry.file_type()?.is_dir() {
             copy_tree(&from, &to)?;
         } else {
-            std::fs::copy(&from, &to)?;
+            match std::fs::copy(&from, &to) {
+                Err(error)
+                    if error.kind() == std::io::ErrorKind::NotFound
+                        && from.symlink_metadata().is_err() => {}
+                copied => {
+                    copied?;
+                }
+            }
         }
     }
     Ok(())

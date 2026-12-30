@@ -3298,7 +3298,7 @@ impl ExtensionHost {
 
     /// The replaceable built-ins that were left out because another extension registered a name
     /// they registered (pi `omitReplacedExtensions`, `core/resource-loader.ts:116-153` @v1.0.1),
-    /// each with the extension that holds the name. [`OmittedExtension::warning`] is upstream's
+    /// each with the extension that holds the name. `OmittedExtension::warning` is upstream's
     /// warning for it.
     pub fn omitted_extensions(&self) -> Vec<crate::OmittedExtension> {
         self.registry.omitted_extensions().unwrap_or_default()

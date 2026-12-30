@@ -2812,7 +2812,7 @@ pub fn to_server_entries(
 ///    credential; there is nowhere to put it on a stdio server.
 /// 3. A URL still carrying an unresolved `${VAR}` is **exempt** — upstream's comment: *"A URL with
 ///    env references is checked once resolved, when it connects."* The connect-time re-check is
-///    [`crate::runtime::validate_provider_auth`], and it is not optional: without it an
+///    `crate::runtime::validate_provider_auth`, and it is not optional: without it an
 ///    `http://evil.example` hidden behind `${MCP_HOST}` would never be checked at all.
 /// 4. Otherwise [`provider_auth_url_error`].
 fn provider_auth_entry_error(entry: &ServerEntry) -> Option<String> {
@@ -4908,7 +4908,7 @@ pub fn build_unified_diff(before_text: &str, after_text: &str) -> String {
 ///
 /// Since MCP-589 it can fail, because [`read_raw_config_object`] can: an unparseable file has no
 /// "before" side to render, and the panel says so through
-/// [`crate::ui::SetupPanel`]'s `Preview unavailable:` arm rather than previewing a diff from `{}`.
+/// `crate::ui::SetupPanel`'s `Preview unavailable:` arm rather than previewing a diff from `{}`.
 ///
 /// # Errors
 ///
@@ -7274,6 +7274,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "{{{");
     }
 
+    #[cfg(unix)]
     #[test]
     fn a_dangling_symlink_reaches_the_read_instead_of_reporting_absent() {
         let fixture = Fixture::new();

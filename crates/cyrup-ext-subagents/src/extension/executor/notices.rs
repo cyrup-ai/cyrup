@@ -2151,9 +2151,10 @@ mod retained_children_goal_tests {
     #![allow(clippy::unwrap_used, clippy::expect_used, clippy::indexing_slicing)]
 
     use super::*;
+    #[cfg(unix)]
+    use crate::extension::testsupport::write_completing_child_binary;
     use crate::extension::testsupport::{
         FixedSessionIdHost, arm_scoped_missions, dispatch_tool, scoped_missions,
-        write_completing_child_binary,
     };
     use crate::extension::tool::SubagentTool;
 
@@ -2165,6 +2166,7 @@ mod retained_children_goal_tests {
     /// dispatch and read back off the workflow's `status.json`.
     ///
     /// Gutted: revert the call to `&[]` → the message lacks the `Resume retained child` prefix.
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_settled_workflow_child_wraps_the_goal_notice_as_a_retained_resume() {
         use crate::tui::notices::ControlNoticeSink;

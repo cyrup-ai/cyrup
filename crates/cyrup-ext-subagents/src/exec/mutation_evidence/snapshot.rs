@@ -233,8 +233,8 @@ mod tests {
             snapshot
                 .git_root
                 .as_deref()
-                .map(|p| p.canonicalize().unwrap()),
-            Some(dir.path().canonicalize().unwrap())
+                .map(|p| cyrup_core::real_path::canonicalize(p).unwrap()),
+            Some(cyrup_core::real_path::canonicalize(dir.path()).unwrap())
         );
 
         // No mutation → no evidence.

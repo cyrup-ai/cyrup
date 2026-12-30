@@ -802,11 +802,16 @@ mod tests {
     async fn pre_launch_trust_prompt_offers_pi_five_rows_and_session_only_writes_nothing() {
         let options = cyrup_config::trust::trust_options(Path::new("/work"), true);
         let labels: Vec<&str> = options.iter().map(|o| o.label.as_str()).collect();
+        // The root, which on Windows is the current drive's.
+        let parent = format!(
+            "Trust parent folder ({})",
+            std::path::absolute("/").unwrap().display()
+        );
         assert_eq!(
             labels,
             vec![
                 "Trust",
-                "Trust parent folder (/)",
+                parent.as_str(),
                 "Trust (this session only)",
                 "Do not trust",
                 "Do not trust (this session only)",

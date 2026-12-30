@@ -488,8 +488,8 @@ mod tests {
         let dir = repo();
         let baseline = capture_watchdog_diff_baseline(&dir.path().join("src")).unwrap();
         assert_eq!(
-            std::fs::canonicalize(&baseline.root).unwrap(),
-            std::fs::canonicalize(dir.path()).unwrap()
+            cyrup_core::real_path::canonicalize(&baseline.root).unwrap(),
+            cyrup_core::real_path::canonicalize(dir.path()).unwrap()
         );
         assert_eq!(baseline.reference.len(), 40);
     }

@@ -114,8 +114,10 @@ mod tests {
         ] {
             assert!(is_ignorable_listing_error(&errno(code)), "errno {code}");
         }
-        // EIO is a genuine fault and must propagate out of enumeration.
-        assert!(!is_ignorable_listing_error(&errno(libc::EIO)));
+        // A device fault is a genuine one and must propagate out of enumeration. Windows has codes of
+        // its own, where 5 means "access denied" and 1117 is the device fault.
+        let device_fault = if cfg!(windows) { 1117 } else { libc::EIO };
+        assert!(!is_ignorable_listing_error(&errno(device_fault)));
     }
 
     #[test]

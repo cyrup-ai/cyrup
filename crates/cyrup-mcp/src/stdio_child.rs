@@ -39,20 +39,19 @@ impl Drop for KillOnDrop {
         let Some(mut child) = self.0.take() else {
             return;
         };
-        match tokio::runtime::Handle::try_current() {
-            Ok(handle) => {
-                handle.spawn(async move {
-                    if let Err(error) = child.kill().await {
-                        tracing::warn!("Error killing child process: {error}");
-                    }
-                });
-            }
-            // rmcp's `tokio::spawn` panics here; without a runtime the child can still be signalled.
-            Err(_) => {
-                if let Err(error) = child.start_kill() {
-                    tracing::warn!("Error killing child process: {error}");
+        // [CYRUP-DELTA] The kill goes out here and only the wait is left to the task: a runtime that
+        // is shutting down drops the task before it runs, and on Windows then waits for the blocking
+        // read of the output of a child that nobody ended.
+        if let Err(error) = child.start_kill() {
+            tracing::warn!("Error killing child process: {error}");
+        }
+        // rmcp's `tokio::spawn` panics without a runtime; there is then nothing to wait on.
+        if let Ok(handle) = tokio::runtime::Handle::try_current() {
+            handle.spawn(async move {
+                if let Err(error) = child.wait().await {
+                    tracing::warn!("Error waiting for the killed child: {error}");
                 }
-            }
+            });
         }
     }
 }

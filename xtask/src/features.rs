@@ -8,8 +8,7 @@
 //! ungated `impl Backend::scroll_region_{up,down}` for exactly as long as nothing in the repo
 //! ever compiled it with that feature off — this matrix is what found it.
 //!
-//! There is no CI here (README "Build": *"There is no CI in this repository, so nothing runs these
-//! for you"*), so this is a command, not a workflow. It sits beside `cargo clippy` in the README's
+//! CI does not run this (README "Building and testing"), so it is a command, not a workflow. It sits beside `cargo clippy` in the README's
 //! Build block and is run the same way: by hand, before merging.
 //!
 //! It is also where the gated seam suite RUNS. `cyrup-it`'s `[[test]]` targets are

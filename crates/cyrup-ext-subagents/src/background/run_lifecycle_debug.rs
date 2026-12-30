@@ -461,6 +461,15 @@ mod tests {
         );
     }
 
+    /// The path of a file of `run-x`, as this system writes it.
+    fn in_run(file: &str) -> String {
+        Path::new("/async")
+            .join("run-x")
+            .join(file)
+            .display()
+            .to_string()
+    }
+
     /// The dump names the sidecar file (pi `:95`) and prints BOTH records (pi `:102-103`), and
     /// the disagreement between them is visible: an `observed` sidecar under a `pending` overlay
     /// is a proof that landed while the status write behind it did not.
@@ -474,8 +483,8 @@ mod tests {
         let text = render(&run, Some(&sidecar), run.process_terminal.as_ref());
 
         assert!(
-            text.lines()
-                .any(|line| line == "Process terminal file: /async/run-x/process-terminal.json"),
+            text.lines().any(|line| line
+                == format!("Process terminal file: {}", in_run("process-terminal.json"))),
             "{text}"
         );
         assert!(
@@ -530,9 +539,9 @@ mod tests {
             vec![
                 "Run lifecycle debug",
                 "Run: run-x",
-                "Dir: /async/run-x",
-                "Status file: /async/run-x/status.json",
-                "Process terminal file: /async/run-x/process-terminal.json",
+                &format!("Dir: {}", Path::new("/async").join("run-x").display()),
+                &format!("Status file: {}", in_run("status.json")),
+                &format!("Process terminal file: {}", in_run("process-terminal.json")),
                 "Session: sess-1",
                 "State: running",
                 "Mode: single",

@@ -754,6 +754,7 @@ mod tests {
 
     /// The prompt goes down stdin, the streams are logged and tailed, and the receipt carries the
     /// TRUE byte totals (`external-cli-runner.ts:363-364`, `:393-396`).
+    #[cfg(unix)]
     #[tokio::test]
     async fn the_prompt_reaches_stdin_and_both_streams_are_logged() {
         let dir = tempfile::tempdir().unwrap();
@@ -784,6 +785,7 @@ mod tests {
 
     /// A non-zero exit is diagnosed by the process's own stderr (`:405`), and a clean exit with no
     /// stderr gets the code sentence instead.
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_non_zero_exit_is_diagnosed_by_stderr_then_by_its_code() {
         let dir = tempfile::tempdir().unwrap();
@@ -809,6 +811,7 @@ mod tests {
     }
 
     /// The parser's terminal output is what the caller receives, not the raw stdout tail (`:408`).
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_jsonl_parser_terminal_output_replaces_the_raw_stdout_tail() {
         let dir = tempfile::tempdir().unwrap();
@@ -834,6 +837,7 @@ mod tests {
 
     /// A parser protocol failure is exit 1 with the parser's own message, whatever the process
     /// exited with (`:400`, `:409`).
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_parser_protocol_failure_fails_the_run_at_exit_one() {
         let dir = tempfile::tempdir().unwrap();
@@ -869,6 +873,7 @@ mod tests {
     ///
     /// The script emits one bad line and then sleeps for a minute with no deadline set, so the
     /// only thing that can end this run inside the assertion's wall clock is the teardown.
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_parser_protocol_violation_tears_the_process_down_at_the_violation() {
         let dir = tempfile::tempdir().unwrap();
@@ -1035,7 +1040,8 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let program = script(
             dir.path(),
-            "#!/bin/sh\nexec timeout 20 yes '{\"type\":\"system\"}'\n",
+            // No `timeout` around it, which macOS does not have: `yes` ends with its reader.
+            "#!/bin/sh\nexec yes '{\"type\":\"system\"}'\n",
         );
         let prepared = PromptDelivery::Stdin.prepare("x").unwrap();
         let stop = cyrup_core::CancelToken::new();
@@ -1145,6 +1151,7 @@ mod tests {
     /// A run past its deadline is torn down and reported as a TIMEOUT, and one whose stop token
     /// fires is reported as STOPPED — both at exit 1, with upstream's own messages (`:401-404`).
     /// The teardown targets the child's process GROUP, so a descendant it spawned dies with it.
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_deadline_and_a_stop_each_tear_down_the_process_tree() {
         let dir = tempfile::tempdir().unwrap();
@@ -1201,6 +1208,7 @@ mod tests {
 
     /// The stream log stops at its cap while the receipt still reports the TRUE total and flags the
     /// truncation (`:126-136`, `:393-396`).
+    #[cfg(unix)]
     #[tokio::test]
     async fn an_oversized_stream_is_logged_up_to_its_cap_and_flagged() {
         let dir = tempfile::tempdir().unwrap();

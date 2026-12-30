@@ -137,7 +137,7 @@ impl std::ops::Deref for BuiltPrompt {
 /// Captures the stable system-prompt inputs so the base prompt can be rebuilt when the active tool
 /// set changes (Pi `_baseSystemPromptOptions` + `_rebuildSystemPrompt`, agent-session.ts:2304).
 pub(crate) struct PromptRebuilder {
-    /// Everything the [`SystemPromptBuilder`] needs except the per-run tool fields, which are
+    /// Everything the `SystemPromptBuilder` needs except the per-run tool fields, which are
     /// re-derived from the active set on each rebuild.
     base: PromptInputs,
     /// The per-tool prompt contribution (snippet + guidelines) keyed by tool name — the SAME source
@@ -356,7 +356,7 @@ pub(crate) struct DynamicToolState {
     rebuilder: PromptRebuilder,
     /// Tools of the restored loadout that are not registered yet, such as tools of MCP servers that
     /// are still connecting (pi `_pendingToolNames`, `agent-session.ts:431` @v1.0.1). They are
-    /// activated when they register, and dropped when [`Self::set_active`] deactivates a tool or
+    /// activated when they register, and dropped when `Self::set_active` deactivates a tool or
     /// the next run starts ([`Self::clear_pending`]).
     pending: BTreeSet<String>,
     /// What the last restriction decided about the registrations it could not see yet.
