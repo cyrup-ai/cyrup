@@ -1257,8 +1257,12 @@ fn export_updates(name: String, uri: String) -> Vec<SessionUpdate> {
     ]
 }
 
-/// `file://<absolute path>` — upstream's `` `file://${resultPath}` ``, unencoded.
+/// `file://<absolute path>` — upstream's `` `file://${resultPath}` ``, unencoded. On Windows a path
+/// becomes `file:///C:/dir/file`.
 fn file_uri(path: &Path) -> String {
+    if cfg!(windows) {
+        return format!("file:///{}", path.display().to_string().replace('\\', "/"));
+    }
     format!("file://{}", path.display())
 }
 
@@ -2431,7 +2435,11 @@ mod tests {
         );
         assert_eq!(
             file_uri(path.as_path()),
-            "file:///tmp/project/cyrup-session-2026-09-05_abc123.html"
+            if cfg!(windows) {
+                "file:///C:/tmp/project/cyrup-session-2026-09-05_abc123.html"
+            } else {
+                "file:///tmp/project/cyrup-session-2026-09-05_abc123.html"
+            }
         );
         // A hostile id never reaches a path at all: the boundary rejects it.
         for hostile in ["../../etc/passwd", "/etc/passwd", "a/b", ".."] {
