@@ -24,5 +24,10 @@ tokio-stream = { workspace = true }
 tokio-util = { workspace = true }
 async-trait = { workspace = true }
 
+# Tells an ended process from a running one (`process_list.rs`): safe calls to `OpenProcess` and
+# `WaitForSingleObject`. Lock-neutral: `which` already brings this version.
+[target.'cfg(windows)'.dependencies]
+winsafe = { version = "0.0.19", default-features = false, features = ["kernel"] }
+
 [dev-dependencies]
 tokio = { workspace = true }
