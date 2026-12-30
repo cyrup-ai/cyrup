@@ -99,6 +99,20 @@
 
 #![forbid(unsafe_code)]
 
+/// A path that is absolute on the system the tests run on. Windows needs a drive for that.
+#[cfg(all(test, not(windows)))]
+macro_rules! abs {
+    ($path:literal) => {
+        $path
+    };
+}
+#[cfg(all(test, windows))]
+macro_rules! abs {
+    ($path:literal) => {
+        concat!("C:", $path)
+    };
+}
+
 pub mod commands;
 pub mod config_options;
 pub mod connection;
