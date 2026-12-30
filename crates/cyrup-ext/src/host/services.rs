@@ -98,7 +98,9 @@ pub const DENIED_MODEL_CALLS: &str =
 /// class [`GuestState::last_wait_touch`]'s doc describes. Not a Pi-derived value (Pi has no analogous
 /// host-side epoch budget at all): deliberately generous relative to `epoch::DEFAULT_TICK` (5ms) to
 /// absorb scheduler jitter without ever mistaking a real wait for a stale one.
-const STALE_WAIT_TOUCH_GAP: std::time::Duration = std::time::Duration::from_millis(20);
+/// 20 ms was not enough for that: a busy CI machine paused longer between the wait and the check,
+/// and a guest denied its ticks there is trapped. Small against the real budget of 5 s.
+const STALE_WAIT_TOUCH_GAP: std::time::Duration = std::time::Duration::from_millis(60);
 
 /// Result of a capability-scoped `exec.run` (mirrors the WIT `exec-result`; 1:1 with Pi `ExecResult`,
 /// exec.ts:23-28). `killed` is true when the host SIGTERM/SIGKILLed the process on a timeout/abort.
