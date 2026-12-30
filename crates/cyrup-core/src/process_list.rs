@@ -6,7 +6,7 @@
 
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
 
-/// Whether `pid` is in the list of running processes. `None` when the list cannot be read, which is
+/// Whether `pid` runs. `None` when the list cannot be read, which is
 /// the case when even this process is missing from it: that proves nothing about `pid`.
 #[must_use]
 pub fn is_running(pid: u32) -> Option<bool> {
@@ -18,10 +18,30 @@ pub fn is_running(pid: u32) -> Option<bool> {
         ProcessRefreshKind::nothing(),
     );
     match (system.process(asked), system.process(own)) {
-        (Some(_), _) => Some(true),
+        (Some(_), _) => Some(!has_ended(asked.as_u32())),
         (None, Some(_)) => Some(false),
         (None, None) => None,
     }
+}
+
+/// Whether a listed process has already ended. Windows keeps it in the list for as long as any
+/// program holds a handle to it: its parent, a virus scanner, or cyrup itself.
+#[cfg(windows)]
+fn has_ended(pid: u32) -> bool {
+    use winsafe::{HPROCESS, co, prelude::*};
+    match HPROCESS::OpenProcess(co::PROCESS::SYNCHRONIZE, false, pid) {
+        // A process is "signaled" once it has ended. Waiting for no time only looks.
+        Ok(process) => process.WaitForSingleObject(Some(0)) == Ok(co::WAIT::OBJECT_0),
+        // It left the list in the meantime. Any other error, such as a process of another user,
+        // says nothing, and the list decides.
+        Err(error) => error == co::ERROR::INVALID_PARAMETER,
+    }
+}
+
+/// A process that has ended and was waited for is not in the list.
+#[cfg(not(windows))]
+fn has_ended(_pid: u32) -> bool {
+    false
 }
 
 #[cfg(test)]
@@ -45,8 +65,8 @@ mod tests {
             .unwrap();
         let pid = child.id();
         child.wait().unwrap();
-        // The handle is closed first: Windows keeps an ended process while one is open.
-        drop(child);
+        // `child` still holds a handle here, which keeps the process in the list on Windows.
         assert_eq!(is_running(pid), Some(false));
+        drop(child);
     }
 }
