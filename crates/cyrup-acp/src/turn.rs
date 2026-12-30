@@ -47,11 +47,12 @@ use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use agent_client_protocol::schema::v1::{
-    ContentBlock, ContentChunk, Cost, Meta, PromptResponse, SessionId, SessionInfoUpdate,
-    SessionNotification, SessionUpdate, StopReason, TextContent, UsageUpdate,
+use agent_client_protocol::v1::schema::{
+    Cost, Meta, PromptResponse, SessionId, SessionInfoUpdate, SessionNotification, SessionUpdate,
+    StopReason, UsageUpdate,
 };
-use agent_client_protocol::{BoxFuture, Client, ConnectionTo, Responder};
+use agent_client_protocol::v1::{ConnectionTo, Responder};
+use agent_client_protocol::{BoxFuture, Client};
 use cyrup_core::EventStream;
 use cyrup_session_svc::{
     AgentSession, AgentSessionEvent, AgentSessionRuntime, CompactionReason, PromptAccepted,
@@ -64,6 +65,7 @@ use crate::error::AcpFailure;
 use crate::ids::AbsCwd;
 use crate::ledger::{FileSnapshot, ToolCallLedger};
 use crate::sessions::SessionManager;
+use crate::status::{ClientFeatures, CompactionPhase, Severity, Status};
 use crate::translate::{RunTermination, Translated, TurnSignal, snapshot_needed, translate};
 
 // ---------------------------------------------------------------------------------------------
@@ -453,7 +455,8 @@ pub const AUTO_COMPACTION_END_MESSAGE: &str =
 /// **[CYRUP-DELTA]** upstream publishes `_meta.piAcp`; putting another product's name in a cyrup
 /// user's transcript is product copy, not protocol, so the namespace is renamed. The *shape*
 /// (`queueDepth`, `running`) is upstream's and is kept so a client written against pi-acp needs one
-/// key renamed rather than a new reader.
+/// key renamed rather than a new reader. The severity of an extension's `notify` (`ACP-148`) is
+/// under it too, as `notify.level`.
 pub const META_NAMESPACE: &str = "cyrupAcp";
 
 /// Port of pi-acp v0.0.33 `session.ts`'s `formatAutoRetryMessage` @v0.0.33.
@@ -490,16 +493,6 @@ pub fn format_auto_retry_message(attempt: u32, max_attempts: u32, delay_ms: u64)
 #[must_use]
 pub fn queued_message_text(position: usize) -> String {
     format!("Queued message (position {position}).")
-}
-
-/// An `agent_message_chunk` carrying `text`. The only chunk constructor in this module.
-///
-/// `ContentChunk.message_id` is left `None`: the TS SDK had no such field and upstream emits none,
-/// so `ACP-127`'s parity note applies here too.
-fn text_chunk(text: impl Into<String>) -> SessionUpdate {
-    SessionUpdate::AgentMessageChunk(ContentChunk::new(ContentBlock::Text(TextContent::new(
-        text.into(),
-    ))))
 }
 
 /// The `session_info_update` whose only payload is cyrup's queue-depth `_meta` (`ACP-124`).
@@ -558,40 +551,81 @@ pub fn queue_meta_update(queue_depth: usize, running: bool) -> SessionUpdate {
 /// on the `session/prompt` this ladder was burning 14 seconds inside of. `final_error` is still
 /// not emitted here — it is the same provider text `format_auto_retry_message` deliberately
 /// withholds from the retry chunks, and it reaches the client once, in that error.
+///
+/// # A client that asked for notices or compaction updates gets those instead
+///
+/// See [`crate::status`]. For such a client an automatic compaction is one entity with an id, held
+/// in `compaction` from its start to its end, and the protocol requires an end: an aborted or a
+/// failed one says so, where the text above has to stay silent.
 #[must_use]
-pub fn status_updates(ev: &AgentSessionEvent) -> Vec<SessionUpdate> {
-    match ev {
+pub fn status_updates(
+    ev: &AgentSessionEvent,
+    features: ClientFeatures,
+    compaction: &mut Option<String>,
+) -> Vec<SessionUpdate> {
+    let status = match ev {
         AgentSessionEvent::AutoRetryStart {
             attempt,
             max_attempts,
             delay_ms,
             // Never emitted. See `format_auto_retry_message`.
             error_message: _,
-        } => vec![text_chunk(format_auto_retry_message(
-            *attempt,
-            *max_attempts,
-            *delay_ms,
-        ))],
+        } => Status::note(
+            Severity::Warning,
+            format_auto_retry_message(*attempt, *max_attempts, *delay_ms),
+        ),
         AgentSessionEvent::AutoRetryEnd { success: true, .. } => {
-            vec![text_chunk(RETRY_FINISHED_MESSAGE)]
+            Status::note(Severity::Info, RETRY_FINISHED_MESSAGE)
         }
         // An exhausted ladder. Nothing here — see the CYRUP-DELTA above. `final_error` is not
         // emitted for the same reason `AutoRetryStart`'s `error_message` is not: the provider's
         // sentence reaches the client exactly once, in `ACP-022`'s error response.
-        AgentSessionEvent::AutoRetryEnd { .. } => Vec::new(),
+        AgentSessionEvent::AutoRetryEnd { .. } => return Vec::new(),
         AgentSessionEvent::CompactionStart {
             reason: CompactionReason::Threshold | CompactionReason::Overflow,
-        } => vec![text_chunk(AUTO_COMPACTION_START_MESSAGE)],
+        } => {
+            let id = uuid::Uuid::now_v7().to_string();
+            *compaction = Some(id.clone());
+            Status::Compaction {
+                id,
+                phase: CompactionPhase::Started,
+                fallback: Some(AUTO_COMPACTION_START_MESSAGE),
+            }
+        }
         AgentSessionEvent::CompactionEnd {
             reason: CompactionReason::Threshold | CompactionReason::Overflow,
-            aborted: false,
-            error_message: None,
-            ..
-        } => vec![text_chunk(AUTO_COMPACTION_END_MESSAGE)],
-        // `Manual` on either arm, and an aborted/failed automatic compaction: nothing. Named
-        // rather than left to the catch-all so the decision is visible at the match.
+            result,
+            aborted,
+            error_message,
+            will_retry: _,
+        } => {
+            let id = compaction
+                .take()
+                .unwrap_or_else(|| uuid::Uuid::now_v7().to_string());
+            let (phase, fallback) = match (*aborted, error_message) {
+                (true, _) => (CompactionPhase::Cancelled, None),
+                (false, Some(error)) => {
+                    let error = error.clone();
+                    (CompactionPhase::Failed { error }, None)
+                }
+                (false, None) => {
+                    let summary = result.as_ref().map(|result| result.summary.clone());
+                    (
+                        CompactionPhase::Completed { summary },
+                        Some(AUTO_COMPACTION_END_MESSAGE),
+                    )
+                }
+            };
+            Status::Compaction {
+                id,
+                phase,
+                fallback,
+            }
+        }
+        // `Manual` on either arm: nothing, because `/compact` answers with the result itself.
+        // Named rather than left to the catch-all so the decision is visible at the match.
         AgentSessionEvent::CompactionStart { .. } | AgentSessionEvent::CompactionEnd { .. } => {
-            Vec::new()
+            return Vec::new();
         }
         // `ACP-124` option (b)'s richer payload: cyrup can see the steering/follow-up split, which
         // pi-acp's flat `queueDepth` cannot express. `running` is true because a queue update only
@@ -599,9 +633,10 @@ pub fn status_updates(ev: &AgentSessionEvent) -> Vec<SessionUpdate> {
         AgentSessionEvent::QueueUpdate {
             steering,
             follow_up,
-        } => vec![queue_meta_update(steering.len() + follow_up.len(), true)],
-        _ => Vec::new(),
-    }
+        } => return vec![queue_meta_update(steering.len() + follow_up.len(), true)],
+        _ => return Vec::new(),
+    };
+    status.to_update(features).into_iter().collect()
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -627,6 +662,18 @@ pub fn status_updates(ev: &AgentSessionEvent) -> Vec<SessionUpdate> {
 pub trait TurnSink: Send + 'static {
     /// Enqueue one update for `session_id`. Errors are swallowed (`ACP-122`).
     fn notify(&self, session_id: &SessionId, update: SessionUpdate);
+
+    /// What the peer asked for in `initialize`. Nothing, unless the implementor knows better.
+    fn features(&self) -> ClientFeatures {
+        ClientFeatures::default()
+    }
+
+    /// Enqueue `status` as whatever this peer can show, if anything.
+    fn tell(&self, session_id: &SessionId, status: &Status) {
+        if let Some(update) = status.to_update(self.features()) {
+            self.notify(session_id, update);
+        }
+    }
 }
 
 impl TurnSink for ConnectionTo<Client> {
@@ -1093,6 +1140,8 @@ pub struct TurnActor<R = Responder<PromptResponse>> {
     /// verdict is overwritten, and one that exhausts ends on the failing one. Reset by
     /// [`TurnActor::finish`], so a failure cannot leak from one turn into the next.
     termination: RunTermination,
+    /// The id of the automatic compaction that is under way. See [`status_updates`].
+    compaction: Option<String>,
 }
 
 /// The agent call for one submission, and the reply channel waiting on it.
@@ -1166,6 +1215,7 @@ impl<R: PromptReply> TurnActor<R> {
         sink: Box<dyn TurnSink>,
     ) -> (TurnHandle<R>, Self) {
         let (tx, rx) = mpsc::unbounded_channel();
+        let features = sink.features();
         (
             TurnHandle { tx },
             Self {
@@ -1175,13 +1225,14 @@ impl<R: PromptReply> TurnActor<R> {
                 turn: Turn::Idle,
                 // `ACP-130` — the ledger resolves every tool-call location against the session
                 // cwd, so it is constructed with it rather than reaching for a process-wide one.
-                ledger: ToolCallLedger::new(cwd),
+                ledger: ToolCallLedger::new(cwd).with_terminals(features.terminal_output),
                 rx,
                 events: None,
                 admitting: None,
                 waiting: VecDeque::new(),
                 cancel_pending: false,
                 termination: RunTermination::Completed,
+                compaction: None,
             },
         )
     }
@@ -1397,7 +1448,10 @@ impl<R: PromptReply> TurnActor<R> {
             }
             Ok(Admission::Folded { position }) => {
                 // Byte-exact, upstream's two updates in upstream's order.
-                self.emit(text_chunk(queued_message_text(position)));
+                self.sink.tell(
+                    &self.session_id,
+                    &Status::note(Severity::Info, queued_message_text(position)),
+                );
                 self.emit(queue_meta_update(position, true));
             }
             // The turn and the acceptance disagree — a `Queued` whose run settled between the
@@ -1446,7 +1500,7 @@ impl<R: PromptReply> TurnActor<R> {
     async fn on_event(&mut self, event: AgentSessionEvent) {
         // `ACP-142`/`ACP-143`/`ACP-124` — this module's own arms, emitted first so a status chunk
         // precedes anything the translator derives from the same event.
-        for update in status_updates(&event) {
+        for update in status_updates(&event, self.sink.features(), &mut self.compaction) {
             self.emit(update);
         }
 
@@ -1520,6 +1574,17 @@ impl<R: PromptReply> TurnActor<R> {
         // `ACP-137` — teardown at the end of the run, which upstream's `cleanupToolCall` only
         // performs per tool-end and therefore leaks for a tool that never ends.
         self.ledger.clear();
+        // The run is gone, so nobody else will say how its compaction ended.
+        if let Some(id) = self.compaction.take() {
+            self.sink.tell(
+                &self.session_id,
+                &Status::Compaction {
+                    id,
+                    phase: CompactionPhase::Cancelled,
+                    fallback: None,
+                },
+            );
+        }
 
         let Some(action) = self.turn.settle(outcome) else {
             // A second settle is a no-op, not a double-respond and not a panic (ADR-0028 §7).
@@ -1545,8 +1610,14 @@ impl<R: PromptReply> TurnActor<R> {
 )]
 mod tests {
     use super::*;
+    use agent_client_protocol::v1::schema::ContentBlock;
     use cyrup_session_svc::InputSource;
     use std::sync::Mutex;
+
+    /// [`status_updates`] for a client that advertised nothing.
+    fn plain_updates(ev: &AgentSessionEvent) -> Vec<SessionUpdate> {
+        status_updates(ev, ClientFeatures::default(), &mut None)
+    }
 
     // -----------------------------------------------------------------------------------------
     // Test doubles
@@ -2107,7 +2178,7 @@ mod tests {
     /// ACP-142 — the emitted chunk carries the sentence and NOTHING of the provider's error text.
     #[test]
     fn no_retry_chunk_leaks_the_error_message() {
-        let updates = status_updates(&AgentSessionEvent::AutoRetryStart {
+        let updates = plain_updates(&AgentSessionEvent::AutoRetryStart {
             attempt: 1,
             max_attempts: 4,
             delay_ms: 1500,
@@ -2122,7 +2193,7 @@ mod tests {
         );
 
         // A ladder that RECOVERED says so, and still says nothing about the attempt that failed.
-        let ended = status_updates(&AgentSessionEvent::AutoRetryEnd {
+        let ended = plain_updates(&AgentSessionEvent::AutoRetryEnd {
             success: true,
             attempt: 4,
             final_error: None,
@@ -2134,7 +2205,7 @@ mod tests {
         // that the run resumed, and on this path nothing resumed — the failure reaches the client
         // as `ACP-022`'s error response on the `session/prompt` instead, once, and `final_error`
         // is not leaked here any more than `error_message` is above.
-        let exhausted = status_updates(&AgentSessionEvent::AutoRetryEnd {
+        let exhausted = plain_updates(&AgentSessionEvent::AutoRetryEnd {
             success: false,
             attempt: 4,
             final_error: Some("still failing".into()),
@@ -2149,7 +2220,7 @@ mod tests {
     #[test]
     fn the_compaction_strings_are_byte_exact_and_the_success_string_is_gated() {
         let text = |ev: &AgentSessionEvent| -> Vec<String> {
-            status_updates(ev)
+            plain_updates(ev)
                 .iter()
                 .filter_map(|u| match u {
                     SessionUpdate::AgentMessageChunk(chunk) => match &chunk.content {
@@ -2200,6 +2271,70 @@ mod tests {
         assert!(end(false, None, CompactionReason::Manual).is_empty());
     }
 
+    /// A client with the capabilities gets one entity per automatic compaction, whichever way it
+    /// ends, and never the text.
+    #[test]
+    fn an_automatic_compaction_is_one_entity_with_an_end() {
+        let features = ClientFeatures {
+            notices: true,
+            compaction: true,
+            config_options: false,
+            terminal_output: false,
+        };
+        let mut open = None;
+        let mut wire = |ev: &AgentSessionEvent| {
+            serde_json::to_value(status_updates(ev, features, &mut open)).expect("serialises")
+        };
+        let end = |aborted: bool, error: Option<&str>, summary: Option<&str>| {
+            AgentSessionEvent::CompactionEnd {
+                reason: CompactionReason::Overflow,
+                result: summary.map(|summary| cyrup_session_svc::CompactionResult {
+                    summary: summary.into(),
+                    first_kept_entry_id: String::new(),
+                    tokens_before: 1,
+                    estimated_tokens_after: None,
+                    usage: None,
+                    details: None,
+                }),
+                aborted,
+                will_retry: false,
+                error_message: error.map(str::to_owned),
+            }
+        };
+        let mut ids = Vec::new();
+        for (end, status) in [
+            (end(false, None, Some("The story so far")), "completed"),
+            (end(true, None, None), "cancelled"),
+            (end(false, Some("too long"), None), "failed"),
+        ] {
+            let started = wire(&AgentSessionEvent::CompactionStart {
+                reason: CompactionReason::Overflow,
+            });
+            assert_eq!(started[0]["sessionUpdate"], "compaction_update");
+            assert_eq!(started[0]["status"], "in_progress");
+            let ended = wire(&end);
+            assert_eq!(ended.as_array().map(Vec::len), Some(1), "{ended}");
+            assert_eq!(ended[0]["status"], status);
+            assert_eq!(ended[0]["compactionId"], started[0]["compactionId"]);
+            if status == "completed" {
+                assert_eq!(ended[0]["summary"][0]["text"], "The story so far");
+            }
+            if status == "failed" {
+                assert_eq!(ended[0]["error"], "too long");
+            }
+            ids.push(ended[0]["compactionId"].to_string());
+        }
+        ids.dedup();
+        assert_eq!(ids.len(), 3, "an id is never used twice: {ids:?}");
+        assert_eq!(
+            wire(&AgentSessionEvent::CompactionStart {
+                reason: CompactionReason::Manual
+            }),
+            serde_json::json!([]),
+            "`/compact` answers for itself"
+        );
+    }
+
     /// ACP-142 / ACP-143 / ACP-124 — exactly one producer for these arms. If this fails because
     /// `translate` grew the same arms, delete them THERE: the turn's own progress is this module's
     /// business (`ACP-121`), and two producers means the client sees each chunk twice.
@@ -2240,7 +2375,7 @@ mod tests {
                 "translate must not also emit this arm: {event:?}"
             );
             assert!(
-                !status_updates(event).is_empty(),
+                !plain_updates(event).is_empty(),
                 "…and this module must: {event:?}"
             );
         }
@@ -3249,6 +3384,7 @@ mod tests {
         ledger.announce(crate::ledger::Announce {
             id: "w1".into(),
             class: crate::ledger::ToolClass::Mutation,
+            name: "write".into(),
             title: "write".into(),
             status: crate::ledger::ToolStatus::InProgress,
             locations: Vec::new(),

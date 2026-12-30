@@ -60,7 +60,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use agent_client_protocol::schema::v1::{
+use agent_client_protocol::v1::schema::{
     AvailableCommand, AvailableCommandInput, AvailableCommandsUpdate, ContentBlock, ContentChunk,
     EmbeddedResourceResource, ResourceLink, SessionUpdate, StopReason, TextContent,
     UnstructuredCommandInput,
@@ -194,7 +194,7 @@ pub fn prompt_to_user_input(blocks: &[ContentBlock]) -> (String, Vec<Content>) {
                     ));
                 }
                 // Upstream's `else` branch: the bare uri line. Unreachable for the two variants
-                // 1.7.0 declares, and written because `EmbeddedResourceResource` is
+                // 1.26.1 declares, and written because `EmbeddedResourceResource` is
                 // `#[non_exhaustive]` and a third variant must degrade the way upstream degraded
                 // rather than vanish from the model's context.
                 _ => {
@@ -1531,7 +1531,7 @@ pub fn available_commands_update(session: &AgentSession) -> SessionUpdate {
 )]
 mod tests {
     use super::*;
-    use agent_client_protocol::schema::v1::{
+    use agent_client_protocol::v1::schema::{
         AudioContent, BlobResourceContents, EmbeddedResource, ImageContent, TextResourceContents,
     };
 

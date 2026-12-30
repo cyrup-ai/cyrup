@@ -28,6 +28,7 @@ mod context_usage_branch;
 mod control_ops;
 mod ctx_state_and_abort;
 mod custom_tool_render;
+mod default_pattern_restore;
 mod default_tools_activation;
 mod delete_session_file_trash;
 mod dispose_invalidates;

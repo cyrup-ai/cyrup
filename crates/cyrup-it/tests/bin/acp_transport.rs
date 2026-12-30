@@ -16,7 +16,7 @@
     clippy::indexing_slicing
 )]
 
-use std::io::Write;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::process::Stdio;
 
 use tempfile::TempDir;
@@ -51,6 +51,9 @@ impl Run {
 
 /// Spawn `cyrup` with `args`, feed `stdin_frames` (newline-delimited), close stdin, and collect.
 ///
+/// With more than one frame, the first is `initialize`, and the others wait for its answer: the
+/// protocol says so, and the SDK refuses a request that comes sooner.
+///
 /// The child is hermetic (`env_clear` + allowlist via `support::env::hermetic`): credential-less
 /// is the SUBJECT here (`ACP-021`), so no ambient key, `CYRUP_HOME` redirect, proxy or built-in
 /// opt-in may leak in — an ambient `CYRUP_INTERCOM=1` alone satisfies `is_installed()` and
@@ -71,18 +74,26 @@ fn run(args: &[&str], stdin_frames: &[&str]) -> (Run, TempDir) {
         .stderr(Stdio::piped());
 
     let mut child = cmd.spawn().expect("spawn cyrup --acp");
+    let mut reader = BufReader::new(child.stdout.take().expect("piped stdout"));
+    let mut stdout = String::new();
     {
         let mut stdin = child.stdin.take().expect("piped stdin");
-        for frame in stdin_frames {
+        for (index, frame) in stdin_frames.iter().enumerate() {
             writeln!(stdin, "{frame}").expect("write frame");
+            if index == 0 && stdin_frames.len() > 1 {
+                reader
+                    .read_line(&mut stdout)
+                    .expect("the answer to initialize");
+            }
         }
         // Dropping `stdin` closes the pipe — this IS `ACP-005`'s stdin-EOF path.
     }
+    reader.read_to_string(&mut stdout).expect("read stdout");
     let out = child.wait_with_output().expect("wait for cyrup");
     (
         Run {
             code: out.status.code().unwrap_or(-1),
-            stdout: String::from_utf8_lossy(&out.stdout).into_owned(),
+            stdout,
             stderr: String::from_utf8_lossy(&out.stderr).into_owned(),
         },
         tmp,

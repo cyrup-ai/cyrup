@@ -13,7 +13,7 @@ workspace = true
 
 [dependencies]
 # --- the wire ----------------------------------------------------------------------------------
-# Default features, no `unstable_*`. The rationale — including the `serde_json/preserve_order`
+# Only the `stdio` feature, no `unstable_*`. The rationale — including the `serde_json/preserve_order`
 # ruling (ACP-Q1) — is on the `[workspace.dependencies]` line; it is not repeated here so there is
 # exactly one place to read it.
 agent-client-protocol = { workspace = true }
@@ -51,6 +51,8 @@ futures = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tracing = "0.1.44"
+# The id of a compaction, which must not repeat in a session across restarts.
+uuid = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

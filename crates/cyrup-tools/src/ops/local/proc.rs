@@ -22,6 +22,7 @@ use super::guard::KillTreeOnDrop;
 use super::signal::{kill_pid, send_sigkill_tree, terminate_pid};
 use crate::error;
 use crate::ops::{ArgvOutput, ArgvSpec, ExecSpec, ExitStatus, ProcOps, ShellConfig, Transport};
+use cyrup_core::child_exit::child_exit;
 use cyrup_core::{CancelToken, ToolError};
 use std::time::Duration;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -257,7 +258,7 @@ impl ProcOps for LocalProc {
                         }
                     }
                 }
-                s = child.wait(), if exit_status.is_none() => {
+                s = child_exit(child.wait()), if exit_status.is_none() => {
                     let mapped = match s {
                         Ok(st) => exit_from(st),
                         Err(_) => ExitStatus::Exited(-1),
@@ -410,7 +411,7 @@ impl ProcOps for LocalProc {
                         }
                     }
                 }
-                s = child.wait(), if exit_status.is_none() => {
+                s = child_exit(child.wait()), if exit_status.is_none() => {
                     let mapped = match s {
                         Ok(st) => exit_from(st),
                         Err(_) => ExitStatus::Exited(-1),

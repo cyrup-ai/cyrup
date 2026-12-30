@@ -150,7 +150,7 @@ pub async fn run_verify_command_with_cancel(
     // aborted. Polling the exit first reproduces that ordering.
     let waited = tokio::select! {
         biased;
-        result = child.wait() => Some(result),
+        result = cyrup_core::child_exit::child_exit(child.wait()) => Some(result),
         () = tokio::time::sleep_until(deadline) => None,
         // SUBA-028 / pi's `options.signal` listener (`acceptance.ts:1180-1181`) — the same
         // `abortVerification` the timeout arm above fires, hence the same `None`.

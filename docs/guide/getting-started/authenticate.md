@@ -53,6 +53,10 @@ a subscription, and `radius`'s is not a subscription either. `meta`, `github-cop
 site. `openai-codex` is **OAuth only** — it has no API key at all, so it is the one provider you
 cannot reach with an environment variable.
 
+With a prepaid balance, OpenRouter refuses a request whose longest allowed answer costs more than you
+have left. When it says how much the balance covers, cyrup asks again once with an answer limit that
+fits. Below about 1,000 tokens it shows you the refusal instead.
+
 ## Where credentials are stored
 
 Saved credentials go in `~/.cyrup/agent/auth.json`, mode `0600`, one entry per provider.

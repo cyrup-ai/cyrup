@@ -675,6 +675,8 @@ async fn run() -> anyhow::Result<i32> {
             Some(cyrup_config::login::runtime_credentials(auth_store.clone())),
         )?;
         config.model_pattern = Some(launch_pattern);
+        // A default, not a choice: a session reopened later keeps its own model (`ACP-306`).
+        config.model_pattern_is_default = true;
     }
 
     // `--api-key` installs a RUNTIME credential on the same credential store the session's model
