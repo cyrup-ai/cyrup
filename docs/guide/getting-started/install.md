@@ -1,9 +1,25 @@
 # Install
 
-cyrup builds from source with cargo. This page gets you a working binary, and explains what
+You can download cyrup or build it from source with cargo. This page gets you a working binary, and explains what
 installation touches and what it leaves alone.
 
-## Prerequisites
+## Download
+
+Releases with programs attached are on the
+[releases page](https://github.com/cyrup-ai/cyrup/releases), for macOS, Linux (glibc 2.39 or newer,
+such as Ubuntu 24.04) and Windows. Download the archive for your system and `SHA256SUMS`, and check
+the archive before you unpack it:
+
+```sh
+sha256sum --check --ignore-missing SHA256SUMS      # Linux
+shasum -a 256 --check --ignore-missing SHA256SUMS  # macOS
+```
+
+On Windows, compare the output of `Get-FileHash <archive>` with the line in `SHA256SUMS`. Then put
+`cyrup` in a folder that is on your `PATH`. If a release has no program for your system, build it as
+below.
+
+## Prerequisites for a build
 
 A stable Rust toolchain, 1.96 or newer. If you do not have one, install
 [rustup](https://rustup.rs) and then:
@@ -16,7 +32,7 @@ That is the whole list. cyrup is a single static binary — no Node, no Python, 
 alongside it. You do not need the `wasm32-wasip2` target either; that is only for authoring your
 own WASM extensions.
 
-## Install
+## Build and install
 
 ```sh
 cargo install --git https://github.com/cyrup-ai/cyrup cyrup

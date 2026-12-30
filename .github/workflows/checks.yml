@@ -54,6 +54,9 @@ jobs:
           - { name: macOS, os: macos-15 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 120
+    env:
+      # A runner has no terminal. With this, `tput` still answers when cyrup asks for its size.
+      TERM: xterm-256color
     defaults:
       run:
         shell: bash
