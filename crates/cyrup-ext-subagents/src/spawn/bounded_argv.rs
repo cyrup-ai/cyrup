@@ -213,7 +213,7 @@ pub async fn run_bounded_argv<S: AsRef<OsStr>>(
                     stop = Some(Stop::Overflow);
                 }
             }
-            status = child.wait(), if exit.is_none() => {
+            status = cyrup_core::child_exit::child_exit(child.wait()), if exit.is_none() => {
                 exit = Some(status);
             }
             () = async {
