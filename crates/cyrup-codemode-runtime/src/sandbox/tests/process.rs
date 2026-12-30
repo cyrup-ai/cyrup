@@ -521,7 +521,11 @@ async fn a_program_that_cannot_start_is_a_failed_script() {
     // reinstall while the session was open: the message names the program and says to restart.
     assert_eq!(
         message,
-        "Failed to start the sandbox process: No such file or directory (os error 2): /nonexistent/cyrup-sandbox does not exist. If cyrup was upgraded or reinstalled while this session was open, restart cyrup."
+        format!(
+            "Failed to start the sandbox process: {}: /nonexistent/cyrup-sandbox does not exist. If cyrup was upgraded or reinstalled while this session was open, restart cyrup.",
+            // Windows says that the directory is missing.
+            std::io::Error::from_raw_os_error(if cfg!(windows) { 3 } else { 2 })
+        )
     );
     assert_eq!(sandbox.live(), 0);
 }

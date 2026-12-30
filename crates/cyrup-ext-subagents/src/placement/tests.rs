@@ -869,11 +869,14 @@ fn the_native_launch_serializes_for_the_machine_or_refuses() {
     );
     let dir = tempfile::tempdir().unwrap();
     let local = dir.path().display().to_string();
-    assert!(
-        serialize_placed_launch(&child_spec(&[], &[("SOME_DIR", &local)]), ctx.clone())
-            .unwrap_err()
-            .contains("cannot transfer the local path in child contract 'SOME_DIR'")
-    );
+    // A Windows host launches nothing on another machine, so it recognizes no path of its own.
+    if !cfg!(windows) {
+        assert!(
+            serialize_placed_launch(&child_spec(&[], &[("SOME_DIR", &local)]), ctx.clone())
+                .unwrap_err()
+                .contains("cannot transfer the local path in child contract 'SOME_DIR'")
+        );
+    }
 
     let prompt = dir.path().join("prompt.md");
     std::fs::write(&prompt, "persona").unwrap();

@@ -306,7 +306,10 @@ async fn lane_status_reads_the_manifest_through_the_tool() {
     );
     assert!(
         text.contains("worktree.cleanup")
-            && text.contains(&fixture.manifest.to_string_lossy().to_string()),
+            // In a JSON string, where the backslashes of a Windows path are doubled.
+            && text.contains(
+                &serde_json::to_string(&fixture.manifest.to_string_lossy()).unwrap()
+            ),
         "the render must hand back a plan command naming THIS manifest: {text}"
     );
 }

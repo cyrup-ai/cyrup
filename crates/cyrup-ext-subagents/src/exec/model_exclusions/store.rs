@@ -731,6 +731,9 @@ mod tests {
         assert!(!store.is_excluded("gpt-0", None));
     }
 
+    /// The year 2200, in seconds: later than any record here, and a time every file system can keep.
+    const FAR_FUTURE: i64 = 7_258_118_400;
+
     #[tokio::test]
     async fn touching_the_auth_store_invalidates_an_older_auth_exclusion() {
         let (dir, store) = sandbox();
@@ -747,11 +750,7 @@ mod tests {
         // The operator fixes their credentials: the auth store is rewritten AFTER the record.
         let auth = dir.path().join("auth.json");
         std::fs::write(&auth, b"{}").unwrap();
-        filetime::set_file_mtime(
-            &auth,
-            filetime::FileTime::from_unix_time(i64::MAX / 4_000, 0),
-        )
-        .unwrap();
+        filetime::set_file_mtime(&auth, filetime::FileTime::from_unix_time(FAR_FUTURE, 0)).unwrap();
 
         assert!(
             !store.is_excluded("gpt-4", Some("openai")),
@@ -772,11 +771,7 @@ mod tests {
             .await;
         let auth = dir.path().join("auth.json");
         std::fs::write(&auth, b"{}").unwrap();
-        filetime::set_file_mtime(
-            &auth,
-            filetime::FileTime::from_unix_time(i64::MAX / 4_000, 0),
-        )
-        .unwrap();
+        filetime::set_file_mtime(&auth, filetime::FileTime::from_unix_time(FAR_FUTURE, 0)).unwrap();
         assert!(store.is_excluded("gpt-4", Some("openai")));
     }
 
