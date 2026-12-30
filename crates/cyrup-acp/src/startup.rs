@@ -361,6 +361,8 @@ pub fn startup_updates(
 /// because a notice has no markdown.
 ///
 /// The diagnostics are a notice of their own, since they are warnings and the listing is not.
+/// Lines are a blank line apart: an editor that does read the text as markdown would otherwise run
+/// them together into one paragraph.
 fn startup_notices(model_fallback: Option<&str>, inventory: &StartupInventory) -> Vec<Status> {
     let lines = |title: &str, blocks: &[StartupBlock]| {
         let lines: Vec<String> = blocks
@@ -375,7 +377,7 @@ fn startup_notices(model_fallback: Option<&str>, inventory: &StartupInventory) -
                 (!items.is_empty()).then(|| format!("{}: {}", block.title, items.join(", ")))
             })
             .collect();
-        (!lines.is_empty()).then(|| format!("{title}\n{}", lines.join("\n")))
+        (!lines.is_empty()).then(|| format!("{title}\n{}", lines.join("\n\n")))
     };
     let listing: &[StartupBlock] = if inventory.show_listing {
         &inventory.listing
@@ -649,7 +651,7 @@ mod tests {
                 {
                     "sessionUpdate": "notice", "severity": "info",
                     "title": "Loaded for this session",
-                    "description": "Context: AGENTS.md\nSkills: pdf, xlsx\nExtensions: intercom"
+                    "description": "Context: AGENTS.md\n\nSkills: pdf, xlsx\n\nExtensions: intercom"
                 },
                 {
                     "sessionUpdate": "notice", "severity": "warning",
