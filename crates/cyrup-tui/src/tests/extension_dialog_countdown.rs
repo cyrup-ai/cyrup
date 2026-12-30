@@ -33,6 +33,7 @@ fn confirm_request(
         opts: DialogOptions {
             timeout_ms,
             signal_id: None,
+            tool_call: None,
         },
         reply,
     }
@@ -174,6 +175,7 @@ async fn extension_input_dialog_auto_dismisses_with_its_own_text_none_default() 
         opts: DialogOptions {
             timeout_ms: Some(50),
             signal_id: None,
+            tool_call: None,
         },
         reply: tx,
     };

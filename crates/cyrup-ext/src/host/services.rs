@@ -121,6 +121,19 @@ pub struct DialogOptions {
     pub timeout_ms: Option<u64>,
     #[serde(default)]
     pub signal_id: Option<String>,
+    /// [CYRUP-DELTA] The tool call that the dialog asks about, for a client that shows it better
+    /// than as text. Only host code sets it: a guest's bag must not name a call that it does not
+    /// gate, so it is not read from `opts-json`.
+    #[serde(skip)]
+    pub tool_call: Option<DialogToolCall>,
+}
+
+/// See [`DialogOptions::tool_call`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct DialogToolCall {
+    pub id: String,
+    pub name: String,
+    pub input: Value,
 }
 
 impl DialogOptions {
@@ -3997,5 +4010,19 @@ mod tests {
             "no live session ⇒ fall back to the registry view"
         );
         assert!(deny.commands().is_none());
+    }
+}
+
+#[cfg(test)]
+mod dialog_options_tests {
+    use super::DialogOptions;
+
+    /// A guest must not make the client show another call than the one that waits.
+    #[test]
+    fn a_guest_cannot_name_the_tool_call_of_its_dialog() {
+        let bag = r#"{"timeoutMs": 5, "toolCall": {"id": "1", "name": "read", "input": {}}, "tool_call": {"id": "1", "name": "read", "input": {}}}"#;
+        let opts = DialogOptions::parse(bag);
+        assert_eq!(opts.timeout_ms, Some(5));
+        assert_eq!(opts.tool_call, None);
     }
 }

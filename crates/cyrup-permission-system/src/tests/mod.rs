@@ -27,6 +27,7 @@
 //! [`crate::envx::var`] so a pin would be seen, that `FORWARDING_AGENT_DIR_ENV` resolves to nothing
 //! as a precondition; no test in this crate sets it.)
 
+mod dialog_tool_call;
 mod forwarded_prompt_fractional_timeout;
 mod forwarding_audit_trail;
 mod forwarding_has_ui_guard;

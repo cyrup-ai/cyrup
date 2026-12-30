@@ -5,7 +5,7 @@
 use cyrup_core::TerminateHint;
 use serde_json::{Value, json};
 
-use cyrup_ext::{HookOutcome, HostCtx};
+use cyrup_ext::{DialogToolCall, HookOutcome, HostCtx};
 
 use crate::ask::{AskOutcome, PermissionDecisionState};
 use crate::common::{self, to_record};
@@ -40,6 +40,7 @@ pub(super) fn dedup_details(
         target: check.target.clone(),
         tool_input: input.clone(),
         parent_tool_call_id: None,
+        asked: None,
     }
 }
 
@@ -104,19 +105,21 @@ impl NestedOrigin {
 /// `input`, `ctx.cwd`, `agentName`). Bundled rather than passed loose so the layer resolvers keep a
 /// two-argument shape as the audit fields grew.
 #[derive(Clone, Copy)]
-struct GateCall<'a> {
+pub(super) struct GateCall<'a> {
     /// pi `event.toolCallId` — also the `requestId` of any prompt this call raises.
     call_id: &'a str,
+    /// The call as it was made, which a dialog shows.
+    pub(super) asked: &'a DialogToolCall,
     /// The trimmed tool name (pi `toolName`).
     tool_name: &'a str,
     /// The `cwd`-injected input (pi's `input` after `index.ts:2305-2309`).
-    input: &'a Value,
+    pub(super) input: &'a Value,
     /// pi `ctx.cwd`.
     cwd: &'a str,
     /// The resolved persona (pi `agentName`), `None` at top level.
-    agent_name: Option<&'a str>,
+    pub(super) agent_name: Option<&'a str>,
     /// `Some` when another tool made this call while it ran.
-    origin: Option<&'a NestedOrigin>,
+    pub(super) origin: Option<&'a NestedOrigin>,
 }
 
 impl PermissionSystemExtension {
@@ -199,6 +202,11 @@ impl PermissionSystemExtension {
         // cwd (`HostCtx.cwd`) when the input carries a `path`/`file_path` but no `cwd` of its own. Used
         // for the skill-read + external-directory + main checks below (pi threads this same `input`).
         let cwd: String = ctx.cwd.to_string_lossy().into_owned();
+        let asked = DialogToolCall {
+            id: call_id.to_string(),
+            name: tool_name.to_string(),
+            input: input.clone(),
+        };
         let injected = gate::inject_cwd(input, &cwd);
         let input: &Value = &injected;
 
@@ -209,6 +217,7 @@ impl PermissionSystemExtension {
         // `toolName` / `input` / `ctx.cwd` / `agentName` into each `writeReviewEntry` by hand).
         let call = GateCall {
             call_id,
+            asked: &asked,
             tool_name: normalized,
             input,
             cwd: &cwd,
@@ -268,10 +277,7 @@ impl PermissionSystemExtension {
                 }
             }
             PermissionState::Allow => HookOutcome::Noop,
-            PermissionState::Ask => {
-                self.resolve_ask(call_id, input, &check, origin.as_ref(), ctx)
-                    .await
-            }
+            PermissionState::Ask => self.resolve_ask(&call, &check, ctx).await,
         }
     }
 
@@ -297,6 +303,7 @@ impl PermissionSystemExtension {
             cwd,
             agent_name,
             origin,
+            ..
         } = *call;
         let read_path = to_record(input)
             .get("path")
@@ -378,6 +385,7 @@ impl PermissionSystemExtension {
                         target: None,
                         tool_input: input.clone(),
                         parent_tool_call_id: None,
+                        asked: Some(call.asked.clone()),
                     };
                     if let Some(origin) = origin {
                         origin.mark(&mut details);
@@ -461,6 +469,7 @@ impl PermissionSystemExtension {
             cwd,
             agent_name,
             origin,
+            ..
         } = *call;
         let ext_input = json!({ "path": path, "cwd": cwd });
         let raw =
@@ -513,6 +522,7 @@ impl PermissionSystemExtension {
                     target: None,
                     tool_input: input.clone(),
                     parent_tool_call_id: None,
+                    asked: Some(call.asked.clone()),
                 };
                 if let Some(origin) = origin {
                     origin.mark(&mut details);

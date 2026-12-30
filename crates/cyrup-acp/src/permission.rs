@@ -70,11 +70,13 @@ use agent_client_protocol::schema::v1::{
     ElicitationAction, ElicitationContentValue, ElicitationFormMode, ElicitationSchema,
     ElicitationSessionScope, Meta, PermissionOption, PermissionOptionId, PermissionOptionKind,
     RequestPermissionOutcome, RequestPermissionRequest, RequestPermissionResponse, SessionId,
-    SessionUpdate, StringPropertySchema, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields,
-    ToolKind,
+    SessionUpdate, StringPropertySchema, ToolCallContent, ToolCallStatus, ToolCallUpdate,
+    ToolCallUpdateFields, ToolKind,
 };
 use agent_client_protocol::{BoxFuture, Client, ConnectionTo};
-use cyrup_session_svc::{NotifyKind, UiEffect, UiEffectSink, UiKind, UiReply, UiRequest, UiSink};
+use cyrup_session_svc::{
+    DialogToolCall, NotifyKind, UiEffect, UiEffectSink, UiKind, UiReply, UiRequest, UiSink,
+};
 use serde_json::{Value, json};
 
 use crate::connection::ClientView;
@@ -536,6 +538,8 @@ pub struct DialogRequest {
     pub message: String,
     /// `input`'s placeholder, when the guest supplied one.
     pub placeholder: Option<String>,
+    /// The tool call that the dialog asks about, when the host named one.
+    pub tool_call: Option<DialogToolCall>,
 }
 
 impl DialogRequest {
@@ -547,12 +551,13 @@ impl DialogRequest {
             options,
             message,
             placeholder,
-            // The `{signal?, timeout?}` bag. Deliberately dropped: `LiveHostServices::ui_roundtrip`
+            // Of the `{signal?, timeout?}` bag, only the tool call goes on. The rest is deliberately
+            // dropped: `LiveHostServices::ui_roundtrip`
             // already races the reply against `timeout` itself and drops the receiver when the
             // countdown wins, which this module observes through `oneshot::Sender::closed`
             // (`serve_dialog`). ACP has no dialog-timeout field to forward it to, so re-deriving a
             // second countdown here could only disagree with the first.
-            opts: _,
+            opts,
             reply,
         } = request;
         (
@@ -562,6 +567,7 @@ impl DialogRequest {
                 options,
                 message,
                 placeholder,
+                tool_call: opts.tool_call,
             },
             reply,
         )
@@ -608,8 +614,36 @@ impl DialogRequest {
 /// the "and no others" half of the verify line is a property of the code rather than of a runtime
 /// allowlist: an absent field is absent because the kind has no such field, not because a key
 /// lookup missed.
+///
+/// # [CYRUP-DELTA] — a dialog about a tool call is an update of that call
+///
+/// **What differs.** When the dialog names the call it gates ([`DialogRequest::tool_call`]), the
+/// client gets that call: its own id and input, and its name as the title and in
+/// `_meta.cyrup.toolName`. The question goes into `content`. A client can then show the command or
+/// the diff, and tell which of its rows the question belongs to. pi-acp cannot do this, because over
+/// RPC a dialog does not say what it is about.
+///
+/// **What it costs.** The question is no longer the title of such a request. It is not put there
+/// because clients merge the update into the call, whose row would keep the question as its title.
 #[must_use]
 pub fn ui_tool_call(seq: u64, request: &DialogRequest) -> ToolCallUpdate {
+    if let Some(call) = &request.tool_call {
+        let mut meta = Meta::new();
+        meta.insert(
+            "cyrup".to_string(),
+            serde_json::json!({ "toolName": call.name }),
+        );
+        return ToolCallUpdate::new(
+            call.id.clone(),
+            ToolCallUpdateFields::new()
+                .status(ToolCallStatus::Pending)
+                .title(call.name.clone())
+                .content(vec![ToolCallContent::from(request.title())])
+                .raw_input(call.input.clone()),
+        )
+        .meta(meta);
+    }
+
     let mut raw = serde_json::Map::new();
     raw.insert(
         "method".to_string(),
@@ -1911,6 +1945,7 @@ mod tests {
             options: json!(["main", "wip"]),
             message: String::new(),
             placeholder: None,
+            tool_call: None,
         };
         let call = ui_tool_call(3, &select);
         let raw = serde_json::to_value(&call).unwrap();
@@ -1930,6 +1965,7 @@ mod tests {
             options: Value::Null,
             message: "This cannot be undone.".to_string(),
             placeholder: None,
+            tool_call: None,
         };
         let input = serde_json::to_value(ui_tool_call(0, &confirm)).unwrap()["rawInput"].clone();
         let input = input.as_object().unwrap();
@@ -1943,6 +1979,7 @@ mod tests {
             options: Value::Null,
             message: "seed".to_string(),
             placeholder: None,
+            tool_call: None,
         };
         let input = serde_json::to_value(ui_tool_call(0, &editor)).unwrap()["rawInput"].clone();
         let input = input.as_object().unwrap();
@@ -1960,6 +1997,7 @@ mod tests {
             options: Value::Null,
             message: String::new(),
             placeholder: None,
+            tool_call: None,
         };
         let call = serde_json::to_value(ui_tool_call(0, &bare_input)).unwrap();
         assert_eq!(
@@ -1973,6 +2011,52 @@ mod tests {
             vec!["method"],
             "a request with no fields synthesises no fields"
         );
+    }
+
+    /// A dialog about a tool call is an update of that call, so the client can show what it does; the
+    /// next dialog, which names none, rides on a call of its own.
+    #[tokio::test]
+    async fn a_permission_question_carries_the_call_it_gates() {
+        let client = Arc::new(FakeClient::new());
+        let input = json!({"path": "a.txt", "edits": [{"oldText": "one", "newText": "two"}]});
+        for tool_call in [
+            Some(DialogToolCall {
+                id: "call-7".to_string(),
+                name: "edit".to_string(),
+                input: input.clone(),
+            }),
+            None,
+        ] {
+            let (mut req, rx) = request(
+                UiKind::Select,
+                "Allow this edit?",
+                json!(permission_options()),
+            );
+            req.opts.tool_call = tool_call;
+            serve_dialog(
+                &*client,
+                &SessionId::new("s1"),
+                DialogCaps::default(),
+                1,
+                req,
+            )
+            .await;
+            let _ = rx.await;
+        }
+
+        let asked = client.asked();
+        let call = serde_json::to_value(&asked[0].tool_call).unwrap();
+        assert_eq!(call["toolCallId"], "call-7");
+        assert_eq!(call["rawInput"], input);
+        assert_eq!(call["title"], "edit");
+        assert_eq!(call["_meta"]["cyrup"]["toolName"], "edit");
+        assert_eq!(call["content"][0]["content"]["text"], "Allow this edit?");
+        let options = |n: usize| serde_json::to_value(&asked[n].options).unwrap();
+        assert_eq!(options(0), options(1), "the answers do not depend on it");
+
+        let other = serde_json::to_value(&asked[1].tool_call).unwrap();
+        assert_eq!(other["toolCallId"], "cyrup-ui-1");
+        assert_eq!(other["title"], "Allow this edit?");
     }
 
     /// ACP-149 — the tool call ids a bridge mints are distinct, so two live dialogs cannot collide

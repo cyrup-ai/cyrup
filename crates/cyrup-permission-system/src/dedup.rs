@@ -30,6 +30,7 @@
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use cyrup_ext::DialogToolCall;
 use sha2::{Digest, Sha256};
 use tokio::sync::watch;
 
@@ -63,6 +64,9 @@ pub struct DedupDetails {
     /// the log. Not part of the dedup fingerprint: [`Self::message`] already carries the origin
     /// label and `request_id` is the nested call's own id.
     pub parent_tool_call_id: Option<String>,
+    /// [CYRUP-DELTA] The call as it was made, for the dialog. [`Self::tool_input`] can have a `cwd`
+    /// that the caller did not send. Not part of the fingerprint, which has all of it already.
+    pub asked: Option<DialogToolCall>,
 }
 
 impl DedupDetails {

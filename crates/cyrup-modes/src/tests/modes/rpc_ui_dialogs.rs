@@ -219,6 +219,7 @@ async fn rpc_extension_ui_request_times_out_to_the_default_when_client_never_res
     let opts = DialogOptions {
         timeout_ms: Some(80),
         signal_id: None,
+        tool_call: None,
     };
     let guest_confirm = tokio::spawn(async move { hs.confirm("Proceed?", "body", &opts) });
 
