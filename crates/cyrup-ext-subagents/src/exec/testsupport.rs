@@ -272,6 +272,7 @@ pub(crate) fn write_mcp_fixture(
 /// followed by every token AFTER `--no-chrome` — the override tail and nothing else (the fixed
 /// argv carries `{"mcpServers":{}}`, which a shell cannot safely re-embed in JSON). It touches
 /// `marker` on ANY invocation, probes included, so a test can prove nothing ran at all.
+#[cfg(unix)]
 pub(crate) fn write_fake_claude(dir: &std::path::Path) -> (std::path::PathBuf, std::path::PathBuf) {
     use std::os::unix::fs::PermissionsExt as _;
     let script = dir.join("fake-claude.sh");

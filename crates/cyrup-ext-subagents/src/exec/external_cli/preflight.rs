@@ -568,6 +568,7 @@ mod tests {
     }
 
     /// A probe that exits non-zero, and one that hangs, both refuse the launch (`:65-66`, `:60`).
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_failing_or_hanging_probe_refuses_the_launch() {
         let dir = tempfile::tempdir().unwrap();
@@ -592,6 +593,7 @@ mod tests {
 
     /// The whole preflight: probe, validate the required help strings, then serve the SECOND call
     /// from cache — and drop that cache when the run reports a failure (`:80-117`).
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_probe_is_validated_cached_and_invalidated() {
         clear_preflight_cache_for_tests();

@@ -670,6 +670,7 @@ mod tests {
     /// through a different errno, and is asserted only where the mode bits are actually enforced —
     /// a root test runtime bypasses them, so it is probed rather than assumed (`#![forbid(unsafe_code)]`
     /// rules out a `geteuid` call).
+    #[cfg(unix)]
     #[tokio::test]
     async fn an_entry_whose_status_cannot_be_read_is_offered_as_invalid_status() {
         use std::os::unix::fs::PermissionsExt as _;
@@ -733,6 +734,7 @@ mod tests {
     /// The other half of the errno policy: an error that is neither absent nor access-denied is a
     /// genuine fault and must ESCAPE — the direct contrast with
     /// `completion_replay::retention`, which returns on any error.
+    #[cfg(unix)]
     #[tokio::test]
     async fn the_scan_propagates_a_genuine_io_fault() {
         let temp = tempfile::tempdir().unwrap();

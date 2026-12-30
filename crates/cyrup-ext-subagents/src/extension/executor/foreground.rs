@@ -2124,7 +2124,7 @@ fn write_foreground_input_artifact(
 /// this task and returns its REAL terminal result, so the one gate covers both shapes — a receipt
 /// is skipped, a real exit is finalized.
 ///
-/// A hand-off failure is reported, never escalated: [`ManagedHandoff::Retained`] means the
+/// A hand-off failure is reported, never escalated: `ManagedHandoff::Retained` means the
 /// worktree and its branch are still on disk with the child's work in them. Losing a run's result
 /// because its bookkeeping failed would be strictly worse than a worktree that needs an operator.
 async fn hand_back_managed_worktree(
@@ -2397,6 +2397,7 @@ mod tests {
     /// external runner (`effectiveThinking = externalRunner ? undefined`,
     /// `async-execution.ts:1117,1934` @v0.76.1), and the CLI's `--model` comes only from the
     /// caller's model as typed (`model: s.model`, `:1103`), never from the post-inheritance one.
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_claude_code_launch_takes_the_callers_model_and_never_the_sessions_thinking() {
         struct ReasoningSession;
@@ -3326,6 +3327,7 @@ mod managed_single_worktree_tests {
     /// A scripted child that APPENDS its own working directory to `record` and then settles
     /// cleanly with the NDJSON success shape. `record` is absolute and outside any worktree, so it
     /// survives the hand-off's removal of the tree the child ran in.
+    #[cfg(unix)]
     fn write_cwd_recording_child(dir: &std::path::Path, record: &std::path::Path) -> PathBuf {
         let script = dir.join("cwd-recording-child.sh");
         std::fs::write(
@@ -3360,6 +3362,7 @@ exit 0\n",
         tool: SubagentTool,
     }
 
+    #[cfg(unix)]
     impl Fixture {
         async fn new() -> Self {
             let repo = make_repo();
@@ -3409,6 +3412,7 @@ exit 0\n",
     /// `build_foreground_run_options` (the pre-fix behaviour, where the flag was parsed and then
     /// read nowhere). The child's recorded `pwd` is then the repository itself and both asserts
     /// below fire — which is exactly the silent drop `SUBA-149` reports.
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_single_run_with_worktree_true_runs_in_a_managed_worktree() {
         let fixture = Fixture::new().await;
@@ -3461,6 +3465,7 @@ exit 0\n",
     /// **Gutting mutation this fails on:** resolving `WorktreeRequest::Isolated` unconditionally
     /// (or giving the field a `Default` that is wrong). The child's `pwd` moves out of the repo
     /// and the base dir fills with worktrees.
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_single_run_without_worktree_stays_in_the_shared_cwd() {
         let fixture = Fixture::new().await;

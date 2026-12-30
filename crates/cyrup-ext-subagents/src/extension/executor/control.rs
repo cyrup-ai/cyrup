@@ -1032,6 +1032,7 @@ mod tests {
     /// *Gutted by*: `machine: None` on the appended spec (the agent's machine never reaches the
     /// runner, which then refuses a requested-but-unresolved step or runs it locally), or dropping
     /// the fold (the step reaches the runner unresolved).
+    #[cfg(unix)]
     #[tokio::test]
     async fn append_step_places_the_step_or_refuses_it_before_enqueueing() {
         let dir = tempfile::tempdir().expect("tempdir");

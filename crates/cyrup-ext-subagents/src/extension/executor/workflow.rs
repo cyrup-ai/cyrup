@@ -2721,6 +2721,7 @@ mod managed_workflow_worktree_tests {
     }
 
     /// A scripted child that appends its own working directory to `record` and settles cleanly.
+    #[cfg(unix)]
     fn write_cwd_recording_child(dir: &std::path::Path, record: &std::path::Path) -> PathBuf {
         let script = dir.join("cwd-recording-child.sh");
         std::fs::write(
@@ -2857,6 +2858,7 @@ exit 0\n",
     /// **Gutting mutation this fails on:** delete the `admit` override. Both children then launch
     /// against the dirty repository, the record file appears, and the `recorded` assertion fires —
     /// which is `SUBA-149`'s own failure mode with the loud half removed.
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_dirty_source_fails_the_whole_batch_before_any_child_launches() {
         let repo = make_repo();
@@ -2933,6 +2935,7 @@ return await runs.all([
     ///
     /// **Gutting mutation this fails on:** delete the `admit` override. `plain` then launches and
     /// the `record.exists()` assertion fires.
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn one_childs_dirty_source_stops_a_sibling_that_wanted_no_isolation() {
         let repo = make_repo();
@@ -3002,6 +3005,7 @@ return await runs.all([
     /// `ForegroundRunRequest` (replace it with `WorktreeRequest::Shared`), which is the pre-fix
     /// behaviour. The child's recorded `pwd` becomes the workflow's shared cwd and both asserts
     /// fire.
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_workflow_child_with_worktree_true_runs_in_a_managed_worktree() {
         let repo = make_repo();
@@ -3054,6 +3058,7 @@ return await runs.all([
 
     /// THE CONTROL: a workflow child WITHOUT `worktree: true` still runs in the workflow's shared
     /// cwd and allocates nothing.
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_workflow_child_without_worktree_stays_in_the_shared_cwd() {
         let repo = make_repo();

@@ -184,6 +184,7 @@ async fn npt_depth_cap_warns_once_per_refused_dir() {
 /// §3.3 symlinks: classified with `symlink_metadata` — directory symlinks are NEVER followed
 /// (a self-referential link cannot hang the scan); file symlinks load when the target is a
 /// regular `.md` file, under the LINK's root-relative name; broken links skip silently.
+#[cfg(unix)]
 #[tokio::test]
 async fn npt_symlink_policy() {
     let tmp = tempfile::tempdir().unwrap();

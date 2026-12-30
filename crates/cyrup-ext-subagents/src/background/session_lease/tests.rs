@@ -108,6 +108,7 @@ fn parse_owner_refuses_the_two_cross_field_shapes_and_a_non_positive_pid() {
 /// pi `canonicalSessionId` (`:100-104`) hashes the REALPATH. A revival addressed through a
 /// symlink and one addressed through the target must contend for ONE lease directory;
 /// hashing the raw argument instead would let both run and both write the session file.
+#[cfg(unix)]
 #[test]
 fn canonical_session_id_is_the_sha256_of_the_realpath() {
     let tmp = tempfile::tempdir().expect("tempdir");

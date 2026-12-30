@@ -403,6 +403,7 @@ mod tests {
     /// The NDJSON is the child protocol's success shape (`exec/ndjson.rs`): `agent_start`, one
     /// assistant `message_end`, `agent_settled`, exit 0 — the mirror of
     /// `routing_tests::write_detaching_child_binary`'s failure shape.
+    #[cfg(unix)]
     fn write_marking_child_binary(dir: &Path, marker: &Path) -> PathBuf {
         let script = dir.join("marking-child.sh");
         std::fs::write(
@@ -496,6 +497,7 @@ exit 0\n",
     ///
     /// A `multi_thread` runtime because the launch's completion future is `tokio::spawn`ed and
     /// this test blocks on its on-disk effects.
+    #[cfg(unix)]
     #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
     async fn a_scheduled_run_really_spawns_a_process_through_the_production_launcher() {
         let dir = tempfile::tempdir().expect("tempdir");

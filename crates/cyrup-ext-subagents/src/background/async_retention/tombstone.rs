@@ -433,6 +433,7 @@ mod tests {
     /// pi `:231` — the `lstat` gate. A marker that is not a plain file cannot be trusted to BE a
     /// marker, and the answer must be `Unreadable` (blocking) rather than `Absent`: `Absent` would
     /// let the reap proceed on a tree nothing can attribute.
+    #[cfg(unix)]
     #[tokio::test]
     async fn a_marker_that_is_not_a_regular_file_is_unreadable_never_absent() {
         let temp = tempfile::tempdir().unwrap();
