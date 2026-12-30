@@ -840,7 +840,13 @@ mod tests {
             .run_doctor(dir.path(), Some("/abs/custom-sessions"))
             .await;
         assert!(
-            report.contains("- configured session dir: /abs/custom-sessions"),
+            report.contains(&format!(
+                "- configured session dir: {}",
+                // On Windows, on the current drive.
+                std::path::absolute("/abs/custom-sessions")
+                    .unwrap()
+                    .display()
+            )),
             "an explicit per-call sessionDir must be rendered verbatim (resolved): {report}"
         );
 

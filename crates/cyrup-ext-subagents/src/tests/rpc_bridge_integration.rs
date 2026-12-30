@@ -1350,7 +1350,7 @@ async fn a_process_terminal_proof_is_announced_on_the_inter_extension_bus() {
     // `ESRCH` for real rather than by mock. This is what makes run (1)'s short-circuit a real
     // crash rather than a timeout.
     let reaped_pid = {
-        let mut child = std::process::Command::new("/bin/sh")
+        let mut child = std::process::Command::new(if cfg!(windows) { "sh" } else { "/bin/sh" })
             .arg("-c")
             .arg("exit 0")
             .spawn()

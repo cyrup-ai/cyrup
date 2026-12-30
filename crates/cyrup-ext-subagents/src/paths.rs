@@ -582,7 +582,11 @@ mod tests {
         // … and does NOT relocate the nested tree, which keys off its own variable. Production
         // moves these two independently, and a `Roots` that merged them would let a test pass
         // against a layout the shipped code never produces.
-        assert_eq!(roots.nested_scratch(), Path::new("/nested-root"));
+        // On Windows, on the current drive.
+        assert_eq!(
+            roots.nested_scratch(),
+            std::path::absolute("/nested-root").unwrap()
+        );
     }
 
     /// A blank `CYRUP_HOME` is unset, on every rung that reads it.

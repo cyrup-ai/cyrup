@@ -152,20 +152,10 @@ pub fn check_pid_liveness(pid: u32) -> Liveness {
     }
     #[cfg(not(unix))]
     {
-        let (asked, own) = (
-            sysinfo::Pid::from_u32(pid),
-            sysinfo::Pid::from_u32(std::process::id()),
-        );
-        let mut system = sysinfo::System::new();
-        system.refresh_processes_specifics(
-            sysinfo::ProcessesToUpdate::Some(&[asked, own]),
-            false,
-            sysinfo::ProcessRefreshKind::nothing(),
-        );
-        match (system.process(asked), system.process(own)) {
-            (Some(_), _) => Liveness::Alive,
-            (None, Some(_)) => Liveness::Dead,
-            (None, None) => Liveness::Unknown,
+        match cyrup_core::process_list::is_running(pid) {
+            Some(true) => Liveness::Alive,
+            Some(false) => Liveness::Dead,
+            None => Liveness::Unknown,
         }
     }
 }

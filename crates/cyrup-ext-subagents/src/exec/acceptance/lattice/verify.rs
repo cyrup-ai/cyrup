@@ -192,7 +192,9 @@ pub(crate) fn shell_command(command: &str) -> tokio::process::Command {
     #[cfg(windows)]
     {
         let mut cmd = tokio::process::Command::new("cmd");
-        cmd.arg("/C").arg(command);
+        // Verbatim between the quotes that `/S` strips, as node's `shell: true` passes it. `arg`
+        // would escape every `"` in the command as `\"`, which `cmd` does not understand.
+        cmd.raw_arg(format!("/D /S /C \"{command}\""));
         cmd
     }
 }

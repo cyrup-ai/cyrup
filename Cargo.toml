@@ -296,6 +296,7 @@ similar              = { version = "3.1.1" }
 dashmap              = { version = "6.2.1" }
 # Real paths without Windows' `\\?\` form (`cyrup_core::real_path`). Already in the lock file.
 dunce                = { version = "1.0.5" }
+sysinfo = { version = "0.39.6", default-features = false, features = ["system"] }
 unicode-segmentation = { version = "1.13.3" }
 # ICU word segmentation for CJK and other unspaced scripts (TUI-048). `unicode-segmentation` above
 # is UAX#29 ONLY, which has no dictionary data, so `你好世界` breaks into four segments where pi's

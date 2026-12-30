@@ -193,7 +193,7 @@ fn path_executable(file_path: &Path) -> bool {
 
 /// `pathExecutableNames` (`lsp-diagnostics.ts:96-102`): on unix the bare name; on Windows the bare
 /// name plus every `PATHEXT` suffix in both cases.
-fn path_executable_names(name: &str) -> Vec<String> {
+pub(crate) fn path_executable_names(name: &str) -> Vec<String> {
     if !cfg!(windows) {
         return vec![name.to_string()];
     }

@@ -598,7 +598,8 @@ mod tests {
         // The OLD crate code returned the RAW input ("/nonexistent-xyz-123/../abc") verbatim.
         assert_eq!(
             canonicalize(Path::new("/nonexistent-xyz-123/../abc")),
-            PathBuf::from("/abc")
+            // On Windows, on the current drive.
+            std::path::absolute("/abc").unwrap()
         );
 
         // For a relative input, Pi absolutizes against the process cwd: `resolve("foo/../bar")`

@@ -263,8 +263,8 @@ mod tests {
         // pi `:145` — the canonical path is mirrored onto the completion, so a caller never sees
         // the stored spelling.
         assert_eq!(
-            validated.completion.archive_path.as_deref(),
-            Some("/results/output-archives/r1.json")
+            validated.completion.archive_path.as_deref().map(Path::new),
+            Some(Path::new("/results/output-archives/r1.json"))
         );
 
         let redirected = json!({

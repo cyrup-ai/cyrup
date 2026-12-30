@@ -985,7 +985,7 @@ fn read_admission_lock_owner(lock_path: &Path) -> Option<AdmissionLockOwner> {
 /// lock be reclaimed. `EPERM` from the liveness probe means a live process owned by another user,
 /// so it counts as alive.
 ///
-/// `[CYRUP-DELTA]` (SUBA-230) — where the owner's pid cannot be probed (off unix: see
+/// `[CYRUP-DELTA]` (SUBA-230) — where the owner's pid cannot be probed (see
 /// [`process_is_alive`]), the lock is judged by the rule upstream applies to an unreadable owner,
 /// its age. Upstream holds the lock for one synchronous critical section, so a lock older than
 /// [`ADMISSION_LOCK_STALE_MS`] has outlived its owner. Calling the owner alive instead would wedge
@@ -1023,9 +1023,8 @@ fn admission_lock_is_stale_with(
 /// `#![forbid(unsafe_code)]`. `EPERM` is "alive but not ours", exactly as upstream's
 /// `code !== "EPERM"` test decides.
 ///
-/// `None` off unix (SUBA-230): there is no safe probe there (`nix` has none, and node's
-/// `process.kill(pid, 0)` opens the process through the Win32 API), so the caller decides without
-/// one — see [`admission_lock_is_stale`].
+/// Off unix the list of running processes answers. `None` when that cannot be read (SUBA-230), and the
+/// caller decides without a probe — see [`admission_lock_is_stale`].
 fn process_is_alive(pid: i32) -> Option<bool> {
     #[cfg(unix)]
     {
@@ -1039,8 +1038,7 @@ fn process_is_alive(pid: i32) -> Option<bool> {
     }
     #[cfg(not(unix))]
     {
-        let _ = pid;
-        None
+        cyrup_core::process_list::is_running(u32::try_from(pid).ok()?)
     }
 }
 
@@ -1565,6 +1563,20 @@ mod tests {
         assert!(!lock_path.exists());
     }
 
+    /// A handle on a directory that its times can be set through.
+    fn open_dir_to_touch(dir: &Path) -> std::fs::File {
+        let mut options = std::fs::OpenOptions::new();
+        #[cfg(not(windows))]
+        options.read(true);
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            // FILE_FLAG_BACKUP_SEMANTICS, which opening a directory takes.
+            options.write(true).custom_flags(0x0200_0000);
+        }
+        options.open(dir).unwrap()
+    }
+
     /// A lock owned by `pid`, last modified `age` ago.
     fn owned_lock_aged(age: Duration) -> (tempfile::TempDir, PathBuf) {
         let root = tempfile::tempdir().unwrap();
@@ -1580,8 +1592,7 @@ mod tests {
             .unwrap(),
         )
         .unwrap();
-        std::fs::File::open(&lock_path)
-            .unwrap()
+        open_dir_to_touch(&lock_path)
             .set_modified(std::time::SystemTime::now() - age)
             .unwrap();
         (root, lock_path)

@@ -23,24 +23,14 @@ use crate::exec::{RunOptions, SingleResult, format_timeout_message, run_sync};
 
 /// One json-mode line per entry, `printf`-ed in order by the child.
 fn script(dir: &Path, lines: &[serde_json::Value], tail: &str) -> crate::spawn::SpawnCommand {
-    let mut body = String::from("#!/bin/sh\n");
+    let mut body = String::new();
     for line in lines {
         // Single-quoted for the shell; none of the fixtures below contain a `'`.
         body.push_str(&format!("printf '%s\\n' '{line}'\n"));
     }
     body.push_str(tail);
     body.push('\n');
-    let path = dir.join("child.sh");
-    std::fs::write(&path, body).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
-    crate::spawn::SpawnCommand {
-        binary: path,
-        base_args: Vec::new(),
-    }
+    crate::exec::testsupport::write_sh_script(&dir.join("child.sh"), &body)
 }
 
 fn start() -> serde_json::Value {

@@ -2438,6 +2438,12 @@ mod tests {
         );
     }
 
+    /// Writes `out` to stdout and `err` to stderr, both without a line end.
+    #[cfg(unix)]
+    const BOTH_STREAMS: &str = "printf 'out'; printf 'err' >&2";
+    #[cfg(windows)]
+    const BOTH_STREAMS: &str = "<nul set /p =out& <nul 1>&2 set /p =err& exit 0";
+
     /// The happy path, end to end through the real runner: a passing command settles `passed`, and
     /// its capture lands at the DEFAULT destination this host minted — under the workflow's own
     /// run directory, not under the request cwd, because the script named no `output` and the
@@ -2449,16 +2455,12 @@ mod tests {
         let run_dir = dir.path().join("wf");
         std::fs::create_dir_all(&cwd).expect("cwd");
         std::fs::create_dir_all(&run_dir).expect("run dir");
-        let host = host_granting(
-            cwd.clone(),
-            run_dir.clone(),
-            &[("gate", "printf 'out'; printf 'err' >&2")],
-        );
+        let host = host_granting(cwd.clone(), run_dir.clone(), &[("gate", BOTH_STREAMS)]);
 
         let result = host
             .host_command(
                 "gate",
-                host_params("printf 'out'; printf 'err' >&2", 30_000, None),
+                host_params(BOTH_STREAMS, 30_000, None),
                 CancelToken::new(),
             )
             .await

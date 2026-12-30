@@ -889,6 +889,9 @@ impl ScheduleStore {
             }
         }
         drop(file);
+        // Nobody else can have put another file there while this one was open.
+        #[cfg(not(unix))]
+        let _ = tokio::fs::remove_file(&path).await;
         Err(error.into())
     }
 

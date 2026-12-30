@@ -541,7 +541,7 @@ mod tests {
         let sh_path = std::env::var_os("PATH")
             .and_then(|path| {
                 std::env::split_paths(&path)
-                    .map(|dir| dir.join("sh"))
+                    .map(|dir| dir.join(format!("sh{}", std::env::consts::EXE_SUFFIX)))
                     .find(|candidate| candidate.is_file())
             })
             .unwrap_or_else(|| std::path::PathBuf::from("/bin/sh"));
@@ -763,7 +763,7 @@ mod tests {
         let sh_path = std::env::var_os("PATH")
             .and_then(|path| {
                 std::env::split_paths(&path)
-                    .map(|dir| dir.join("sh"))
+                    .map(|dir| dir.join(format!("sh{}", std::env::consts::EXE_SUFFIX)))
                     .find(|candidate| candidate.is_file())
             })
             .unwrap_or_else(|| std::path::PathBuf::from("/bin/sh"));

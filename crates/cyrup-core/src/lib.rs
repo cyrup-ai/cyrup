@@ -19,6 +19,7 @@ pub mod json;
 pub mod keyed_lock;
 pub mod lazy_args;
 pub mod message;
+pub mod process_list;
 pub mod real_path;
 pub mod shared_str;
 pub mod spilled_files;

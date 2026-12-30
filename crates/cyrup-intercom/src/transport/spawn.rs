@@ -559,7 +559,8 @@ fn release_spawn_lock(lock_path: &Path) {
     let _ = std::fs::remove_file(lock_path);
 }
 
-/// `process.kill(pid, 0)` liveness (`spawn.ts:253,356`) via `nix::sys::signal::kill(pid, None)`.
+/// `process.kill(pid, 0)` liveness (`spawn.ts:253,356`) via `nix::sys::signal::kill(pid, None)`,
+/// and off Unix via the list of running processes.
 fn pid_alive(pid: i32) -> bool {
     #[cfg(unix)]
     {
@@ -567,8 +568,11 @@ fn pid_alive(pid: i32) -> bool {
     }
     #[cfg(not(unix))]
     {
-        let _ = pid;
-        false
+        // As the bare `catch` above: a pid that cannot be probed counts as gone.
+        u32::try_from(pid)
+            .ok()
+            .and_then(cyrup_core::process_list::is_running)
+            .unwrap_or(false)
     }
 }
 
