@@ -95,6 +95,9 @@ Each session exposes six modes through ACP's mode selector, which Zed renders as
 | `high` | |
 | `max` | |
 
+An editor that announces support for config options gets the level there instead, next to the model,
+and no modes.
+
 Changing the mode in the editor applies to the next prompt. More in
 [Models and thinking](models.md).
 
