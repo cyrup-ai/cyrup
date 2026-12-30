@@ -2062,7 +2062,8 @@ mod tests {
     /// negotiates like a real server instead of pinning this test to a version constant.
     ///
     /// No two backslashes in a row: `sh` on Windows makes one of them when it reads its arguments.
-    /// And `hang`'s `sleep` gets none of the pipes, which would keep them open after the server.
+    /// And `hang` sleeps in short steps that get none of the pipes, because on Windows a `sleep`
+    /// lives on after its server is killed, and would keep them open.
     const LIVE_ECHO: &str = r#"
 while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
@@ -2098,7 +2099,8 @@ while IFS= read -r line; do
           printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"progressive:done"}],"isError":false}}\n' "$id"
           ;;
         *'"name":"hang"'*)
-          sleep 90 < /dev/null > /dev/null 2>&1
+          i=0
+          while [ "$i" -lt 900 ]; do sleep 0.1 < /dev/null > /dev/null 2>&1; i=$((i+1)); done
           ;;
         *'"name":"boom"'*)
           printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"it went wrong"}],"isError":true}}\n' "$id"

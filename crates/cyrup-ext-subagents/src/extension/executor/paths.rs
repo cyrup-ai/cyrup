@@ -1035,7 +1035,7 @@ mod tests {
         );
         assert_eq!(
             format_configured_session_dir(None, Some(Path::new("/abs/default"))),
-            "/abs/default",
+            on_this_drive("/abs/default"),
             "with no per-call override, the configured default_session_dir must be used"
         );
         assert_eq!(
@@ -1048,7 +1048,7 @@ mod tests {
         // fall through exactly like an absent one.
         assert_eq!(
             format_configured_session_dir(Some(""), Some(Path::new("/abs/default"))),
-            "/abs/default"
+            on_this_drive("/abs/default")
         );
     }
 

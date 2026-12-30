@@ -1810,7 +1810,7 @@ mod tests {
         );
         assert_eq!(
             env.get("CACHE").map(String::as_str),
-            Some(data.join("cache").to_string_lossy().as_ref())
+            Some(format!("{}/cache", data.display()).as_str())
         );
     }
 

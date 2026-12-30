@@ -3318,6 +3318,13 @@ impl GuestState {
         }
     }
 
+    /// Whether [`Self::note_dialog_wait`] was called since the last
+    /// [`Self::arm_epoch_deadline_estimate`]. It does not depend on how much time went by.
+    #[cfg(test)]
+    pub(crate) fn has_recorded_dialog_wait(&self) -> bool {
+        self.first_wait_started.lock().is_ok_and(|g| g.is_some())
+    }
+
     /// Atomically take (reset) the wait batch recorded by [`Self::note_dialog_wait`] and compute how
     /// many epoch ticks to forgive — the `epoch_deadline_callback` (`live.rs`) calls this exactly
     /// once per deadline-reached event.
