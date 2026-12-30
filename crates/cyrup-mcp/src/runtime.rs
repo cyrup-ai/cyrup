@@ -8622,15 +8622,13 @@ done
             error.to_string().contains(HANDSHAKE_TIMED_OUT),
             "expected `{HANDSHAKE_TIMED_OUT}`, got {error}"
         );
-        // The failed connect then closes the child gracefully, and on the virtual clock its 3 s
-        // grace (`stdio_child::MAX_WAIT_ON_DROP`) runs out before the child's real exit is seen:
-        // the minute plus those 3 s, and nothing else.
+        // The failed connect then closes the child gracefully. On the virtual clock its 3 s grace
+        // (`stdio_child::MAX_WAIT_ON_DROP`) usually runs out before the child's real exit is seen,
+        // but a child that ends quickly is seen first.
         let elapsed = started.elapsed();
         let grace = crate::stdio_child::MAX_WAIT_ON_DROP;
         assert!(
-            // On a real clock the grace ends as soon as the child does.
-            elapsed >= Duration::from_secs(60) + if cfg!(windows) { Duration::ZERO } else { grace }
-                && elapsed < Duration::from_secs(65) + grace,
+            elapsed >= Duration::from_secs(60) && elapsed < Duration::from_secs(65) + grace,
             "the list gave up after {elapsed:?}, not at the SDK's 60 s"
         );
     }
