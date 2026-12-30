@@ -659,7 +659,14 @@ mod tests {
             Path::new("/etc/cyrup/AGENTS.md"),
             Path::new("/w/project"),
         );
-        assert_eq!(out, "/etc/cyrup/AGENTS.md");
+        // On Windows the current drive is in front.
+        assert_eq!(
+            out,
+            std::path::absolute("/etc/cyrup/AGENTS.md")
+                .unwrap()
+                .to_string_lossy()
+                .replace(std::path::MAIN_SEPARATOR, "/")
+        );
         assert!(!out.contains("//"));
     }
 
@@ -880,6 +887,7 @@ mod tests {
 
     /// The unix behaviour of `resolve_to_cwd` is untouched by the win32 leg — the conversion is
     /// behind `cfg!(windows)`, matching Pi's `process.platform === "win32"` guard at `:83-85`.
+    #[cfg(not(windows))]
     #[test]
     fn unix_resolve_is_unaffected_by_the_win32_leg() {
         let cwd = Path::new("/work");

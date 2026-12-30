@@ -119,7 +119,7 @@ async fn nested_relative_path_is_reported_resolved_not_raw() {
     std::fs::create_dir_all(cwd.join("a/b")).unwrap();
     let msg = read_err(&cwd, "a/b/nope.txt").await;
     assert!(
-        msg.contains(&*cwd.join("a/b/nope.txt").to_string_lossy()),
+        msg.contains(&*cwd.join("a").join("b").join("nope.txt").to_string_lossy()),
         "message must be absolute, got: {msg}"
     );
 }

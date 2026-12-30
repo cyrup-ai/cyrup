@@ -1518,9 +1518,14 @@ mod tests {
     // resolveContainedPath — care point 1, and the row the plan calls out as the permission bypass
     // -----------------------------------------------------------------------------------------
 
+    /// `/x` as an absolute path, which on Windows takes a drive: the current one, as node does.
+    fn on_this_drive(path: &str) -> PathBuf {
+        std::path::absolute(path).unwrap_or_default()
+    }
+
     #[test]
     fn contained_path_normalises_parent_components_lexically() {
-        let root = Path::new("/plugins/acme");
+        let root = &on_this_drive("/plugins/acme");
         // The row MCP-047 singles out: `strip_prefix` alone accepts this, because `..` is just a
         // component to Rust. Normalising first is what refuses it.
         assert_eq!(resolve_contained_path(root, "./bin/../../evil"), None);
@@ -1528,18 +1533,18 @@ mod tests {
         assert_eq!(resolve_contained_path(root, "/etc/passwd"), None);
         assert_eq!(
             resolve_contained_path(root, "./bin/server"),
-            Some(PathBuf::from("/plugins/acme/bin/server"))
+            Some(on_this_drive("/plugins/acme/bin/server"))
         );
         // `rel === ""` — the root itself is contained.
         assert_eq!(
             resolve_contained_path(root, "."),
-            Some(PathBuf::from("/plugins/acme"))
+            Some(on_this_drive("/plugins/acme"))
         );
         // A `..` chain that walks out and back in is contained, because containment is decided on
         // the RESOLVED path and not on the spelling.
         assert_eq!(
             resolve_contained_path(root, "./bin/../lib"),
-            Some(PathBuf::from("/plugins/acme/lib"))
+            Some(on_this_drive("/plugins/acme/lib"))
         );
         // `rel.startsWith("..")` is a STRING test upstream, so a directory literally named `..foo`
         // is refused. Divergence here would be silent, hence the assertion.
@@ -1563,11 +1568,11 @@ mod tests {
         assert_eq!(lexical_relative(Path::new("/a"), Path::new("/a")), "");
         assert_eq!(
             lexical_relative(Path::new("/a"), Path::new("/a/b/c")),
-            "b/c"
+            "b/c".replace('/', MAIN_SEPARATOR_STR)
         );
         assert_eq!(
             lexical_relative(Path::new("/a/b"), Path::new("/a/c")),
-            "../c"
+            "../c".replace('/', MAIN_SEPARATOR_STR)
         );
     }
 
@@ -1577,24 +1582,24 @@ mod tests {
         let cwd = Path::new("/proj");
         assert_eq!(
             resolve_plugin_path_with_home("~", cwd, home),
-            PathBuf::from("/home/u")
+            on_this_drive("/home/u")
         );
         assert_eq!(
             resolve_plugin_path_with_home("~/p/./x", cwd, home),
-            PathBuf::from("/home/u/p/x")
+            on_this_drive("/home/u/p/x")
         );
         // `~other` is not a home reference upstream either — only the `~/` prefix is tested.
         assert_eq!(
             resolve_plugin_path_with_home("~other", cwd, home),
-            PathBuf::from("/proj/~other")
+            on_this_drive("/proj/~other")
         );
         assert_eq!(
             resolve_plugin_path_with_home("./p", cwd, home),
-            PathBuf::from("/proj/p")
+            on_this_drive("/proj/p")
         );
         assert_eq!(
             resolve_plugin_path_with_home("/abs/p/..", cwd, home),
-            PathBuf::from("/abs")
+            on_this_drive("/abs")
         );
     }
 
@@ -1766,7 +1771,7 @@ mod tests {
         assert_eq!(server.name, "acme__db");
         assert_eq!(
             server.entry.command.as_deref(),
-            Some(root.join("bin/server").to_string_lossy().as_ref())
+            Some(root.join("bin").join("server").to_string_lossy().as_ref())
         );
         assert_eq!(
             server.entry.args.as_deref(),

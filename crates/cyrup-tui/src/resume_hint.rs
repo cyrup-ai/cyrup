@@ -167,7 +167,15 @@ mod tests {
         );
         assert_eq!(
             command,
-            format!("cyrup --session-dir {} --session abc", dir.path().display())
+            // The backslashes of a Windows path are quoted.
+            if cfg!(windows) {
+                format!(
+                    "cyrup --session-dir '{}' --session abc",
+                    dir.path().display()
+                )
+            } else {
+                format!("cyrup --session-dir {} --session abc", dir.path().display())
+            }
         );
     }
 

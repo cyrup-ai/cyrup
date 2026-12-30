@@ -4100,7 +4100,7 @@ while IFS= read -r line; do
       ;;
     *'"method":"notifications/'*) : ;;
     *'"method":"tools/call"'*'"name":"request"'*)
-      req=$(printf '%s' "$line" | sed 's/\\/\\\\/g; s/"/\\"/g')
+      req=$(printf '%s' "$line" | sed 's/\\/\\\\/g; s/"/\\&/g')
       printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"%s"}],"isError":false}}\n' "$id" "$req"
       ;;
     *)

@@ -245,7 +245,8 @@ mod tests {
     /// allocating an inline viewport underneath the test harness's output.
     #[test]
     fn into_stdout_installs_the_hook_before_it_enables_raw_mode() {
-        if has_controlling_terminal() {
+        // Windows gives a process without a terminal a console, so `into_stdout` succeeds there.
+        if cfg!(windows) || has_controlling_terminal() {
             return;
         }
         let _guard = lock_hook();

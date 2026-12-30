@@ -154,8 +154,10 @@ async fn json_mode_writes_session_header_as_first_line() {
     // `SessionHeader` interface: same key order, no spaces, `version` numeric, `id`/`cwd` strings).
     let header = session.session_header().await;
     let expected = format!(
-        "{{\"type\":\"session\",\"version\":3,\"id\":\"{}\",\"timestamp\":\"{}\",\"cwd\":\"{}\"}}",
-        header.id, header.timestamp, header.cwd
+        "{{\"type\":\"session\",\"version\":3,\"id\":\"{}\",\"timestamp\":\"{}\",\"cwd\":{}}}",
+        header.id,
+        header.timestamp,
+        serde_json::to_string(&header.cwd).unwrap()
     );
     assert_eq!(
         lines[0], expected,

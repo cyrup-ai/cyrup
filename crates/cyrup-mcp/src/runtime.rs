@@ -6864,7 +6864,7 @@ mod wire_tests {
         env.insert("FOO".to_string(), "bar".to_string());
 
         let spec = StdioTransportSpec {
-            command: "/bin/sh".to_string(),
+            command: if cfg!(windows) { "sh" } else { "/bin/sh" }.to_string(),
             args: vec![
                 "-c".to_string(),
                 // Two lines on stderr, then exit: the value the override supplied, and whether a
@@ -6907,7 +6907,7 @@ mod wire_tests {
     #[tokio::test]
     async fn debug_mode_inherits_stderr_so_there_is_no_tail_to_build_from() {
         let spec = StdioTransportSpec {
-            command: "/bin/sh".to_string(),
+            command: if cfg!(windows) { "sh" } else { "/bin/sh" }.to_string(),
             args: vec!["-c".to_string(), "exit 0".to_string()],
             env: HashMap::new(),
             cwd: None,
@@ -7178,7 +7178,7 @@ while IFS= read -r line; do
   id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
   case "$line" in
     *'"method":"initialize"'*)
-      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"%s","capabilities":{},"serverInfo":{"name":"fixture","version":"1"},"instructions":"%s|%s"}}\n' "$id" "$PV" "$(pwd)" "$*"
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"%s","capabilities":{},"serverInfo":{"name":"fixture","version":"1"},"instructions":"%s|%s"}}\n' "$id" "$PV" "$(pwd -W 2>/dev/null || pwd)" "$*"
       ;;
     *'"method":"notifications/'*) : ;;
     *)
@@ -7200,12 +7200,11 @@ done
     /// `StdioClientTransport`'s `env` option are observable: anything the child sees beyond `PATH`
     /// came from `definition.env`.
     fn base_env() -> HashMap<String, String> {
-        [(
-            "PATH".to_string(),
-            std::env::var("PATH").unwrap_or_default(),
-        )]
-        .into_iter()
-        .collect()
+        // Windows programs do not start without `SYSTEMROOT`.
+        ["PATH", "SYSTEMROOT"]
+            .into_iter()
+            .filter_map(|name| Some((name.to_string(), std::env::var(name).ok()?)))
+            .collect()
     }
 
     fn builder() -> ConnectionBuilder {
@@ -7400,12 +7399,13 @@ done
     /// `resources/list` is not merely discarded but never sent — and it is read from the server's
     /// side of the pipe, so nothing on the client side can fake it.
     ///
-    /// `$2` is the `capabilities` object echoed back from `initialize`; `$3`/`$4`/`$5` select the
+    /// `$2` is the `capabilities` object echoed back from `initialize`, with `~` for `"`, which `sh`
+    /// on Windows does not get back out of an argument; `$3`/`$4`/`$5` select the
     /// tools/prompts/resources behaviour. Free of `${`, `$env:` and `{env:` for the same reason
     /// [`TINY_MCP`] is: `args` (which includes the script) go through `interpolateEnvVars`.
     const DISCOVERY_MCP: &str = r#"
 log="$1"
-caps="$2"
+caps=$(printf '%s' "$2" | tr '~' '"')
 tools="$3"
 prompts="$4"
 resources="$5"
@@ -7475,7 +7475,13 @@ done
         let log = log.to_string_lossy().into_owned();
         let mut entry = stdio_entry(
             DISCOVERY_MCP,
-            &[&log, capabilities, tools, prompts, resources],
+            &[
+                &log,
+                &capabilities.replace('"', "~"),
+                tools,
+                prompts,
+                resources,
+            ],
         );
         entry.env = Some(record(&[(
             "PV",
@@ -8458,7 +8464,7 @@ done
     /// `requestTimeoutMs: 300`.
     #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
     async fn a_wedged_stdio_server_fails_its_handshake_at_request_timeout_ms() {
-        let mut entry = stdio_entry("exec sleep 60", &[]);
+        let mut entry = stdio_entry("exec sleep 90", &[]);
         entry.request_timeout_ms = Some(300.0);
         let started = std::time::Instant::now();
         let error = builder()
@@ -8555,12 +8561,16 @@ done
     /// The clock is the runtime's virtual one, so the minute elapses the moment the runtime is idle,
     /// which with a child asleep in `sleep 60` is at once. `elapsed` is virtual time: at least the
     /// default, so a budget shorter than it cannot satisfy this.
-    #[tokio::test(start_paused = true)]
+    ///
+    /// Not on Windows: there the pipes of a child are read on threads that keep the virtual clock from
+    /// moving, so the minute is a real one.
+    #[cfg_attr(not(windows), tokio::test(start_paused = true))]
+    #[cfg_attr(windows, tokio::test)]
     async fn a_wedged_stdio_server_with_no_timeout_configured_fails_its_handshake_at_the_sdk_default()
      {
         let started = tokio::time::Instant::now();
         let error = builder()
-            .connect_stdio(&request("wedged", stdio_entry("exec sleep 60", &[])))
+            .connect_stdio(&request("wedged", stdio_entry("exec sleep 90", &[])))
             .await
             .expect_err("a server that never answers `initialize` must not hang the connect");
         assert!(
@@ -8569,7 +8579,7 @@ done
         );
         let elapsed = started.elapsed();
         assert!(
-            elapsed >= Duration::from_secs(60) && elapsed < Duration::from_secs(61),
+            elapsed >= Duration::from_secs(60) && elapsed < Duration::from_secs(65),
             "the connect gave up after {elapsed:?}, not at the SDK's 60 s"
         );
     }
@@ -8581,7 +8591,10 @@ done
     /// before the child could answer, so a spinner keeps it busy until the fixture records that it
     /// received `tools/list`. From then on the child is silent, the runtime idles, and the clock
     /// jumps to the budget.
-    #[tokio::test(start_paused = true)]
+    ///
+    /// Not on Windows, as above.
+    #[cfg_attr(not(windows), tokio::test(start_paused = true))]
+    #[cfg_attr(windows, tokio::test)]
     async fn a_tools_list_the_server_never_answers_fails_the_connect_at_the_sdk_default() {
         let temp = tempfile::tempdir().expect("tempdir");
         let marker = temp.path().join("tools-list-received");
@@ -8619,7 +8632,9 @@ done
         let elapsed = started.elapsed();
         let grace = crate::stdio_child::MAX_WAIT_ON_DROP;
         assert!(
-            elapsed >= Duration::from_secs(60) + grace && elapsed < Duration::from_secs(61) + grace,
+            // On a real clock the grace ends as soon as the child does.
+            elapsed >= Duration::from_secs(60) + if cfg!(windows) { Duration::ZERO } else { grace }
+                && elapsed < Duration::from_secs(65) + grace,
             "the list gave up after {elapsed:?}, not at the SDK's 60 s"
         );
     }

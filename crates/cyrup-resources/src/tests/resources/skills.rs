@@ -503,5 +503,5 @@ async fn loose_root_markdown_is_not_a_broken_skill_and_name_is_type_guarded() {
         )
         .collect();
     assert_eq!(skill_reports.len(), 1, "{skill_reports:?}");
-    assert!(skill_reports[0].ends_with("x/SKILL.md"));
+    assert!(std::path::Path::new(&skill_reports[0]).ends_with("x/SKILL.md"));
 }

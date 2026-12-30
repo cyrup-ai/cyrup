@@ -851,8 +851,8 @@ mod tests {
     /// One session file: a v3 header line, which is all the listing scanner needs.
     fn write_session(dir: &std::path::Path, id: &str, cwd: &std::path::Path) {
         let line = format!(
-            "{{\"type\":\"session\",\"version\":3,\"id\":\"{id}\",\"timestamp\":\"2026-01-01T00:00:00.000Z\",\"cwd\":\"{}\"}}\n",
-            cwd.to_string_lossy()
+            "{{\"type\":\"session\",\"version\":3,\"id\":\"{id}\",\"timestamp\":\"2026-01-01T00:00:00.000Z\",\"cwd\":{}}}\n",
+            serde_json::to_string(&cwd.to_string_lossy()).unwrap()
         );
         std::fs::write(
             dir.join(format!("2026-01-01T00-00-00-000Z_{id}.jsonl")),

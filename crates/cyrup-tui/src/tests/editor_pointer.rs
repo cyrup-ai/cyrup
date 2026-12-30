@@ -19,7 +19,7 @@ use ratatui::crossterm::event::{
     KeyCode, KeyModifiers, MouseButton, MouseEvent, MouseEventKind as Kind,
 };
 
-use super::harness::{ctrl, key};
+use super::harness::{key, undo_key};
 use crate::component::InputEvent;
 use crate::{App, AppAction, UiTheme};
 
@@ -359,7 +359,7 @@ fn a_click_is_the_end_of_a_typing_run_for_undo() {
     click(&mut app, x, y);
     type_text(&mut app, "X");
     assert_eq!(app.state().editor.text(), "heXllo");
-    app.handle_input(&ctrl(KeyCode::Char('-')));
+    app.handle_input(&InputEvent::Key(undo_key()));
     assert_eq!(
         app.state().editor.text(),
         "hello",
@@ -438,7 +438,7 @@ fn clicking_a_completion_can_be_undone_as_one_step() {
     let (x, y) = popup_row(&app, 0, 3);
     click(&mut app, x, y);
     assert_ne!(app.state().editor.text(), "/m");
-    app.handle_input(&ctrl(KeyCode::Char('-')));
+    app.handle_input(&InputEvent::Key(undo_key()));
     assert_eq!(app.state().editor.text(), "/m");
 }
 

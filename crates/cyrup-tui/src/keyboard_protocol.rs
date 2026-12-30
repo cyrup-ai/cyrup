@@ -551,6 +551,8 @@ mod tests {
 
     /// The bytes the three push sites actually put on the wire, through the one function they all
     /// call — Pi writes `\x1b[>7u`, cyrup writes `\x1b[>1u`.
+    /// Not on Windows, where crossterm refuses them for a sink that is no console.
+    #[cfg(not(windows))]
     #[test]
     fn push_flags_writes_the_csi_push_all_three_sites_share() {
         let mut wire = Vec::new();
