@@ -806,7 +806,8 @@ mod tests {
 
     /// Pi's key helper catches ONLY `ENOENT`/`ENOTDIR` (`isMissingPathError`,
     /// file-mutation-queue.ts:7-14) and returns the resolved path for them. A `write` to a file
-    /// that does not exist yet is exactly that case and must still acquire a lock.
+    /// that does not exist yet is exactly that case and must still acquire a lock, under the key it
+    /// has once it exists ([`FileMutationLocks::missing_key`]).
     #[tokio::test]
     async fn missing_path_falls_back_to_the_resolved_path() {
         let path = unique_path("enoent");
@@ -814,7 +815,13 @@ mod tests {
         let key = FileMutationLocks::key(&path)
             .await
             .expect("ENOENT is Pi's fallback, not an error");
-        assert_eq!(key, path);
+        // The temp directory is itself below a link on macOS, and may be a short name on Windows.
+        let resolved = |path: &Path| {
+            cyrup_core::real_path::canonicalize(path.parent().unwrap())
+                .unwrap()
+                .join(path.file_name().unwrap())
+        };
+        assert_eq!(key, resolved(&path));
         // A path whose PARENT is a regular file is ENOTDIR, Pi's other caught kind.
         let file = unique_path("enotdir-parent");
         std::fs::write(&file, b"x").unwrap();
@@ -822,7 +829,7 @@ mod tests {
         let key = FileMutationLocks::key(&under)
             .await
             .expect("ENOTDIR is Pi's other fallback");
-        assert_eq!(key, under);
+        assert_eq!(key, resolved(&under));
         let _ = std::fs::remove_file(&file);
     }
 
