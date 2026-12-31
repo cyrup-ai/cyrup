@@ -106,6 +106,14 @@ impl HostServices for CallerScopedServices {
         self.inner.custom(spec)
     }
 
+    fn elicit(&self, request: &ElicitRequest) -> Option<ElicitReply> {
+        self.inner.elicit(request)
+    }
+
+    fn elicit_finished(&self, id: &str) {
+        self.inner.elicit_finished(id);
+    }
+
     fn open_overlay(&self, overlay: Box<dyn crate::host::overlay::InteractiveOverlay>) -> bool {
         self.inner.open_overlay(overlay)
     }

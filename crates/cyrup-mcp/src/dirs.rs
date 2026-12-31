@@ -75,6 +75,7 @@
 
 use std::collections::BTreeMap;
 use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
 
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -134,11 +135,18 @@ pub const MCP_OAUTH_DIR_VAR: &str = "MCP_OAUTH_DIR";
 /// project-scoped paths (`.cyrup/mcp-traces`, `.mcp.json`, relative `settings.oauthDir`) resolve
 /// against.
 ///
+/// It also says which servers there are besides the ones in the files ([`Self::with_host_servers`])
+/// and whether the files count at all ([`Self::without_files`]), so that every load of the
+/// configuration sees the same.
+///
 /// Cheap to clone; holds no handles.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct McpDirs {
     agent_dir: PathBuf,
     cwd: PathBuf,
+    host_servers: Option<Arc<IndexMap<String, ServerEntry>>>,
+    skip_files: bool,
+    host_opens_links: bool,
 }
 
 impl McpDirs {
@@ -147,7 +155,51 @@ impl McpDirs {
     /// (`crates/cyrup/src/main.rs`) has already resolved both.
     #[must_use]
     pub fn new(agent_dir: PathBuf, cwd: PathBuf) -> Self {
-        Self { agent_dir, cwd }
+        Self {
+            agent_dir,
+            cwd,
+            host_servers: None,
+            skip_files: false,
+            host_opens_links: false,
+        }
+    }
+
+    /// Add the servers that the host gave this session. One of them replaces a server of the same
+    /// name from a file, whole.
+    #[must_use]
+    pub fn with_host_servers(mut self, servers: IndexMap<String, ServerEntry>) -> Self {
+        self.host_servers = (!servers.is_empty()).then(|| Arc::new(servers));
+        self
+    }
+
+    /// Read no configuration file ([`cyrup_config::env::NO_MCP_FILES_VAR`]).
+    #[must_use]
+    pub fn without_files(mut self) -> Self {
+        self.skip_files = true;
+        self
+    }
+
+    /// Say whether the front end can ask the person to open a page
+    /// ([`cyrup_ext::ElicitRequest::Link`]), so that a server is told that it may ask for one.
+    #[must_use]
+    pub fn with_host_links(mut self, opens_links: bool) -> Self {
+        self.host_opens_links = opens_links;
+        self
+    }
+
+    /// See [`Self::with_host_links`].
+    pub(crate) fn host_opens_links(&self) -> bool {
+        self.host_opens_links
+    }
+
+    /// The servers of [`Self::with_host_servers`].
+    pub(crate) fn host_servers(&self) -> impl Iterator<Item = (&String, &ServerEntry)> {
+        self.host_servers.iter().flat_map(|servers| servers.iter())
+    }
+
+    /// Whether the configuration files count.
+    pub(crate) fn reads_files(&self) -> bool {
+        !self.skip_files
     }
 
     /// `<agent_dir>`.
@@ -1211,8 +1263,12 @@ impl ResolvedIdentity {
                 .cwd
                 .as_deref()
                 .map(|raw| resolve_config_path(raw, env, home)),
-            url: crate::credentials::resolve_server_url(entry.url.as_deref(), env)?,
-            headers: interpolate_env_record(entry.headers.as_ref(), env)?,
+            url: crate::credentials::resolve_server_url(entry, env)?,
+            headers: if entry.literal {
+                entry.headers.as_deref().cloned()
+            } else {
+                interpolate_env_record(entry.headers.as_ref(), env)?
+            },
             bearer_token: crate::credentials::resolve_bearer_token(
                 entry.bearer_token.as_deref(),
                 entry.bearer_token_env.as_deref(),

@@ -139,6 +139,7 @@ fn attach_native_extensions(
     dirs: &ConfigDirs,
     session_cwd: PathBuf,
     builtins: &BuiltinSelection,
+    mcp: HostMcp,
 ) -> anyhow::Result<SessionFactory> {
     let agent_dir: &Path = &dirs.agent_dir;
     // `-e builtin:<name>` naming no built-in: pi's loader records `Unknown built-in extension:
@@ -299,19 +300,19 @@ fn attach_native_extensions(
         builder = builder.with_native_extension(ic);
     }
     if builtins.attaches(cyrup_mcp::EXTENSION_ID) {
-        if builtins.is_explicit(cyrup_mcp::EXTENSION_ID) {
-            let mcp_dirs =
-                cyrup_mcp::dirs::McpDirs::new(agent_dir.to_path_buf(), session_cwd.clone());
-            builder = builder.with_native_extension(
-                cyrup_mcp::McpExtension::new(mcp_dirs)
-                    .loaded_explicitly()
-                    .into_arc(),
-            );
-        } else if let Some(ext) =
-            cyrup_mcp::mcp_extension_for_env(agent_dir, None, session_cwd.clone())
-        {
-            builder = builder.with_native_extension(ext);
-        }
+        let ext = cyrup_mcp::McpExtension::new(
+            cyrup_mcp::dirs_for_env(agent_dir, session_cwd.clone())
+                .with_host_servers(mcp.servers)
+                .with_host_links(mcp.opens_links),
+        );
+        builder = builder.with_native_extension(
+            if builtins.is_explicit(cyrup_mcp::EXTENSION_ID) {
+                ext.loaded_explicitly()
+            } else {
+                ext
+            }
+            .into_arc(),
+        );
     }
     if let Some(ext) =
         cyrup_permission_system::permission_extension_for_env(agent_dir.to_path_buf(), session_cwd)
@@ -415,6 +416,40 @@ fn subagent_attachment(
     }
 }
 
+/// MCP servers that a session has besides the ones in the configuration files, by name.
+pub type McpServers = indexmap::IndexMap<String, cyrup_mcp::config::ServerEntry>;
+
+/// What a host gives a session for MCP.
+#[derive(Default)]
+pub struct HostMcp {
+    /// Its servers.
+    pub servers: McpServers,
+    /// Whether it can ask the person to open a page.
+    pub opens_links: bool,
+}
+
+/// [`build_factory_with_mcp_servers`] with none but the ones in the configuration files.
+pub fn build_factory(
+    provider: Arc<dyn Provider>,
+    config: SessionConfig,
+    settings_store: Arc<dyn SettingsStore>,
+    auth_store: Arc<AuthStore>,
+    dirs: &ConfigDirs,
+    models_json: Arc<ModelFile>,
+    trust_prompt: Option<TrustPromptFn>,
+) -> anyhow::Result<Arc<SessionFactory>> {
+    build_factory_with_mcp_servers(
+        provider,
+        config,
+        settings_store,
+        auth_store,
+        dirs,
+        models_json,
+        trust_prompt,
+        HostMcp::default(),
+    )
+}
+
 /// Build the [`SessionFactory`] every mode launches from: the shared prefix plus
 /// [`attach_native_extensions`].
 ///
@@ -423,7 +458,8 @@ fn subagent_attachment(
 /// every other host leaves it unset and the builder falls through to untrusted, exactly as pi's
 /// `if (!hasUI) return false;` does. The trust STORE is not mode-gated and is wired for all three:
 /// pi's `resolveProjectTrusted` reads it at project-trust.ts:72-75 for every host.
-pub fn build_factory(
+#[allow(clippy::too_many_arguments)] // `build_factory`'s, and the servers
+pub fn build_factory_with_mcp_servers(
     provider: Arc<dyn Provider>,
     mut config: SessionConfig,
     settings_store: Arc<dyn SettingsStore>,
@@ -431,6 +467,7 @@ pub fn build_factory(
     dirs: &ConfigDirs,
     models_json: Arc<ModelFile>,
     trust_prompt: Option<TrustPromptFn>,
+    mcp: HostMcp,
 ) -> anyhow::Result<Arc<SessionFactory>> {
     let session_cwd = config.cwd.clone();
     let builtins = BuiltinSelection::resolve(&mut config, &settings_store, dirs);
@@ -459,6 +496,7 @@ pub fn build_factory(
         dirs,
         session_cwd,
         &builtins,
+        mcp,
     )?))
 }
 

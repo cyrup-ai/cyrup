@@ -2591,7 +2591,7 @@ impl McpExtension {
         // `resolveServerUrl(definition)` is INSIDE upstream's `try`, so a missing `${VAR}` lands in
         // the catch as `Failed to authenticate …` rather than as the no-URL message.
         let server_url = match crate::credentials::resolve_server_url(
-            definition.url.as_deref(),
+            &definition,
             &crate::credentials::process_env(),
         ) {
             Err(error) => {
@@ -3320,6 +3320,17 @@ impl NativeExtension for McpExtension {
     }
 }
 
+/// The directories of a session, with [`cyrup_config::env::NO_MCP_FILES_VAR`] taken into account.
+#[must_use]
+pub fn dirs_for_env(agent_dir: &Path, cwd: PathBuf) -> McpDirs {
+    let dirs = McpDirs::new(agent_dir.to_path_buf(), cwd);
+    if cyrup_config::env::mcp_files_disabled() {
+        dirs.without_files()
+    } else {
+        dirs
+    }
+}
+
 /// The construction gate — `cyrup_mcp::mcp_extension_for_env(...)`, mirroring
 /// `cyrup_ext_subagents::extension::subagent_extension_for_env`.
 ///
@@ -3341,7 +3352,7 @@ pub fn mcp_extension_for_env(
     config: Option<McpConfig>,
     cwd: PathBuf,
 ) -> Option<Arc<dyn NativeExtension>> {
-    let dirs = McpDirs::new(agent_dir.to_path_buf(), cwd);
+    let dirs = dirs_for_env(agent_dir, cwd);
     // `into_arc` — never a bare `Arc::new` — because it is what binds the self-handle the metadata
     // listener needs, and this coercion to `Arc<dyn NativeExtension>` is one-way.
     Some(McpExtension::with_config(dirs, config).into_arc() as Arc<dyn NativeExtension>)

@@ -543,7 +543,7 @@ pub fn resolve_mcp_direct_tool_names_in(
     cwd: &Path,
     dirs: &McpDirs,
 ) -> Vec<String> {
-    if mcp_direct_tools.is_empty() {
+    if mcp_direct_tools.is_empty() || cyrup_config::env::mcp_files_disabled() {
         return Vec::new();
     }
     // SUBA-145: a malformed `subagents.projectRootResolution` aborts resolution rather than

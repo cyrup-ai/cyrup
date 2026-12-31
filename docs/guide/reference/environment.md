@@ -26,6 +26,7 @@ literal string `1`. Each table below says which rule applies.
 | `CYRUP_SESSION_DIR` | path | `<agent dir>/sessions` | Session storage root; beats the `sessionDir` setting, loses to `--session-dir` |
 | `CYRUP_PACKAGE_DIR` | path | `<agent dir>/packages` | Installed-package root |
 | `CYRUP_OFFLINE` | `1`, `true`, `yes` | off | Disable startup network operations; same as `--offline` |
+| `CYRUP_NO_MCP_FILES` | `1`, `true`, `yes` | off | Read no MCP configuration file, neither the user's nor the project's. For an editor that sends the [MCP servers of each session](../guides/zed-acp.md#mcp-servers) itself |
 | `CYRUP_SKIP_VERSION_CHECK` | `1`, `true`, `yes` | off | Disable the package update check only; telemetry is unaffected |
 | `CYRUP_TELEMETRY` | tri-state, see below | *unset* | Override the `enableInstallTelemetry` setting |
 | `CYRUP_CACHE_RETENTION` | `short`, `long` | `short` | Cache retention policy; trimmed and case-insensitive, anything else falls back to `short` |

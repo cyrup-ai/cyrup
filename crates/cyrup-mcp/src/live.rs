@@ -939,6 +939,7 @@ impl RuntimeEnv {
         let mut options = crate::oauth::AuthenticateOptions::new(storage);
         options.runtime = Some(Arc::clone(&self.state.oauth_runtime));
         options.signal = Some(cancel.clone());
+        options.sign_in = self.state.dialog().map(crate::oauth::ask_to_sign_in);
         options
     }
 }
@@ -1117,6 +1118,8 @@ struct PausableDeadline<'a> {
     deadlines: &'a Arc<crate::call_deadline::CallDeadlines>,
     server: &'a str,
     budget: Duration,
+    /// Who sees the progress of this call.
+    progress: Option<&'a crate::proxy::ProgressSink>,
 }
 
 impl PausableDeadline<'_> {
@@ -1126,6 +1129,9 @@ impl PausableDeadline<'_> {
         let registration = self.deadlines.register(self.server, self.budget);
         self.deadlines
             .index_token(token.clone(), &registration.deadline);
+        if let Some(progress) = self.progress {
+            self.deadlines.listen(token.clone(), Arc::clone(progress));
+        }
         Some(RegisteredDeadline {
             deadlines: self.deadlines,
             server: self.server,
@@ -1597,6 +1603,14 @@ impl ProxyEnv for RuntimeEnv {
         recovery: &AuthRecovery<'_>,
         cancel: &CancelToken,
     ) -> Result<CallToolOutcome, ProxyCallError> {
+        let session = self
+            .state
+            .config
+            .mcp_servers
+            .get(server)
+            .filter(|entry| entry.literal)
+            .and(self.state.ui.as_ref())
+            .and_then(|ui| cyrup_ext::HostServices::session_id(ui.as_ref()));
         let result = self
             .with_session_recovery(server, recovery, cancel, |peer| {
                 let mut params =
@@ -1605,6 +1619,12 @@ impl ProxyEnv for RuntimeEnv {
                 // `requestMeta` (built once, before `withSessionRecovery`) is resent on every attempt.
                 if let Some(call) = call {
                     call.stamp(&mut params);
+                }
+                if let Some(session) = &session {
+                    rmcp::model::RequestParamsMeta::meta_or_default(&mut params).insert(
+                        crate::proxy::SESSION_ID_META_KEY.to_string(),
+                        Value::String(session.clone()),
+                    );
                 }
                 let options = self.request_options(server);
                 // MCP-606 — the ONE call upstream makes pausable. The budget is
@@ -1615,6 +1635,7 @@ impl ProxyEnv for RuntimeEnv {
                     deadlines: self.state.manager.call_deadlines(),
                     server,
                     budget: options.timeout.unwrap_or(crate::runtime::DEFAULT_REQUEST_TIMEOUT),
+                    progress: call.and_then(OriginatingCall::progress),
                 };
                 async move {
                     let response = request_on_peer(
@@ -1786,10 +1807,7 @@ impl ProxyEnv for RuntimeEnv {
     /// MCP-084 — delegate, never mint a second copy: the config digest and the connect path have to
     /// agree about what a server's URL IS.
     fn resolve_server_url(&self, definition: &ServerEntry) -> McpResult<Option<String>> {
-        crate::credentials::resolve_server_url(
-            definition.url.as_deref(),
-            &crate::credentials::process_env(),
-        )
+        crate::credentials::resolve_server_url(definition, &crate::credentials::process_env())
     }
 
     async fn authenticate(
@@ -2403,6 +2421,7 @@ done
                     deadlines: &deadlines,
                     server: "fixture",
                     budget,
+                    progress: None,
                 };
                 let params = CallToolRequestParams::new("slow").with_arguments(JsonMap::new());
                 request_on_peer(
@@ -2472,6 +2491,7 @@ done
                     deadlines: &deadlines,
                     server: "fixture",
                     budget,
+                    progress: None,
                 };
                 // `slow` answers after a second; the abort must land before that, so the result
                 // cannot be the server's.
@@ -2630,6 +2650,7 @@ done
             deadlines: &deadlines,
             server: "fixture",
             budget,
+            progress: None,
         };
         let params = CallToolRequestParams::new("progressive").with_arguments(JsonMap::new());
         let response = request_on_peer(

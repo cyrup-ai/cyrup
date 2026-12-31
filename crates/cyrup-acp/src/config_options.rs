@@ -195,10 +195,10 @@ pub fn agent_capabilities(embedded_context: bool) -> AgentCapabilities {
                 .audio(false)
                 .embedded_context(embedded_context),
         )
-        // Upstream's `{http:false, sse:false}` — pi has no MCP over ACP. cyrup has a real MCP tier,
-        // but it is configured through cyrup's own settings rather than through
-        // `NewSessionRequest.mcp_servers`, so the honest advertisement is still `false`.
-        .mcp_capabilities(McpCapabilities::new())
+        // [CYRUP-DELTA] Upstream's `{http:false, sse:false}` — pi has no MCP over ACP. cyrup takes
+        // the servers of a request ([`crate::RuntimeRequest::mcp_servers`]). Stdio needs no
+        // capability, and cyrup's MCP client has no SSE.
+        .mcp_capabilities(McpCapabilities::new().http(true))
         .session_capabilities(
             agent_client_protocol::v1::schema::SessionCapabilities::new()
                 .list(SessionListCapabilities::new())
@@ -1110,7 +1110,7 @@ mod tests {
         );
         assert_eq!(
             json["mcpCapabilities"],
-            serde_json::json!({"http": false, "sse": false})
+            serde_json::json!({"http": true, "sse": false})
         );
         // `Some(T::new())` serializes to `{}` and `None` OMITS the key — that Option IS the
         // advertisement, so this assertion is what stops a refactor un-advertising the picker.
@@ -1199,6 +1199,7 @@ mod tests {
                 terminal_auth_meta: meta,
                 terminal: false,
                 elicitation: false,
+                elicitation_links: false,
                 features: crate::ClientFeatures::default(),
             };
             serde_json::to_value(&auth_methods(&view)[0]).unwrap()

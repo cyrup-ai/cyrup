@@ -117,10 +117,9 @@ impl McpPanelCallbacks for PanelCallbacks {
 
         // `resolveServerUrl` CAN THROW, and upstream maps the throw to `failed` — not to `idle`,
         // and not to a propagated error: the panel is a status view and must render something.
-        let Ok(server_url) = crate::credentials::resolve_server_url(
-            definition.url.as_deref(),
-            &crate::credentials::process_env(),
-        ) else {
+        let Ok(server_url) =
+            crate::credentials::resolve_server_url(definition, &crate::credentials::process_env())
+        else {
             return ConnectionStatus::Failed;
         };
 

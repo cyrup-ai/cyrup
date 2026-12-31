@@ -3496,7 +3496,7 @@ pub fn missing_env_vars(value: &str, env: &EnvFn) -> Vec<String> {
 /// `url::Url::parse` is the WHATWG URL parser, which is what `new URL()` is; the two agree on the
 /// cases that matter here — a scheme-relative `//x/y` and a bare path `/abs/path` are rejected by
 /// both, and `unix:///tmp/s.sock`, `x:y` and `mailto:a@b` are accepted by both (measured on node 22).
-pub fn resolve_server_url(url: Option<&str>, env: &EnvFn) -> McpResult<Option<String>> {
+fn interpolate_server_url(url: Option<&str>, env: &EnvFn) -> McpResult<Option<String>> {
     let Some(url) = url else {
         return Ok(None);
     };
@@ -3515,6 +3515,21 @@ pub fn resolve_server_url(url: Option<&str>, env: &EnvFn) -> McpResult<Option<St
         )));
     }
     Ok(Some(resolved))
+}
+
+/// The address of `definition`: `interpolate_server_url`, except for a `literal`
+/// one, whose address is used as it was given. It still has to be a URL.
+pub fn resolve_server_url(
+    definition: &crate::config::ServerEntry,
+    env: &EnvFn,
+) -> McpResult<Option<String>> {
+    match definition.url.as_deref() {
+        Some(url) if definition.literal => match url::Url::parse(url) {
+            Ok(_) => Ok(Some(url.to_string())),
+            Err(_) => Err(McpError::Config(format!("Invalid MCP server URL: {url}"))),
+        },
+        url => interpolate_server_url(url, env),
+    }
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -5032,6 +5047,33 @@ mod tests {
 
     // -- MCP-084: `resolveServerUrl`, the one identity resolver that throws ----------------------
 
+    /// The address that a host gave is not a template: a placeholder in it stays, whether the
+    /// variable exists or not.
+    #[test]
+    fn a_literal_address_is_used_as_it_was_given() {
+        let env: EnvFn = Arc::new(|name: &str| (name == "HOST").then(|| "other".to_string()));
+        for url in [
+            "https://x.example/mcp?q=${HOST}",
+            "https://x.example/mcp?q=${NOPE}",
+        ] {
+            let entry = crate::config::ServerEntry {
+                url: Some(url.to_string()),
+                literal: true,
+                ..Default::default()
+            };
+            assert_eq!(
+                resolve_server_url(&entry, &env).expect("a URL").as_deref(),
+                Some(url)
+            );
+        }
+        let no_url = crate::config::ServerEntry {
+            url: Some("not a url".to_string()),
+            literal: true,
+            ..Default::default()
+        };
+        assert!(resolve_server_url(&no_url, &env).is_err());
+    }
+
     /// `getMissingEnvVars` + `resolveServerUrl` (`utils.ts:83`, `:167`).
     ///
     /// Every expectation is node 22 output from upstream at v2.26.1, including the three message
@@ -5046,22 +5088,22 @@ mod tests {
             _ => None,
         });
 
-        assert_eq!(resolve_server_url(None, &env).expect("absent"), None);
+        assert_eq!(interpolate_server_url(None, &env).expect("absent"), None);
         assert_eq!(
-            resolve_server_url(Some("https://api.example.com/mcp"), &env)
+            interpolate_server_url(Some("https://api.example.com/mcp"), &env)
                 .expect("already absolute")
                 .as_deref(),
             Some("https://api.example.com/mcp")
         );
         assert_eq!(
-            resolve_server_url(Some("https://${HOST}/mcp"), &env)
+            interpolate_server_url(Some("https://${HOST}/mcp"), &env)
                 .expect("resolves")
                 .as_deref(),
             Some("https://a.example/mcp")
         );
         // Set-but-empty is PRESENT: upstream tests `=== undefined`, not truthiness.
         assert_eq!(
-            resolve_server_url(Some("https://x.example/${EMPTY}a"), &env)
+            interpolate_server_url(Some("https://x.example/${EMPTY}a"), &env)
                 .expect("EMPTY is set")
                 .as_deref(),
             Some("https://x.example/a")
@@ -5098,7 +5140,7 @@ mod tests {
             ),
         ] {
             assert_eq!(
-                resolve_server_url(Some(url), &env)
+                interpolate_server_url(Some(url), &env)
                     .expect_err(url)
                     .to_string(),
                 message,
@@ -5110,13 +5152,13 @@ mod tests {
         // accepted and these two are rejected.
         for accepted in ["unix:///tmp/s.sock", "x:y", "mailto:a@b", "ws://x"] {
             assert!(
-                resolve_server_url(Some(accepted), &env).is_ok(),
+                interpolate_server_url(Some(accepted), &env).is_ok(),
                 "{accepted}"
             );
         }
         for rejected in ["//x/y", "/abs/path"] {
             assert!(
-                resolve_server_url(Some(rejected), &env).is_err(),
+                interpolate_server_url(Some(rejected), &env).is_err(),
                 "{rejected}"
             );
         }

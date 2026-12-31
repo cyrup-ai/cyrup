@@ -67,15 +67,17 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use agent_client_protocol::v1::ConnectionTo;
 use agent_client_protocol::v1::schema::{
-    CreateElicitationRequest, CreateElicitationResponse, ElicitationAction,
-    ElicitationContentValue, ElicitationFormMode, ElicitationSchema, ElicitationSessionScope, Meta,
-    PermissionOption, PermissionOptionId, PermissionOptionKind, RequestPermissionOutcome,
-    RequestPermissionRequest, RequestPermissionResponse, SessionId, StringPropertySchema,
-    ToolCallContent, ToolCallStatus, ToolCallUpdate, ToolCallUpdateFields, ToolKind,
+    CompleteElicitationNotification, CreateElicitationRequest, CreateElicitationResponse,
+    ElicitationAction, ElicitationContentValue, ElicitationFormMode, ElicitationSchema,
+    ElicitationSessionScope, ElicitationUrlMode, Meta, PermissionOption, PermissionOptionId,
+    PermissionOptionKind, RequestPermissionOutcome, RequestPermissionRequest,
+    RequestPermissionResponse, SessionId, StringPropertySchema, ToolCallContent, ToolCallStatus,
+    ToolCallUpdate, ToolCallUpdateFields, ToolKind,
 };
 use agent_client_protocol::{BoxFuture, Client};
 use cyrup_session_svc::{
-    DialogToolCall, NotifyKind, UiEffect, UiEffectSink, UiKind, UiReply, UiRequest, UiSink,
+    DialogToolCall, ElicitEvent, ElicitReply, ElicitRequest, ElicitSink, NotifyKind, UiEffect,
+    UiEffectSink, UiKind, UiReply, UiRequest, UiSink,
 };
 use serde_json::Value;
 
@@ -446,6 +448,9 @@ pub trait DialogClient: TurnSink + Sync {
         &self,
         request: CreateElicitationRequest,
     ) -> BoxFuture<'static, Result<CreateElicitationResponse, agent_client_protocol::Error>>;
+
+    /// `elicitation/complete`: the page of an earlier `elicitation/create` has done its work.
+    fn complete_elicitation(&self, id: &str);
 }
 
 /// The production implementor.
@@ -468,6 +473,13 @@ impl DialogClient for ConnectionTo<Client> {
     ) -> BoxFuture<'static, Result<CreateElicitationResponse, agent_client_protocol::Error>> {
         Box::pin(self.send_request(request).block_task())
     }
+
+    fn complete_elicitation(&self, id: &str) {
+        let done = CompleteElicitationNotification::new(id.to_string());
+        if let Err(error) = self.send_notification(done) {
+            tracing::debug!(%error, "acp: could not say that an elicitation is over");
+        }
+    }
 }
 
 /// What the client said it can render, for the dialog task to gate on.
@@ -478,28 +490,17 @@ pub struct DialogCaps {
     /// `ClientCapabilities.elicitation` — `ACP-147`'s gate for [`UiKind::Input`] and
     /// [`UiKind::Editor`].
     pub elicitation: bool,
+    /// `ClientCapabilities.elicitation.url`: the client can ask the person to open a page.
+    pub links: bool,
 }
 
 impl DialogCaps {
     /// Project what `initialize` recorded.
-    ///
-    /// # [CYRUP-DELTA] — the gate is `elicitation`, not `elicitation.form`
-    ///
-    /// **What differs.** `ElicitationCapabilities` has two independent halves, `form` and `url`,
-    /// and everything this module sends is **form** mode. The precise gate is therefore
-    /// `caps.elicitation.as_ref().is_some_and(|e| e.form.is_some())`, but [`ClientView`] projects
-    /// the capability down to one `bool` (`elicitation: caps.elicitation.is_some()`) and that file
-    /// belongs to another owner.
-    ///
-    /// **What it costs.** A client advertising `{"elicitation": {"url": {}}}` and nothing else is
-    /// sent a form elicitation it did not ask for. It answers with a JSON-RPC error or a
-    /// `decline`, both of which land on [`deny_default`] — the same place the un-advertised path
-    /// lands — so the cost is one wasted round trip and the loss of the fallback chat chunk, never
-    /// a wrong answer. The one-line fix is in the report's `interface_changes_needed`.
     #[must_use]
     pub fn from_client(view: &ClientView) -> Self {
         Self {
             elicitation: view.elicitation,
+            links: view.elicitation_links,
         }
     }
 }
@@ -753,6 +754,8 @@ pub struct PermissionBridge {
     ui_rx: tokio::sync::mpsc::UnboundedReceiver<UiRequest>,
     effect_sink: UiEffectSink,
     effect_rx: tokio::sync::mpsc::UnboundedReceiver<UiEffect>,
+    elicit_sink: ElicitSink,
+    elicit_rx: tokio::sync::mpsc::UnboundedReceiver<ElicitEvent>,
 }
 
 impl PermissionBridge {
@@ -763,11 +766,14 @@ impl PermissionBridge {
     pub fn new() -> Self {
         let (ui_sink, ui_rx) = tokio::sync::mpsc::unbounded_channel();
         let (effect_sink, effect_rx) = tokio::sync::mpsc::unbounded_channel();
+        let (elicit_sink, elicit_rx) = tokio::sync::mpsc::unbounded_channel();
         Self {
             ui_sink,
             ui_rx,
             effect_sink,
             effect_rx,
+            elicit_sink,
+            elicit_rx,
         }
     }
 
@@ -781,6 +787,12 @@ impl PermissionBridge {
     #[must_use]
     pub fn effect_sink(&self) -> UiEffectSink {
         self.effect_sink.clone()
+    }
+
+    /// The sender for whole forms and pages, to install with `LiveHostServices::set_elicit_sink`.
+    #[must_use]
+    pub fn elicit_sink(&self) -> ElicitSink {
+        self.elicit_sink.clone()
     }
 
     /// Service dialogs and effects until both sinks are dropped.
@@ -809,6 +821,7 @@ impl PermissionBridge {
         // Drop our own senders so the loop ends when the session's copies go away.
         drop(self.ui_sink);
         drop(self.effect_sink);
+        drop(self.elicit_sink);
 
         // The synthetic tool-call id source (`ACP-149`). Per bridge, so ids are unique within a
         // connection's live session and mean nothing outside it.
@@ -837,6 +850,22 @@ impl PermissionBridge {
                         client.tell(&session_id, &status);
                     }
                 }
+                Some(event) = self.elicit_rx.recv() => match event {
+                    // A task of its own, as for a dialog.
+                    ElicitEvent::Ask { request, mut reply } => {
+                        let client = Arc::clone(&client);
+                        let session_id = session_id.clone();
+                        tokio::spawn(async move {
+                            let answer = tokio::select! {
+                                biased;
+                                () = reply.closed() => return,
+                                answer = elicit(&*client, &session_id, caps, request) => answer,
+                            };
+                            let _ = reply.send(answer);
+                        });
+                    }
+                    ElicitEvent::Finished(id) => client.complete_elicitation(&id),
+                },
                 else => break,
             }
         }
@@ -1032,6 +1061,79 @@ async fn ask_elicitation<C: DialogClient + ?Sized>(
     }
 }
 
+/// A whole form or a page, for a client that has them. `None` is a client that has not, or a form
+/// that ACP cannot say: nobody was asked, and the caller asks in another way.
+///
+/// A client that refuses the request has cancelled it, as for a dialog (`ACP-150`).
+async fn elicit<C: DialogClient + ?Sized>(
+    client: &C,
+    session_id: &SessionId,
+    caps: DialogCaps,
+    request: ElicitRequest,
+) -> Option<ElicitReply> {
+    let scope = ElicitationSessionScope::new(session_id.clone());
+    let payload = match request {
+        ElicitRequest::Form { message, schema } if caps.elicitation => {
+            let schema = form_schema(schema)?;
+            CreateElicitationRequest::new(ElicitationFormMode::new(scope, schema), message)
+        }
+        ElicitRequest::Link { id, message, url } if caps.links => {
+            CreateElicitationRequest::new(ElicitationUrlMode::new(scope, id, url), message)
+        }
+        ElicitRequest::Form { .. } | ElicitRequest::Link { .. } => return None,
+    };
+    let action = match client.create_elicitation(payload).await {
+        Ok(response) => response.action,
+        Err(error) => {
+            tracing::debug!(%error, "acp: the client refused elicitation/create");
+            return Some(ElicitReply::Cancel);
+        }
+    };
+    Some(match action {
+        ElicitationAction::Accept(accepted) => {
+            let content = accepted.content.unwrap_or_default();
+            match serde_json::to_value(content) {
+                Ok(content) => ElicitReply::Accept(content),
+                Err(_) => ElicitReply::Cancel,
+            }
+        }
+        ElicitationAction::Decline => ElicitReply::Decline,
+        _ => ElicitReply::Cancel,
+    })
+}
+
+/// An MCP form as an ACP one. They are the same JSON Schema, but for the titles of an enum, which
+/// an older MCP server puts in `enumNames` and ACP only knows as `oneOf`.
+fn form_schema(mut schema: Value) -> Option<ElicitationSchema> {
+    let properties = schema
+        .get_mut("properties")
+        .and_then(Value::as_object_mut)
+        .into_iter()
+        .flat_map(|properties| properties.values_mut())
+        .filter_map(Value::as_object_mut);
+    for property in properties {
+        let Some(Value::Array(names)) = property.remove("enumNames") else {
+            continue;
+        };
+        let Some(Value::Array(values)) = property.get("enum") else {
+            continue;
+        };
+        if names.len() != values.len() {
+            continue;
+        }
+        let options = values
+            .iter()
+            .zip(&names)
+            .map(|(value, name)| serde_json::json!({ "const": value, "title": name }))
+            .collect();
+        property.remove("enum");
+        property.insert("oneOf".to_string(), Value::Array(options));
+    }
+    serde_json::from_value(schema)
+        .inspect_err(|error| tracing::debug!(%error, "acp: a form that ACP cannot say"))
+        .ok()
+}
+
 /// The single property name the elicitation form carries. It is never shown to the user — the
 /// prompt is the schema's `title` and the placeholder its `description` — so it is a stable
 /// internal key, not copy.
@@ -1173,6 +1275,8 @@ mod tests {
                 .unwrap_or_else(|| Err(agent_client_protocol::Error::internal_error()));
             Box::pin(async move { answer })
         }
+
+        fn complete_elicitation(&self, _id: &str) {}
 
         fn create_elicitation(
             &self,
@@ -1556,7 +1660,10 @@ mod tests {
         serve_dialog(
             &*client,
             &SessionId::new("s1"),
-            DialogCaps { elicitation: true },
+            DialogCaps {
+                elicitation: true,
+                links: false,
+            },
             0,
             req,
         )
@@ -1602,6 +1709,8 @@ mod tests {
             {
                 Box::pin(std::future::pending())
             }
+            fn complete_elicitation(&self, _id: &str) {}
+
             fn create_elicitation(
                 &self,
                 _request: CreateElicitationRequest,
@@ -1652,6 +1761,8 @@ mod tests {
             {
                 Box::pin(std::future::pending())
             }
+            fn complete_elicitation(&self, _id: &str) {}
+
             fn create_elicitation(
                 &self,
                 _request: CreateElicitationRequest,
@@ -1745,7 +1856,10 @@ mod tests {
         serve_dialog(
             &*client,
             &SessionId::new("s1"),
-            DialogCaps { elicitation: true },
+            DialogCaps {
+                elicitation: true,
+                links: false,
+            },
             0,
             req,
         )
@@ -1785,7 +1899,10 @@ mod tests {
         serve_dialog(
             &*client,
             &SessionId::new("s1"),
-            DialogCaps { elicitation: true },
+            DialogCaps {
+                elicitation: true,
+                links: false,
+            },
             0,
             req,
         )
@@ -2101,5 +2218,94 @@ mod tests {
         assert!(!DialogCaps::from_client(&view).elicitation);
         view.elicitation = true;
         assert!(DialogCaps::from_client(&view).elicitation);
+    }
+
+    async fn elicited(
+        caps: DialogCaps,
+        answer: Option<ElicitationAction>,
+        request: ElicitRequest,
+    ) -> (Option<ElicitReply>, Vec<Value>) {
+        let client = FakeClient::new();
+        if let Some(action) = answer {
+            let answer = CreateElicitationResponse::new(action);
+            client.elicitation.lock().unwrap().push(Ok(answer));
+        }
+        let reply = elicit(&client, &SessionId::new("s1"), caps, request).await;
+        let sent = client.elicited.lock().unwrap();
+        let sent = sent.iter().map(|sent| serde_json::to_value(sent).unwrap());
+        (reply, sent.collect())
+    }
+
+    const EVERYTHING: DialogCaps = DialogCaps {
+        elicitation: true,
+        links: true,
+    };
+
+    /// The client gets every field at once, in ACP's spelling, and its answer comes back typed.
+    #[tokio::test]
+    async fn a_whole_form_reaches_the_client_and_its_answer_comes_back() {
+        let form = ElicitRequest::Form {
+            message: "Where to deploy?".to_string(),
+            schema: json!({
+                "type": "object",
+                "properties": {
+                    "region": {"type": "string", "enum": ["a", "b"], "enumNames": ["Alpha", "Beta"]},
+                    "count": {"type": "integer", "minimum": 1, "maximum": 9},
+                    "dry": {"type": "boolean", "default": true},
+                    "tags": {"type": "array", "items": {"type": "string", "enum": ["x", "y"]}},
+                },
+                "required": ["region"],
+            }),
+        };
+        let content = json!({"region": "b", "count": 3, "dry": false, "tags": ["x"]});
+        let accept = ElicitationAcceptAction::new()
+            .content(serde_json::from_value::<BTreeMap<_, _>>(content.clone()).unwrap());
+        let (reply, sent) = elicited(EVERYTHING, Some(accept.into()), form.clone()).await;
+        assert_eq!(reply, Some(ElicitReply::Accept(content)));
+        assert_eq!(sent[0]["mode"], "form");
+        assert_eq!(sent[0]["message"], "Where to deploy?");
+        let schema = &sent[0]["requestedSchema"];
+        assert_eq!(
+            schema["properties"]["region"],
+            json!({"type": "string", "oneOf": [
+                {"const": "a", "title": "Alpha"}, {"const": "b", "title": "Beta"},
+            ]})
+        );
+        assert_eq!(schema["properties"]["count"]["maximum"], 9);
+        assert_eq!(schema["required"], json!(["region"]));
+
+        let decline = Some(ElicitationAction::Decline);
+        let (reply, _) = elicited(EVERYTHING, decline, form.clone()).await;
+        assert_eq!(reply, Some(ElicitReply::Decline));
+        // The client answers with an error.
+        let (reply, _) = elicited(EVERYTHING, None, form.clone()).await;
+        assert_eq!(reply, Some(ElicitReply::Cancel));
+        let (reply, sent) = elicited(DialogCaps::default(), None, form).await;
+        assert_eq!((reply, sent.len()), (None, 0), "nobody was asked");
+    }
+
+    #[tokio::test]
+    async fn a_page_goes_only_to_a_client_that_opens_pages() {
+        let link = ElicitRequest::Link {
+            id: "sign-in-1".to_string(),
+            message: "Sign in".to_string(),
+            url: "https://example.com/authorize".to_string(),
+        };
+        let accept = Some(ElicitationAcceptAction::new().into());
+        let (reply, sent) = elicited(EVERYTHING, accept, link.clone()).await;
+        assert_eq!(reply, Some(ElicitReply::Accept(json!({}))));
+        assert_eq!(
+            sent[0],
+            json!({
+                "mode": "url", "sessionId": "s1", "elicitationId": "sign-in-1",
+                "url": "https://example.com/authorize", "message": "Sign in",
+            })
+        );
+        let forms_only = DialogCaps {
+            elicitation: true,
+            links: false,
+        };
+        let (reply, sent) = elicited(forms_only, None, link).await;
+        assert_eq!((reply, sent.len()), (None, 0));
     }
 }

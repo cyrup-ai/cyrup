@@ -380,6 +380,17 @@ impl ConfigDirs {
     }
 }
 
+/// `1`, `true` or `yes`: cyrup reads no MCP configuration file, neither the
+/// user's nor the project's. For an editor that hands over the servers of each chat itself. A
+/// variable rather than an option, because the processes that run subagents get it too.
+pub const NO_MCP_FILES_VAR: &str = "CYRUP_NO_MCP_FILES";
+
+/// Whether [`NO_MCP_FILES_VAR`] is set.
+#[must_use]
+pub fn mcp_files_disabled() -> bool {
+    std::env::var(NO_MCP_FILES_VAR).is_ok_and(|value| truthy(&value))
+}
+
 #[cfg(test)]
 #[allow(clippy::unwrap_used, clippy::expect_used)]
 mod tests {

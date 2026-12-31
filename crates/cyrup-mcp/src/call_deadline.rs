@@ -44,8 +44,10 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
 
-use rmcp::model::ProgressToken;
+use rmcp::model::{ProgressNotificationParam, ProgressToken};
 use tokio::sync::watch;
+
+use crate::proxy::ProgressSink;
 // `tokio::time::Instant`, NOT `std::time::Instant`: the elapsed figure this deadline subtracts has
 // to come from the same clock [`tokio::time::sleep`] reads, or a paused-clock test measures a
 // pause against real wall time and the two disagree by exactly the amount under test. Outside a
@@ -225,11 +227,21 @@ pub struct CallDeadlines {
     inner: Mutex<Registry>,
 }
 
+struct Listener(ProgressSink);
+
+impl std::fmt::Debug for Listener {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Listener")
+    }
+}
+
 #[derive(Debug, Default)]
 struct Registry {
     servers: HashMap<String, ServerPauses>,
     /// `progressToken → deadline`, for [`CallDeadlines::progress`].
     by_token: HashMap<ProgressToken, Weak<CallDeadline>>,
+    /// `progressToken → who wants to see it`, for [`CallDeadlines::report`].
+    listeners: HashMap<ProgressToken, Listener>,
 }
 
 #[derive(Debug, Default)]
@@ -303,6 +315,7 @@ impl CallDeadlines {
             }
             if let Some(token) = token {
                 registry.by_token.remove(token);
+                registry.listeners.remove(token);
             }
         });
         deadline.pause();
@@ -359,6 +372,25 @@ impl CallDeadlines {
         let deadline = self.with(|registry| registry.by_token.get(token).and_then(Weak::upgrade));
         if let Some(deadline) = deadline {
             deadline.restart();
+        }
+    }
+
+    /// Show the progress of the call with this token to `listener`, until [`Self::release`].
+    pub fn listen(&self, token: ProgressToken, listener: ProgressSink) {
+        self.with(|registry| registry.listeners.insert(token, Listener(listener)));
+    }
+
+    /// Hand a progress notification to whoever listens to its call.
+    pub fn report(&self, progress: &ProgressNotificationParam) {
+        let listener = self.with(|registry| {
+            registry
+                .listeners
+                .get(&progress.progress_token)
+                .map(|listener| Arc::clone(&listener.0))
+        });
+        // Outside the lock: the listener is the tool's own.
+        if let Some(listener) = listener {
+            listener(progress);
         }
     }
 
@@ -609,5 +641,26 @@ mod tests {
         deadlines.prompt_opened("srv");
         deadlines.prompt_closed("srv");
         assert!(deadline.snapshot().is_none(), "release pauses it");
+    }
+
+    /// The progress of a call goes to the one who listens to that call, for as long as it runs.
+    #[tokio::test]
+    async fn progress_is_reported_to_the_listener_of_its_call_until_the_release() {
+        let deadlines = CallDeadlines::default();
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let registered = deadlines.register("srv", Duration::from_secs(1));
+        deadlines.index_token(token(1), &registered.deadline);
+        let sink = Arc::clone(&seen);
+        deadlines.listen(
+            token(1),
+            Arc::new(move |progress: &ProgressNotificationParam| {
+                sink.lock().unwrap().push(progress.progress);
+            }),
+        );
+        deadlines.report(&ProgressNotificationParam::new(token(1), 1.0));
+        deadlines.report(&ProgressNotificationParam::new(token(2), 2.0));
+        deadlines.release("srv", Some(&token(1)), &registered.deadline);
+        deadlines.report(&ProgressNotificationParam::new(token(1), 3.0));
+        assert_eq!(*seen.lock().unwrap(), [1.0]);
     }
 }

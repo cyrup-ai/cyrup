@@ -92,7 +92,8 @@ use cyrup_provider::Provider;
 use cyrup_provider::faux::{
     FauxProvider, FauxResponseStep, faux_assistant_message, faux_text, faux_tool_call_with_id,
 };
-use cyrup_session_svc::{AgentSession, SessionBuilder, SessionConfig};
+use cyrup_session_svc::{AgentSession, AgentSessionEvent, AppMode, SessionBuilder, SessionConfig};
+use futures::StreamExt as _;
 use serde_json::Value;
 use tempfile::TempDir;
 
@@ -161,6 +162,8 @@ while IFS= read -r line; do
       ;;
     *'"method":"tools/call"'*)
       printf '%s\n' "$line" >> "$3"
+      token=$(printf '%s' "$line" | sed -n 's/.*"progressToken":\([0-9]*\).*/\1/p')
+      printf '{"jsonrpc":"2.0","method":"notifications/progress","params":{"progressToken":%s,"progress":1,"total":2,"message":"working"}}\n' "$token"
       text=$(printf '%s' "$line" | sed -n 's/.*"text":"\([^"]*\)".*/\1/p')
       printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"echoed:%s"}],"isError":false}}\n' "$id" "$text"
       ;;
@@ -183,6 +186,8 @@ struct Fixture {
     handshook: PathBuf,
     /// `$3` — every `tools/call` request line the server read, in order.
     calls: PathBuf,
+    /// The host gives the session the server of `mcp.json`, and cyrup does not read the file.
+    from_host: bool,
 }
 
 /// A temp `<agent_dir>` carrying an `mcp.json` at the USER rung (`McpDirs::user_config`) that names
@@ -254,6 +259,7 @@ fn fixture_with(direct_tools: impl Into<Value>) -> Fixture {
         started,
         handshook,
         calls,
+        from_host: false,
     }
 }
 
@@ -273,6 +279,9 @@ fn calls_received(fx: &Fixture) -> Vec<Value> {
 fn config(fx: &Fixture) -> SessionConfig {
     let mut cfg = SessionConfig::new(fx.cwd.clone(), fx.agent_dir.clone());
     cfg.trust_override = Some(true);
+    if fx.from_host {
+        cfg.app_mode = AppMode::Acp;
+    }
     cfg
 }
 
@@ -285,7 +294,16 @@ fn config(fx: &Fixture) -> SessionConfig {
 /// generation slots (`state()`, `proxy_ctx()`, `dispatch()`) to know when the SPAWNED build has
 /// committed. The session gets the same `Arc`, coerced at the attach.
 fn adapter(fx: &Fixture) -> Arc<McpExtension> {
-    let dirs = cyrup_mcp::dirs::McpDirs::new(fx.agent_dir.clone(), fx.cwd.clone());
+    let mut dirs = cyrup_mcp::dirs::McpDirs::new(fx.agent_dir.clone(), fx.cwd.clone());
+    if fx.from_host {
+        let file = std::fs::read_to_string(fx.agent_dir.join("mcp.json")).unwrap();
+        let mut file: Value = serde_json::from_str(&file).unwrap();
+        let mut server: cyrup_mcp::config::ServerEntry =
+            serde_json::from_value(file["mcpServers"][SERVER].take()).unwrap();
+        server.literal = true;
+        let servers = std::iter::once((SERVER.to_string(), server)).collect();
+        dirs = dirs.without_files().with_host_servers(servers);
+    }
     McpExtension::with_config(dirs, None)
         .with_home(fx.agent_dir.clone())
         .into_arc()
@@ -485,13 +503,24 @@ async fn drive_tool_call(
         let _state = await_live_connection(&ext).await;
     }
 
-    // The stream is dropped on purpose: `wait_for_idle` is what settles the turn, and
-    // `late_tools.rs` drives a turn the same way.
-    let _stream = session
+    let events: Vec<AgentSessionEvent> = session
         .prompt("use the mcp surface")
         .await
-        .expect("prompt accepted");
+        .expect("prompt accepted")
+        .collect()
+        .await;
     session.wait_for_idle().await;
+    let updates: Vec<String> = events
+        .iter()
+        .filter_map(|event| match event {
+            AgentSessionEvent::ToolExecutionUpdate { partial_result, .. } => {
+                partial_result["content"][0]["text"]
+                    .as_str()
+                    .map(str::to_string)
+            }
+            _ => None,
+        })
+        .collect();
 
     let offered = offered.lock().unwrap().clone();
     assert!(
@@ -530,6 +559,8 @@ async fn drive_tool_call(
                 is_error,
                 details,
                 offered: offered.clone(),
+                updates: updates.clone(),
+                session_id: session.session_id().to_string(),
             }),
             _ => None,
         })
@@ -557,6 +588,9 @@ struct GatewayAnswer {
     /// `was_offered` answers "at all"; iterating `offered` directly answers "on every turn", and
     /// [`the_live_surface_carries_the_servers_discovered_catalog`] needs the second one.
     offered: Vec<Vec<String>>,
+    /// What the call showed while it ran.
+    updates: Vec<String>,
+    session_id: String,
 }
 
 impl GatewayAnswer {
@@ -1157,6 +1191,37 @@ async fn a_direct_tool_call_tells_the_server_the_models_tool_call_id() {
         serde_json::json!(answer.tool_call_id.as_str()),
         "the server was told the model's own tool call id: {call}"
     );
+}
+
+/// The server's progress notifications are updates of the tool call, on both routes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_servers_progress_is_shown_with_the_call() {
+    let text = serde_json::json!({ "text": "pong" });
+    let gateway = serde_json::json!({ "tool": DIRECT_TOOL, "server": SERVER, "args": text });
+    for (tool, args) in [(DIRECT_TOOL, text), (PROXY_TOOL, gateway)] {
+        let (_ext, answer) = call_tool(&fixture(), tool, args).await;
+        assert!(answer.text.contains(SERVER_ANSWER), "{answer:?}");
+        assert_eq!(answer.updates, ["working (1/2)"], "{tool}");
+    }
+}
+
+/// A server that the host gave the session is told which session a call is made in, as the host
+/// knows both. A server from a configuration file is not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn only_the_hosts_own_server_is_told_the_session() {
+    for from_host in [true, false] {
+        let mut fx = fixture();
+        fx.from_host = from_host;
+        let args = serde_json::json!({ "text": "pong" });
+        let (_ext, answer) = call_tool(&fx, DIRECT_TOOL, args).await;
+        assert!(answer.text.contains(SERVER_ANSWER), "{answer:?}");
+        assert_eq!(
+            the_one_call(&fx)["params"]["_meta"]
+                .get("cyrup/sessionId")
+                .and_then(Value::as_str),
+            from_host.then_some(answer.session_id.as_str()),
+        );
+    }
 }
 
 /// **MCP-609, gateway route.** Through `mcp({tool: …})` the id the server is told is the id of the

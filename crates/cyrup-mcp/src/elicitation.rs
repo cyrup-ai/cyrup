@@ -29,6 +29,8 @@ use serde_json::{Map, Value, json};
 use std::collections::HashSet;
 use std::sync::Arc;
 
+use cyrup_ext::{ElicitReply, ElicitRequest};
+
 use crate::owner::McpDialog;
 
 /// `ElicitationValue` (`elicitation-handler.ts:15`) — `string | number | boolean | string[] |
@@ -674,19 +676,24 @@ pub fn coerce_and_validate(
     }
 
     let rendered = Value::Object(output);
-    // `new AjvJsonSchemaValidator().getValidator(requestedSchema)(output)` (`:260-264`).
     let as_value = serde_json::to_value(schema)
         .map_err(|error| internal_msg(&invalid_elicitation_response(&error.to_string())))?;
-    let validator = options
-        .validators
-        .get_or_compile(&as_value)
-        .map_err(|error| internal_msg(&invalid_elicitation_response(&error.to_string())))?;
-    if let Err(error) = validator.validate(&rendered) {
-        return Err(internal_msg(&invalid_elicitation_response(
-            &error.to_string(),
-        )));
-    }
+    assert_matches_schema(options, &as_value, &rendered)?;
     Ok(rendered)
+}
+
+/// `new AjvJsonSchemaValidator().getValidator(requestedSchema)(output)` (`:260-264`).
+fn assert_matches_schema(
+    options: &ElicitationOptions,
+    schema: &Value,
+    content: &Value,
+) -> Result<(), ErrorData> {
+    options
+        .validators
+        .get_or_compile(schema)
+        .map_err(|error| internal_msg(&invalid_elicitation_response(&error.to_string())))?
+        .validate(content)
+        .map_err(|error| internal_msg(&invalid_elicitation_response(&error.to_string())))
 }
 
 /// `Number(value)` over an already-typed field.
@@ -807,6 +814,25 @@ pub async fn handle_form_elicitation(
     let properties = ordered_properties(schema);
 
     let gate = format!("MCP Input Request\nServer: {server}\n\n{message}");
+    // [CYRUP-DELTA, upward] A front end with forms gets the whole one. Without one, the fields are
+    // asked one at a time, as upstream does.
+    if let Ok(fields) = serde_json::to_value(schema) {
+        let form = ElicitRequest::Form {
+            message: gate.clone(),
+            schema: fields.clone(),
+        };
+        match dialog.elicit(form).await {
+            None => {}
+            Some(ElicitReply::Accept(content)) => {
+                assert_matches_schema(options, &fields, &content)?;
+                return Ok(ElicitResult::new(ElicitationAction::Accept).with_content(content));
+            }
+            Some(ElicitReply::Decline) => {
+                return Ok(ElicitResult::new(ElicitationAction::Decline));
+            }
+            Some(ElicitReply::Cancel) => return Ok(ElicitResult::new(ElicitationAction::Cancel)),
+        }
+    }
     match dialog.select(&gate, &[CONTINUE, DECLINE]).await.as_deref() {
         None => return Ok(ElicitResult::new(ElicitationAction::Cancel)),
         Some(DECLINE) => return Ok(ElicitResult::new(ElicitationAction::Decline)),
@@ -872,6 +898,12 @@ pub async fn handle_form_elicitation(
     }
 }
 
+/// The front end's id for a page that a server asked for. Two servers can choose the same id.
+#[must_use]
+pub fn link_id(server: &str, elicitation_id: &str) -> String {
+    format!("{server}/{elicitation_id}")
+}
+
 /// `handleUrlElicitation` (`elicitation-handler.ts:305-344`).
 ///
 /// # Errors
@@ -897,6 +929,22 @@ pub async fn handle_url_elicitation(
     let Some(dialog) = options.session.dialog() else {
         return Ok(ElicitResult::new(ElicitationAction::Decline));
     };
+
+    // [CYRUP-DELTA, upward] A front end that opens pages asks by itself, with the address in view.
+    let link = ElicitRequest::Link {
+        id: link_id(server, elicitation_id),
+        message: format!("MCP Browser Request\nServer: {server}\n\n{message}"),
+        url: url.to_string(),
+    };
+    match dialog.elicit(link).await {
+        None => {}
+        Some(ElicitReply::Accept(_)) => {
+            (options.on_url_accepted)(server, elicitation_id);
+            return Ok(ElicitResult::new(ElicitationAction::Accept));
+        }
+        Some(ElicitReply::Decline) => return Ok(ElicitResult::new(ElicitationAction::Decline)),
+        Some(ElicitReply::Cancel) => return Ok(ElicitResult::new(ElicitationAction::Cancel)),
+    }
 
     // `Host:` is host+port — `Url::host_str` drops the port and `URL.host` in JS keeps it, so a
     // non-default port must be re-appended or the user is shown a different address than the one

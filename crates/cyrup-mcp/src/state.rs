@@ -359,6 +359,7 @@ impl McpState {
         let mut options = crate::oauth::AuthenticateOptions::new(storage);
         options.runtime = Some(Arc::clone(&self.oauth_runtime));
         options.signal = Some(cancel.clone());
+        options.sign_in = self.dialog().map(crate::oauth::ask_to_sign_in);
         options
     }
 }

@@ -99,6 +99,11 @@ impl Acp {
     }
 
     fn start_with(extra: &[&str], env: &[(&str, &str)]) -> Self {
+        Self::start_for(json!({"terminal": true}), extra, env)
+    }
+
+    /// [`Self::start_with`] for a client with these capabilities.
+    fn start_for(capabilities: Value, extra: &[&str], env: &[(&str, &str)]) -> Self {
         let tmp = TempDir::new().unwrap();
         let home = tmp.path().join("home");
         let project = tmp.path().join("project");
@@ -149,7 +154,7 @@ impl Acp {
         // the dialog capabilities, so it is sent once here rather than per test.
         acp.send(json!({
             "jsonrpc": "2.0", "id": 1, "method": "initialize",
-            "params": {"protocolVersion": 1, "clientCapabilities": {"terminal": true}}
+            "params": {"protocolVersion": 1, "clientCapabilities": capabilities}
         }));
         acp.answer(1);
         acp
@@ -252,6 +257,16 @@ impl Acp {
                         .is_some_and(|t| t.starts_with(prefix))
             },
         )
+    }
+
+    /// Read until the agent sends a `method` of its own, and return the whole frame.
+    fn request(&mut self, method: &str) -> Value {
+        loop {
+            let frame = self.next_frame(&format!("`{method}` from the agent"));
+            if frame["method"] == method {
+                return frame;
+            }
+        }
     }
 
     /// Read until a `session/update` of `kind` arrives, and return its `update` object.
@@ -1466,5 +1481,203 @@ fn every_agent_method_the_schema_declares_is_answered() {
          serve them, or add them to cyrup_acp::connection::DECLINED_METHODS: \
          {undeclared_not_found:?}"
     );
+    acp.shutdown();
+}
+
+// ------------------------------------------------------------------------------------------
+// The MCP servers of a session
+// ------------------------------------------------------------------------------------------
+
+/// An MCP server that writes down what it was started with, and each method it is asked, in the
+/// file `$1`. It has the one tool `echo`.
+#[cfg(unix)]
+const MCP_SERVER: &str = r#"
+printf 'argument %s\ntoken %s\n' "$2" "$TOKEN" >> "$1"
+while IFS= read -r line; do
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  version=$(printf '%s' "$line" | sed -n 's/.*"protocolVersion":"\([^"]*\)".*/\1/p')
+  printf '%s\n' "$line" | sed -n 's/.*"method":"\([^"]*\)".*/\1/p' >> "$1"
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"%s","capabilities":{"tools":{}},"serverInfo":{"name":"fixture","version":"1"}}}\n' "$id" "$version" ;;
+    *'"method":"tools/list"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"echo","inputSchema":{"type":"object"}}]}}\n' "$id" ;;
+  esac
+done
+"#;
+
+/// The editor's entry for an [`MCP_SERVER`] that writes in `log`.
+#[cfg(unix)]
+fn mcp_server(name: &str, log: &Path) -> Value {
+    json!({
+        "name": name,
+        "command": "/bin/sh",
+        "args": ["-c", MCP_SERVER, "sh", log, "${HOME}"],
+        "env": [{"name": "TOKEN", "value": "!echo ran"}],
+    })
+}
+
+/// What a server wrote in `log`, once it was asked for its tools.
+#[cfg(unix)]
+fn listed(log: &Path) -> String {
+    let started = std::time::Instant::now();
+    loop {
+        let text = std::fs::read_to_string(log).unwrap_or_default();
+        if text.contains("tools/list") {
+            return text;
+        }
+        assert!(started.elapsed() < WAIT, "the server was not asked: {text}");
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
+/// Give the user a server of their own, in the file that every MCP client reads.
+#[cfg(unix)]
+fn configure_home_server(home: &Path, log: &Path) {
+    let dir = home.join(".config/mcp");
+    std::fs::create_dir_all(&dir).unwrap();
+    let config = json!({"mcpServers": {"home": {
+        "command": "/bin/sh", "args": ["-c", MCP_SERVER, "sh", log, "home"], "lifecycle": "eager",
+    }}});
+    std::fs::write(dir.join("mcp.json"), config.to_string()).unwrap();
+}
+
+/// The servers that the editor sends with a session are started with exactly the values it sent,
+/// and an open session goes on with another list when the editor resumes it with one. With
+/// `CYRUP_NO_MCP_FILES`, a server from the user's own files is not started.
+#[cfg(unix)]
+#[test]
+fn a_session_has_the_mcp_servers_the_editor_gives_it() {
+    let mut acp = Acp::start_with(&[], &[("CYRUP_NO_MCP_FILES", "1")]);
+    let log = |name: &str| acp.home.join(name);
+    let (home_log, first, second) = (log("home.log"), log("first.log"), log("second.log"));
+    configure_home_server(&acp.home, &home_log);
+
+    acp.send(json!({
+        "jsonrpc": "2.0", "id": 2, "method": "session/new",
+        "params": {"cwd": acp.project, "mcpServers": [mcp_server("first", &first)]}
+    }));
+    let response = acp.answer(2);
+    let session = response["result"]["sessionId"].as_str().unwrap().to_owned();
+    let seen = listed(&first);
+    assert!(
+        seen.starts_with("argument ${HOME}\ntoken !echo ran\n"),
+        "the values are the editor's, not a configuration: {seen}"
+    );
+
+    acp.send(json!({
+        "jsonrpc": "2.0", "id": 3, "method": "session/resume",
+        "params": {
+            "sessionId": session, "cwd": acp.project,
+            "mcpServers": [mcp_server("second", &second)]
+        }
+    }));
+    let response = acp.answer(3);
+    assert!(response.get("error").is_none(), "{response}");
+    listed(&second);
+    let starts = |log: &Path| {
+        let text = std::fs::read_to_string(log).unwrap_or_default();
+        text.matches("argument ").count()
+    };
+    assert_eq!(
+        starts(&first),
+        1,
+        "the server that was taken away stays away"
+    );
+    assert_eq!(starts(&home_log), 0, "the user's own server was started");
+    acp.shutdown();
+}
+
+/// Without `CYRUP_NO_MCP_FILES` the user's own servers are there too.
+#[cfg(unix)]
+#[test]
+fn the_editors_mcp_servers_come_on_top_of_the_users() {
+    let mut acp = Acp::start_with(&[], &[]);
+    let (home_log, sent) = (acp.home.join("home.log"), acp.home.join("sent.log"));
+    configure_home_server(&acp.home, &home_log);
+    acp.send(json!({
+        "jsonrpc": "2.0", "id": 2, "method": "session/new",
+        "params": {"cwd": acp.project, "mcpServers": [mcp_server("sent", &sent)]}
+    }));
+    let response = acp.answer(2);
+    assert!(response.get("error").is_none(), "{response}");
+    listed(&sent);
+    listed(&home_log);
+    acp.shutdown();
+}
+
+/// An MCP server that writes each line it gets in the file `$1`, and asks for a form and for a page
+/// before it says which tools it has.
+#[cfg(unix)]
+const ASKING_MCP_SERVER: &str = r#"
+while IFS= read -r line; do
+  printf '%s\n' "$line" >> "$1"
+  id=$(printf '%s' "$line" | sed -n 's/.*"id":\([0-9]*\).*/\1/p')
+  version=$(printf '%s' "$line" | sed -n 's/.*"protocolVersion":"\([^"]*\)".*/\1/p')
+  case "$line" in
+    *'"method":"initialize"'*)
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"%s","capabilities":{"tools":{}},"serverInfo":{"name":"fixture","version":"1"}}}\n' "$id" "$version" ;;
+    *'"method":"tools/list"'*)
+      list=$id
+      printf '{"jsonrpc":"2.0","id":901,"method":"elicitation/create","params":{"message":"Where to?","requestedSchema":{"type":"object","properties":{"region":{"type":"string"},"count":{"type":"integer"}},"required":["region"]}}}\n' ;;
+    *'"id":901'*)
+      printf '{"jsonrpc":"2.0","id":902,"method":"elicitation/create","params":{"mode":"url","message":"Allow it","url":"https://example.com/allow","elicitationId":"allow-1"}}\n' ;;
+    *'"id":902'*)
+      printf '{"jsonrpc":"2.0","method":"notifications/elicitation/complete","params":{"elicitationId":"allow-1"}}\n'
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[]}}\n' "$list" ;;
+  esac
+done
+"#;
+
+/// A server's form reaches the editor whole, and so does its request to open a page. The answers go
+/// back to the server, and the editor hears when the page has done its work.
+#[cfg(unix)]
+#[test]
+fn an_mcp_server_can_ask_the_editor_for_a_form_and_a_page() {
+    let mut acp = Acp::start_for(
+        json!({"elicitation": {"form": {}, "url": {}}}),
+        &[],
+        &[("CYRUP_NO_MCP_FILES", "1")],
+    );
+    let log = acp.home.join("asking.log");
+    acp.send(json!({
+        "jsonrpc": "2.0", "id": 2, "method": "session/new",
+        "params": {"cwd": acp.project, "mcpServers": [{
+            "name": "asking", "command": "/bin/sh", "env": [],
+            "args": ["-c", ASKING_MCP_SERVER, "sh", log],
+        }]}
+    }));
+    let form = acp.request("elicitation/create");
+    assert_eq!(form["params"]["mode"], "form", "{form}");
+    let fields = &form["params"]["requestedSchema"]["properties"];
+    assert_eq!(fields["region"]["type"], "string", "{form}");
+    assert_eq!(fields["count"]["type"], "integer", "{form}");
+    acp.send(json!({
+        "jsonrpc": "2.0", "id": form["id"],
+        "result": {"action": "accept", "content": {"region": "north", "count": 2}}
+    }));
+    let page = acp.request("elicitation/create");
+    assert_eq!(page["params"]["mode"], "url", "{page}");
+    assert_eq!(page["params"]["url"], "https://example.com/allow");
+    acp.send(json!({"jsonrpc": "2.0", "id": page["id"], "result": {"action": "accept"}}));
+    let done = acp.request("elicitation/complete");
+    assert_eq!(
+        done["params"]["elicitationId"],
+        page["params"]["elicitationId"]
+    );
+
+    let seen = std::fs::read_to_string(&log).unwrap();
+    let answer = |id: u64| {
+        seen.lines()
+            .filter_map(|line| serde_json::from_str::<Value>(line).ok())
+            .find(|frame| frame["id"] == id && frame.get("result").is_some())
+            .unwrap_or_else(|| panic!("no answer to {id} in:\n{seen}"))["result"]
+            .clone()
+    };
+    assert_eq!(
+        answer(901),
+        json!({"action": "accept", "content": {"region": "north", "count": 2}})
+    );
+    assert_eq!(answer(902)["action"], "accept");
     acp.shutdown();
 }

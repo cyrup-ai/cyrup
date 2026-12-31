@@ -372,21 +372,21 @@ impl McpToolDispatch for McpDispatch {
     ///
     /// `call_id` is pi's `toolCallId`, which `direct-tools.ts:139` @v5.0.0 passes to the executor
     /// and `:321` sends to the server as `_meta["pi-mcp-adapter/toolCallId"]`
-    /// ([`crate::proxy::OriginatingCall`], MCP-609). `on_update` is unused because no phase of this
-    /// path streams; the trait fixes the signature, so it keeps its name with an underscore rather
-    /// than being dropped.
+    /// ([`crate::proxy::OriginatingCall`], MCP-609). `on_update` gets the server's progress
+    /// notifications.
     async fn call_direct(
         &self,
         spec: &DirectToolSpec,
         call_id: ToolCallId,
         params: Value,
         cancel: CancelToken,
-        _on_update: ToolUpdateSink,
+        on_update: ToolUpdateSink,
     ) -> Result<ToolResult, ToolError> {
         // `throwIfAborted(signal)` (`direct-tools.ts:140` @v5.2.0): a call cancelled before it
         // began does not wait for anything.
         crate::abort::throw_if_aborted(&cancel, None)
             .map_err(|error| ToolError::new(error.to_string()))?;
+        let call = OriginatingCall::of(&call_id).map(|call| call.reporting_to(on_update));
         loop {
             let gate = self.gate(&spec.server_name, &cancel).await;
             let ctx = match gate.outcome {
@@ -445,7 +445,7 @@ impl McpToolDispatch for McpDispatch {
                 &cancel,
                 // `direct-tools.ts:440` `spec.resourceUri ? "resource" : "direct"`.
                 Some(ApprovalOrigin::for_direct_tool(spec.resource_uri.as_ref())),
-                OriginatingCall::of(&call_id).as_ref(),
+                call.as_ref(),
             )
             .await;
             // MCP-641 — the call went through its server's route before the commit, and a second build

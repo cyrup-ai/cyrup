@@ -420,6 +420,11 @@ impl cyrup_ext::HostServices for OwnedServices {
         ) -> Option<String> => None;
         fn editor(&self, title: &str, initial: &str) -> Option<String> => None;
         fn custom(&self, spec: &serde_json::Value) -> Option<String> => None;
+        fn elicit(
+            &self,
+            request: &cyrup_ext::ElicitRequest
+        ) -> Option<cyrup_ext::ElicitReply> => Some(cyrup_ext::ElicitReply::Cancel);
+        fn elicit_finished(&self, id: &str) => ();
         fn open_overlay(
             &self,
             overlay: Box<dyn cyrup_ext::InteractiveOverlay>
@@ -728,6 +733,24 @@ impl McpDialog {
         })
         .await
         .flatten()
+    }
+
+    /// Ask with the front end's own form or page ([`cyrup_ext::HostServices::elicit`]). `None` is a
+    /// front end without one, and nobody was asked.
+    pub async fn elicit(
+        &self,
+        request: cyrup_ext::ElicitRequest,
+    ) -> Option<cyrup_ext::ElicitReply> {
+        let _guards = self.enter().await;
+        self.on_blocking_pool(move |services| services.elicit(&request))
+            .await
+            // The dialog panicked: refuse, rather than ask again in another way.
+            .unwrap_or(Some(cyrup_ext::ElicitReply::Cancel))
+    }
+
+    /// The page of an [`cyrup_ext::ElicitRequest::Link`] has done its work.
+    pub fn elicit_finished(&self, id: &str) {
+        self.services.elicit_finished(id);
     }
 
     /// `ui.notify(message, kind)` — fire-and-forget, and deliberately NOT under [`Self::enter`].

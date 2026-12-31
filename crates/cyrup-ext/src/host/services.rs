@@ -431,6 +431,39 @@ impl std::fmt::Debug for HostProviderAuth {
     }
 }
 
+/// Something to ask the person in one go, besides the four plain dialogs: a whole form, or to open
+/// a page in their browser ([`HostServices::elicit`]).
+#[derive(Clone, Debug, PartialEq)]
+pub enum ElicitRequest {
+    /// Fill in a form.
+    Form {
+        /// What the form is for.
+        message: String,
+        /// The fields, as the JSON Schema that MCP's `elicitation/create` defines.
+        schema: Value,
+    },
+    /// Open a page.
+    Link {
+        /// Names this request to [`HostServices::elicit_finished`].
+        id: String,
+        /// What the page is for.
+        message: String,
+        /// The page.
+        url: String,
+    },
+}
+
+/// The answer to an [`ElicitRequest`].
+#[derive(Clone, Debug, PartialEq)]
+pub enum ElicitReply {
+    /// The person agreed: the fields of a form by name, or an empty object for a page.
+    Accept(Value),
+    /// The person said no.
+    Decline,
+    /// The person closed the question.
+    Cancel,
+}
+
 /// The pluggable host backend for interactive capabilities (arch-08 §3.6). Every method defaults to
 /// "denied / empty" so the default host grants NO ambient authority; the session service overrides
 /// the ones it wants to expose. All methods are sync (the host runs them on its own executor; the
@@ -643,6 +676,15 @@ pub trait HostServices: Send + Sync {
     // `cyrup-ext-sdk/src/ctx/`. Note the tell: the citations ADDED by the EXT-021/EXT-047 pass
     // just above (`:151`, `:154`, `:164`, `:167`, `:170-175`) are all EXACT, so the rot is
     // confined to the original import of this block and is not a systematic misreading.
+    /// Show a whole form, or ask to open a page, where the front end has such a thing.
+    ///
+    /// `None` says that it does not, or not for this request, and that nobody was asked: the caller
+    /// then does what it does without it. Blocks until there is an answer, as [`Self::select`] does.
+    fn elicit(&self, _request: &ElicitRequest) -> Option<ElicitReply> {
+        None
+    }
+    /// What the page of [`ElicitRequest::Link`] was for is over, so the front end can stop waiting.
+    fn elicit_finished(&self, _id: &str) {}
     /// A notification toast (Pi `notify(message, type?)`, `types.ts:142` @v0.83.0).
     fn notify(&self, _message: &str, _kind: NotifyKind) {}
     /// A keyed status-bar segment (Pi `setStatus(key, text?)`, `types.ts:148` @v0.83.0); `None`
