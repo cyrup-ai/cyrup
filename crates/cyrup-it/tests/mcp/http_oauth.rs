@@ -2610,3 +2610,40 @@ async fn the_mcp_auth_command_refuses_a_headless_session_rather_than_pretending(
 
     session.dispose("quit").await;
 }
+
+/// An editor asks how the servers are doing, and lets the user sign in to one, without a command.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_client_signs_in_to_a_server_with_a_request() {
+    use cyrup_mcp::host_requests::{SERVERS, SIGN_IN};
+    let fixture = HttpMcpFixture::start().await;
+    let hx = harness(&fixture, true);
+    let (session, _ext, mut notices) = start_ui_session(&hx).await;
+    let host = session.ext_host();
+    let of = |status: &str| serde_json::json!({ "name": "fixture", "status": status });
+
+    // It waits for the first try itself.
+    let seen = host.request_native(SERVERS, &Value::Null).await;
+    let seen = seen.expect("known").expect("answers");
+    assert_eq!(seen["servers"][0], of("needsAuth"), "{seen}");
+
+    let browser = async {
+        let notice = notices.wait_for(URL_NOTICE_PREFIX).await;
+        loopback_get(&browser_redirect(&authorization_url_in(&notice))).await
+    };
+    let name = serde_json::json!({ "name": "fixture" });
+    let both = futures::future::join(host.request_native(SIGN_IN, &name), browser);
+    let (signed_in, status) = tokio::time::timeout(STEP_TIMEOUT, both).await.unwrap();
+    assert_eq!(status, 200);
+    assert_eq!(signed_in.unwrap().unwrap(), of("connected"));
+    let seen = host.request_native(SERVERS, &Value::Null).await;
+    assert_eq!(seen.unwrap().unwrap()["servers"][0], of("connected"));
+
+    for wrong in [
+        serde_json::json!({}),
+        serde_json::json!({ "name": "other" }),
+    ] {
+        let answer = host.request_native(SIGN_IN, &wrong).await.unwrap();
+        assert!(answer.is_err(), "{wrong}: {answer:?}");
+    }
+    assert!(host.request_native("other", &Value::Null).await.is_none());
+}

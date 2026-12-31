@@ -126,6 +126,8 @@ pub struct OAuthFlowConfig {
     pub client_id: Option<String>,
     /// The confidential-client secret, possibly still a `!command` expression.
     pub client_secret: Option<String>,
+    /// The secret is one, and never a `!` command, as [`ServerEntry::literal`] says.
+    pub literal: bool,
     /// Requested scopes, space-separated in one string (upstream's shape, not an array).
     pub scope: Option<String>,
     /// Extra authorization-URL parameters, already interpolated.
@@ -186,25 +188,34 @@ pub fn extract_oauth_config(definition: &ServerEntry) -> McpResult<OAuthFlowConf
         Some(OAuthSetting::Config(config)) => config,
     };
 
+    // The values of a server that the host gave are used as they are.
+    let read = |value: &str| {
+        if definition.literal {
+            value.to_owned()
+        } else {
+            interpolate_env_vars(value)
+        }
+    };
     let mut config = OAuthFlowConfig {
         grant_type: raw.grant_type,
+        literal: definition.literal,
         ..OAuthFlowConfig::default()
     };
 
     if let Some(client_id) = &raw.client_id {
-        config.client_id = Some(interpolate_env_vars(client_id));
+        config.client_id = Some(read(client_id));
     }
     if let Some(client_secret) = &raw.client_secret {
         // Preserve command expressions for the resolver; interpolation stays eager for ordinary
         // values (`mcp-auth-flow.ts:163`).
-        config.client_secret = Some(if client_secret.starts_with('!') {
+        config.client_secret = Some(if definition.literal || client_secret.starts_with('!') {
             client_secret.clone()
         } else {
-            interpolate_env_vars(client_secret)
+            read(client_secret)
         });
     }
     if let Some(scope) = &raw.scope {
-        config.scope = Some(interpolate_env_vars(scope));
+        config.scope = Some(read(scope));
     }
     if let Some(params) = &raw.authorization_params {
         let mut resolved = std::collections::BTreeMap::new();
@@ -214,33 +225,33 @@ pub fn extract_oauth_config(definition: &ServerEntry) -> McpResult<OAuthFlowConf
                     "OAuth authorizationParams keys must not be empty",
                 ));
             }
-            resolved.insert(key.clone(), interpolate_env_vars(value));
+            resolved.insert(key.clone(), read(value));
         }
         config.authorization_params = Some(resolved);
     }
     if let Some(redirect_uri) = &raw.redirect_uri {
-        let redirect_uri = interpolate_env_vars(redirect_uri).trim().to_string();
+        let redirect_uri = read(redirect_uri).trim().to_string();
         if redirect_uri.is_empty() {
             return Err(McpError::other("OAuth redirectUri must not be empty"));
         }
         config.redirect_uri = Some(redirect_uri);
     }
     if let Some(client_name) = &raw.client_name {
-        let client_name = interpolate_env_vars(client_name).trim().to_string();
+        let client_name = read(client_name).trim().to_string();
         if client_name.is_empty() {
             return Err(McpError::other("OAuth clientName must not be empty"));
         }
         config.client_name = Some(client_name);
     }
     if let Some(client_uri) = &raw.client_uri {
-        let client_uri = interpolate_env_vars(client_uri).trim().to_string();
+        let client_uri = read(client_uri).trim().to_string();
         if client_uri.is_empty() {
             return Err(McpError::other("OAuth clientUri must not be empty"));
         }
         config.client_uri = Some(client_uri);
     }
     if let Some(logo_uri) = &raw.logo_uri {
-        let logo_uri = interpolate_env_vars(logo_uri).trim().to_string();
+        let logo_uri = read(logo_uri).trim().to_string();
         if logo_uri.is_empty() {
             return Err(McpError::other("OAuth logoUri must not be empty"));
         }
@@ -2401,6 +2412,9 @@ async fn resolve_client_secret(
     let Some(raw) = config.client_secret.clone() else {
         return Ok(None);
     };
+    if config.literal {
+        return Ok(Some(raw));
+    }
     let context = format!("MCP server \"{server_name}\" OAuth clientSecret");
     crate::secrets::off_the_worker("MCP OAuth clientSecret resolution", move || {
         resolve_command_secret(&raw, &context).map(Some)

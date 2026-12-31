@@ -20,7 +20,7 @@ use cyrup_acp::{
     CommandFilter, McpServer, Meta, RuntimeRequest, SessionsRoot,
 };
 use cyrup_config::AppMode;
-use cyrup_mcp::config::{ServerEntry, StringRecord};
+use cyrup_mcp::config::{OAuthConfig, OAuthSetting, ServerEntry, StringRecord};
 use cyrup_sdk::core::CancelToken;
 use cyrup_session_svc::SessionFactory;
 
@@ -43,6 +43,10 @@ pub type BuildFactory = Box<
 /// `_meta.cyrup.requestTimeoutMs` on a server is how long one of its calls may go without an answer
 /// or progress, in milliseconds. Without it that is a minute, as for any other server.
 ///
+/// `_meta.cyrup.oauth` on an HTTP server is the client that is registered with its service, as
+/// `clientId`, `clientSecret`, `scope` and `redirectUri`, and `clientName` is the name to register one
+/// with. Without a `clientId`, cyrup registers one if the service lets it.
+///
 /// An SSE server is skipped, as `mcpCapabilities` says that cyrup has no SSE.
 fn mcp_servers(servers: &[McpServer]) -> McpServers {
     let record = |pairs: Vec<(&String, &String)>| -> Option<StringRecord> {
@@ -58,6 +62,18 @@ fn mcp_servers(servers: &[McpServer]) -> McpServers {
             .and_then(|meta| meta.get("cyrup"))
             .and_then(|cyrup| cyrup.get("requestTimeoutMs"))
             .and_then(serde_json::Value::as_f64)
+    };
+    let oauth = |meta: &Option<Meta>| {
+        let given = meta.as_ref()?.get("cyrup")?.get("oauth")?;
+        let text = |name: &str| given.get(name)?.as_str().map(str::to_owned);
+        Some(OAuthSetting::Config(OAuthConfig {
+            client_id: text("clientId"),
+            client_secret: text("clientSecret"),
+            scope: text("scope"),
+            redirect_uri: text("redirectUri"),
+            client_name: text("clientName"),
+            ..OAuthConfig::default()
+        }))
     };
     servers
         .iter()
@@ -90,6 +106,7 @@ fn mcp_servers(servers: &[McpServer]) -> McpServers {
                             .collect(),
                     ),
                     request_timeout_ms: timeout(&http.meta),
+                    oauth: oauth(&http.meta),
                     literal: true,
                     ..ServerEntry::default()
                 },
@@ -272,7 +289,11 @@ mod tests {
                 "type": "http",
                 "name": "docs",
                 "url": "https://docs.example/mcp",
-                "headers": [{ "name": "X-Key", "value": "$KEY" }]
+                "headers": [{ "name": "X-Key", "value": "$KEY" }],
+                "_meta": { "cyrup": { "oauth": {
+                    "clientId": "$ID", "clientSecret": "!not-a-command", "scope": "read",
+                    "redirectUri": "http://127.0.0.1:4000/back", "clientName": "An editor"
+                } } }
             },
             { "type": "sse", "name": "old", "url": "https://old.example/sse", "headers": [] }
         ]))
@@ -292,6 +313,15 @@ mod tests {
         assert_eq!(docs.url.as_deref(), Some("https://docs.example/mcp"));
         assert_eq!(docs.headers.as_ref().unwrap()["X-Key"], "$KEY");
         assert_eq!(docs.request_timeout_ms, None);
+        assert_eq!(files.oauth, None);
+        let oauth = cyrup_mcp::oauth::extract_oauth_config(docs).unwrap();
+        assert_eq!(oauth.client_id.as_deref(), Some("$ID"));
+        assert_eq!(oauth.client_secret.as_deref(), Some("!not-a-command"));
+        assert!(oauth.literal);
+        assert_eq!(oauth.scope.as_deref(), Some("read"));
+        let back = oauth.redirect_uri.as_deref();
+        assert_eq!(back, Some("http://127.0.0.1:4000/back"));
+        assert_eq!(oauth.client_name.as_deref(), Some("An editor"));
     }
 
     /// One watcher per CONNECTION, not per runtime. `runtime_ready` fires on every `session/new`

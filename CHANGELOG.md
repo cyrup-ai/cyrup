@@ -25,6 +25,8 @@ the newest is first. `/changelog` renders this file inside the agent, and a new 
   started, and answers it in the same turn.
 - An editor can branch a chat after any of its answers. The new chat knows nothing that came later, and
   the old one stays as it is.
+- An editor can ask how each MCP server is doing, and let the user sign in to one. It can send the
+  client ID and the secret that a service needs.
 - `-e builtin:permission-system` and `-e builtin:subagents` keep these two under `--no-extensions`.
 
 ### Fixed
@@ -35,6 +37,10 @@ the newest is first. `/changelog` renders this file inside the agent, and a new 
   and none is refused without a question.
 - `--no-extensions` leaves out Flux too, as its documentation said.
 - An editor hears that a page of an MCP server is done also when the server closes first.
+- With `CYRUP_MCP_DIRECT_ONLY=1`, an MCP server that could not be reached once is tried again in the
+  next session.
+- An editor that takes notices hears that the model of an old chat is gone, and which one cyrup uses in
+  its place.
 
 ## 0.2.0 - 2026-12-31
 

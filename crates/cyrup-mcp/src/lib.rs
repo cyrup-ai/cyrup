@@ -141,6 +141,7 @@ pub mod dispatch;
 pub mod elicitation;
 pub mod errors;
 pub mod extension;
+pub mod host_requests;
 pub mod lifecycle;
 pub mod live;
 pub mod oauth;

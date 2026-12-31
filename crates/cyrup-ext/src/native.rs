@@ -1039,6 +1039,20 @@ pub trait NativeExtension: Send + Sync {
         )))
     }
 
+    /// Answer a request of the program that cyrup runs in, such as an editor. `None` is for a method
+    /// that this extension does not have.
+    ///
+    /// Unlike a command, a request has no name that a user can type, takes and gives structured
+    /// values, and says nothing by itself.
+    async fn request(
+        &self,
+        _method: &str,
+        _params: &serde_json::Value,
+        _ctx: &HostCtx,
+    ) -> Option<Result<serde_json::Value, ExtError>> {
+        None
+    }
+
     /// Dynamic argument completions for a command this extension registered and opted in with
     /// [`InitApi::add_autocomplete`] — the native tier's half of
     /// `RegisteredCommand.getArgumentCompletions?(argumentPrefix)`

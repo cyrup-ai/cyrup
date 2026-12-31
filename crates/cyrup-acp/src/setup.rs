@@ -18,6 +18,12 @@ pub const CONTEXT_METHOD: &str = "_cyrup/session/context";
 /// The request that sets when an open session is compacted.
 pub const COMPACT_AT_METHOD: &str = "_cyrup/session/compact_at";
 
+/// The request that says how the MCP servers of a session are doing.
+pub const SERVERS_METHOD: &str = "_cyrup/session/mcp_servers";
+
+/// The request that signs in to one of them.
+pub const SIGN_IN_METHOD: &str = "_cyrup/session/mcp_sign_in";
+
 /// The request that gives a message to the run that is under way.
 ///
 /// The protocol has none yet. This is the one that OpenCode serves, so that a client needs only one:
@@ -28,7 +34,12 @@ pub const STEER_METHOD: &str = "_session/steering";
 
 /// The requests that cyrup serves besides the protocol's own, as `agentCapabilities._meta.cyrup.methods`
 /// lists them.
-pub const EXTENSION_METHODS: [&str; 2] = [CONTEXT_METHOD, COMPACT_AT_METHOD];
+pub const EXTENSION_METHODS: [&str; 4] = [
+    CONTEXT_METHOD,
+    COMPACT_AT_METHOD,
+    SERVERS_METHOD,
+    SIGN_IN_METHOD,
+];
 
 /// What the client gives one session.
 #[derive(Clone, Debug, Default, PartialEq)]

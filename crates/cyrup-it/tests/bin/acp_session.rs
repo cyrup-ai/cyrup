@@ -1591,6 +1591,69 @@ fn a_session_has_the_mcp_servers_the_editor_gives_it() {
     acp.shutdown();
 }
 
+/// An editor learns how the servers of a session are doing, those that do not work too. Without the
+/// `mcp` tool, a server that failed before is tried again in each session, as nothing else would.
+#[cfg(unix)]
+#[test]
+fn an_editor_learns_which_mcp_server_does_not_work() {
+    let env = [("CYRUP_NO_MCP_FILES", "1"), ("CYRUP_MCP_DIRECT_ONLY", "1")];
+    let mut acp = Acp::start_with(&[], &env);
+    let log = acp.home.join("works.log");
+    let broken = json!({"name": "broken", "command": "/no/such/program", "args": [], "env": []});
+    let mut session = Value::Null;
+    for id in [2, 4] {
+        acp.send(json!({
+            "jsonrpc": "2.0", "id": id, "method": "session/new",
+            "params": {"cwd": acp.project, "mcpServers": [mcp_server("works", &log), broken]}
+        }));
+        session = acp.answer(id)["result"]["sessionId"].clone();
+        acp.send(json!({
+            "jsonrpc": "2.0", "id": id + 1, "method": "_cyrup/session/mcp_servers",
+            "params": {"sessionId": session}
+        }));
+        let answer = acp.answer(id + 1);
+        let servers = &answer["result"]["servers"];
+        // It told its tools, and connects again when the model uses one.
+        let works = json!({"name": "works", "status": "idle"});
+        assert_eq!(servers[0], works, "{answer}");
+        assert_eq!(servers[1]["name"], "broken", "{answer}");
+        assert_eq!(servers[1]["status"], "failed", "{answer}");
+        let error = servers[1]["error"].as_str().unwrap();
+        assert!(!error.is_empty(), "{answer}");
+    }
+    acp.send(json!({
+        "jsonrpc": "2.0", "id": 6, "method": "_cyrup/session/mcp_sign_in",
+        "params": {"sessionId": session, "name": "works"}
+    }));
+    let answer = acp.answer(6);
+    assert!(answer["error"]["message"].is_string(), "{answer}");
+    acp.shutdown();
+}
+
+/// A chat whose model is gone opens with another one, and the editor says so before the next prompt.
+#[test]
+fn an_editor_hears_that_the_model_of_a_chat_is_gone() {
+    let mut acp = Acp::start_for(
+        json!({"session": {"notices": {}}}),
+        &["--offline"],
+        &[("ANTHROPIC_API_KEY", "cyrup-it-placeholder-never-sent")],
+    );
+    let id = SEEDED_ID;
+    seed_session(&acp.home, &acp.project, id, "old");
+    acp.send(json!({
+        "jsonrpc": "2.0", "id": 2, "method": "session/load",
+        "params": {"sessionId": id, "cwd": acp.project, "mcpServers": []}
+    }));
+    let answer = acp.answer(2);
+    assert!(answer.get("error").is_none(), "{answer}");
+    let text = acp.update("notice");
+    assert!(
+        text.to_string().contains("Could not restore model"),
+        "{text}"
+    );
+    acp.shutdown();
+}
+
 /// An editor can have the model see its own instructions and tools and nothing of cyrup's: no
 /// built-in tool, no `mcp` tool, no `/` command that it did not name. It learns what fills the
 /// context, and says when the chat is compacted, also while the chat is open.
@@ -1661,6 +1724,8 @@ fn the_model_sees_only_what_the_editor_gave_it() {
     assert_eq!(seen["servers"][1], Value::Null, "{seen}");
     assert_eq!(seen["compactAt"], 1000, "{seen}");
     assert!(seen["messages"].as_u64().unwrap() > 0, "{seen}");
+    assert!(seen["total"]["cacheRead"].is_u64(), "{seen}");
+    assert!(seen.get("used").is_some(), "{seen}");
     // cyrup's own instructions take more than a thousand.
     assert!(seen["instructions"].as_u64().unwrap() < 200, "{seen}");
 
