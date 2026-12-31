@@ -20,7 +20,7 @@ arc-swap = { workspace = true }
 # the duplication that let cyrup's two `encode_cwd` implementations drift into the same bug.
 cyrup-config = { workspace = true }
 cyrup-core = { workspace = true }
-gix = { version = "0.85.0", features = [
+gix = { version = "0.90.0", features = [
     "blocking-network-client",
     "blocking-http-transport-reqwest-rust-tls",
 ] }
