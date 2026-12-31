@@ -114,6 +114,10 @@ impl HostServices for CallerScopedServices {
         self.inner.elicit_finished(id);
     }
 
+    fn child_agents(&self) -> Option<ChildAgentSink> {
+        self.inner.child_agents()
+    }
+
     fn open_overlay(&self, overlay: Box<dyn crate::host::overlay::InteractiveOverlay>) -> bool {
         self.inner.open_overlay(overlay)
     }

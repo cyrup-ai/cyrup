@@ -1083,6 +1083,8 @@ pub struct LiveHostServices {
     ui_sink: Mutex<Option<UiSink>>,
     /// The front end's forms and pages, for the ones that have them ([`Self::set_elicit_sink`]).
     elicit_sink: Mutex<Option<ElicitSink>>,
+    /// The front end's view of subagents, for the ones that show them ([`Self::set_child_agent_sink`]).
+    child_agent_sink: Mutex<Option<cyrup_ext::ChildAgentSink>>,
     /// The active mode's fire-and-forget effect drain (interactive TUI / RPC), attached post-build
     /// via [`Self::set_ui_effect_sink`]. A guest's `ui.{notify,set-status,set-widget,set-header,
     /// set-footer,set-title,set-editor-text,paste-editor-text,set-tools-expanded}` capability reaches
@@ -1341,6 +1343,7 @@ impl LiveHostServices {
             control: Mutex::new(None),
             ui_sink: Mutex::new(None),
             elicit_sink: Mutex::new(None),
+            child_agent_sink: Mutex::new(None),
             ui_effect_sink: Mutex::new(EffectDrain::default()),
             overlay_sink: Mutex::new(None),
             control_rx: Mutex::new(None),
@@ -1590,6 +1593,11 @@ impl LiveHostServices {
     /// at once.
     pub fn set_elicit_sink(&self, sink: ElicitSink) {
         *Self::lock(&self.elicit_sink) = Some(sink);
+    }
+
+    /// Attach a front end that shows what each subagent does.
+    pub fn set_child_agent_sink(&self, sink: cyrup_ext::ChildAgentSink) {
+        *Self::lock(&self.child_agent_sink) = Some(sink);
     }
 
     /// Attach the mode's fire-and-forget effect drain (see [`UiEffectSink`]/[`Self::ui_effect_sink`]).
@@ -1985,6 +1993,10 @@ impl HostServices for LiveHostServices {
         tokio::task::block_in_place(|| {
             tokio::runtime::Handle::current().block_on(async move { answer.await.ok().flatten() })
         })
+    }
+
+    fn child_agents(&self) -> Option<cyrup_ext::ChildAgentSink> {
+        Self::lock(&self.child_agent_sink).clone()
     }
 
     fn elicit_finished(&self, id: &str) {

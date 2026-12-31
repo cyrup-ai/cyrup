@@ -16,6 +16,9 @@ the newest is first. `/changelog` renders this file inside the agent, and a new 
   `CYRUP_NO_PACKAGE_INSTALL=1` turns off the download of missing packages alone.
 - A question for permission says what kind of tool it is about, and shows the change that an `edit` or
   `write` would make.
+- An editor that shows subagents gets each one as a session of its own, with its steps, its questions
+  for permission and its cost, and can stop one while the others go on. The question of a subagent
+  names its tool call in every editor.
 - `-e builtin:permission-system` and `-e builtin:subagents` keep these two under `--no-extensions`.
 
 ### Fixed

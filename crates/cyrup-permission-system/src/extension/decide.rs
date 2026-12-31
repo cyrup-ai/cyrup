@@ -209,6 +209,7 @@ impl PermissionSystemExtension {
             id: call_id.to_string(),
             name: tool_name.to_string(),
             input: input.clone(),
+            session: None,
         };
         let injected = gate::inject_cwd(input, &cwd);
         let input: &Value = &injected;

@@ -67,3 +67,7 @@ cyrup-provider = { workspace = true, features = ["faux"] }
 # opening another crate, and `the_permission_dialog_list_is_the_permission_systems_own` is what
 # keeps the two honest (`ACP-145`). Nothing in the shipped crate depends on the permission system.
 cyrup-permission-system = { workspace = true }
+# `tests/subagents.rs` puts a tool into the session that reports subagents, as the subagents
+# extension does.
+cyrup-ext = { workspace = true }
+async-trait = { workspace = true }

@@ -55,8 +55,8 @@ use agent_client_protocol::v1::{ConnectionTo, Responder};
 use agent_client_protocol::{BoxFuture, Client};
 use cyrup_core::EventStream;
 use cyrup_session_svc::{
-    AgentSession, AgentSessionEvent, AgentSessionRuntime, CompactionReason, PromptAccepted,
-    PromptOptions, SessionServiceError, StreamingBehavior, UserInput,
+    AgentSession, AgentSessionEvent, AgentSessionRuntime, ChildAgentEvent, CompactionReason,
+    PromptAccepted, PromptOptions, SessionServiceError, StreamingBehavior, UserInput,
 };
 use futures::StreamExt;
 use tokio::sync::mpsc;
@@ -66,6 +66,7 @@ use crate::ids::AbsCwd;
 use crate::ledger::{FileSnapshot, ToolCallLedger};
 use crate::sessions::SessionManager;
 use crate::status::{ClientFeatures, CompactionPhase, Severity, Status};
+use crate::subagents::{Shown, SubagentView};
 use crate::translate::{RunTermination, Translated, TurnSignal, snapshot_needed, translate};
 
 // ---------------------------------------------------------------------------------------------
@@ -796,6 +797,14 @@ pub trait TurnAgent: Send + Sync + 'static {
     fn usage<'a>(&'a self) -> BoxFuture<'a, Option<UsageUpdate>> {
         Box::pin(async move { None })
     }
+
+    /// How many tokens a model has room for, or `None` when that is not known. For the usage of a
+    /// subagent, which can have another model than the chat. A wrapper must forward it, as
+    /// [`TurnAgent::usage`].
+    fn context_window<'a>(&'a self, provider: String, model: String) -> BoxFuture<'a, Option<u64>> {
+        let _ = (provider, model);
+        Box::pin(async move { None })
+    }
 }
 
 /// `SessionStats` → the ACP `usage_update` payload, or `None` when there is nothing honest to say.
@@ -919,6 +928,13 @@ impl TurnAgent for RuntimeAgent {
     /// [`usage_update`].
     fn usage<'a>(&'a self) -> BoxFuture<'a, Option<UsageUpdate>> {
         Box::pin(async move { usage_update(&self.session().await.session_stats().await) })
+    }
+
+    fn context_window<'a>(&'a self, provider: String, model: String) -> BoxFuture<'a, Option<u64>> {
+        Box::pin(async move {
+            let session = self.session().await;
+            session.context_window_of(&provider, &model)
+        })
     }
 
     fn abort<'a>(&'a self) -> BoxFuture<'a, ()> {
@@ -1142,6 +1158,8 @@ pub struct TurnActor<R = Responder<PromptResponse>> {
     termination: RunTermination,
     /// The id of the automatic compaction that is under way. See [`status_updates`].
     compaction: Option<String>,
+    /// The chat's subagents, for a client that shows them.
+    subagents: Option<SubagentView>,
 }
 
 /// The agent call for one submission, and the reply channel waiting on it.
@@ -1173,6 +1191,12 @@ enum Wake<R> {
     Message(Option<TurnMessage<R>>),
     Event(Option<AgentSessionEvent>),
     Admitted(Result<Submission, SessionServiceError>),
+    Subagent(ChildAgentEvent),
+}
+
+/// The next event of a subagent, or never for a client that does not show them.
+async fn next_subagent_event(view: &mut Option<SubagentView>) -> Option<ChildAgentEvent> {
+    view.as_mut()?.next().await
 }
 
 /// Poll the run-scoped stream when there is one, and park forever when there is not.
@@ -1233,8 +1257,16 @@ impl<R: PromptReply> TurnActor<R> {
                 cancel_pending: false,
                 termination: RunTermination::Completed,
                 compaction: None,
+                subagents: None,
             },
         )
+    }
+
+    /// Show the subagents of the chat.
+    #[must_use]
+    pub fn with_subagents(mut self, subagents: Option<SubagentView>) -> Self {
+        self.subagents = subagents;
+        self
     }
 
     /// [`TurnActor::new`] plus `tokio::spawn`. The handle is all a handler needs.
@@ -1262,12 +1294,14 @@ impl<R: PromptReply> TurnActor<R> {
                     rx,
                     events,
                     admitting,
+                    subagents,
                     ..
                 } = &mut self;
                 tokio::select! {
                     message = rx.recv() => Wake::Message(message),
                     event = next_run_event(events) => Wake::Event(event),
                     result = next_admission(admitting) => Wake::Admitted(result),
+                    Some(event) = next_subagent_event(subagents) => Wake::Subagent(event),
                 }
             };
             match wake {
@@ -1284,6 +1318,13 @@ impl<R: PromptReply> TurnActor<R> {
                     self.finish(TurnOutcome::Replaced);
                 }
                 Wake::Admitted(result) => self.on_admitted(result).await,
+                Wake::Subagent(event) => {
+                    let mut shown = Vec::new();
+                    if let Some(view) = &mut self.subagents {
+                        view.on_event(event, &mut shown);
+                    }
+                    self.show(shown).await;
+                }
             }
         }
         // Never leave on a dropped reply channel: an unanswered `session/prompt` is a spinner
@@ -1498,6 +1539,12 @@ impl<R: PromptReply> TurnActor<R> {
 
     /// One event off the run-scoped stream (or injected).
     async fn on_event(&mut self, event: AgentSessionEvent) {
+        if let Some(view) = &mut self.subagents {
+            let mut shown = Vec::new();
+            view.before(&event, &mut shown);
+            self.show(shown).await;
+        }
+
         // `ACP-142`/`ACP-143`/`ACP-124` — this module's own arms, emitted first so a status chunk
         // precedes anything the translator derives from the same event.
         for update in status_updates(&event, self.sink.features(), &mut self.compaction) {
@@ -1519,8 +1566,16 @@ impl<R: PromptReply> TurnActor<R> {
 
         // The pure core (agent B).
         let Translated { updates, turn } = translate(&mut self.ledger, &event, snapshot);
-        for update in updates {
+        for mut update in updates {
+            if let Some(view) = &mut self.subagents {
+                view.link(&mut update);
+            }
             self.emit(update);
+        }
+        if let Some(view) = &mut self.subagents {
+            let mut shown = Vec::new();
+            view.after(&event, &mut shown);
+            self.show(shown).await;
         }
 
         match turn {
@@ -1598,6 +1653,29 @@ impl<R: PromptReply> TurnActor<R> {
 
     fn emit(&self, update: SessionUpdate) {
         self.sink.notify(&self.session_id, update);
+    }
+
+    /// Send what there is to say about subagents.
+    async fn show(&mut self, shown: Vec<Shown>) {
+        for shown in shown {
+            match shown {
+                Shown::Chat(update) => self.emit(update),
+                Shown::Subagent(id, update) => self.sink.notify(&id, update),
+                Shown::Usage {
+                    id,
+                    provider,
+                    model,
+                    used,
+                    cost,
+                } => {
+                    // `size` is required, and nothing is better than a wrong one.
+                    if let Some(size) = self.agent.context_window(provider, model).await {
+                        let usage = crate::subagents::usage(used, size, cost);
+                        self.sink.notify(&id, usage);
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -2280,6 +2358,7 @@ mod tests {
             compaction: true,
             config_options: false,
             terminal_output: false,
+            subagents: false,
         };
         let mut open = None;
         let mut wire = |ev: &AgentSessionEvent| {

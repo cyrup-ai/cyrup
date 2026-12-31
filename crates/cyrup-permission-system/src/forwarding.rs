@@ -42,7 +42,7 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use base64::Engine as _;
 use serde::{Deserialize, Serialize};
 
-use cyrup_ext::{HostServices, NotifyKind};
+use cyrup_ext::{DialogToolCall, HostServices, NotifyKind};
 use cyrup_ext_subagents::background::async_retention::machine_hostname;
 use cyrup_ext_subagents::background::reconcile::{
     Liveness, check_pid_liveness_probing_zombie, current_pid_namespace_scope,
@@ -134,6 +134,18 @@ pub struct ForwardedPermissionRequest {
     #[serde(rename = "requesterAgentName")]
     pub requester_agent_name: String,
     pub message: String,
+    /// [CYRUP-DELTA, upward] The call that is asked about, so that the parent's front end can show
+    /// it and not only the message. pi has no such field, and reads the file without it.
+    #[serde(rename = "toolCall", default, skip_serializing_if = "Option::is_none")]
+    pub tool_call: Option<ForwardedToolCall>,
+}
+
+/// See [`ForwardedPermissionRequest::tool_call`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ForwardedToolCall {
+    pub id: String,
+    pub name: String,
+    pub input: serde_json::Value,
 }
 
 /// pi `ForwardedPermissionResponse` (`permission-forwarding.ts:30-38`) — parent → child; echoes the
@@ -1024,12 +1036,14 @@ mod unattended_tests;
 /// the parent's spool, then BLOCK polling for the bound RESPONSE up to `timeout`. Every failure path
 /// (null target, spool-prepare failure, request-write failure, timeout) resolves to a DENY — the
 /// child gate fail-CLOSES, never hangs, never allows.
+#[allow(clippy::too_many_arguments)]
 pub async fn wait_for_forwarded_approval(
     default_agent_dir: &Path,
     target_session_id: &str,
     requester_session_id: &str,
     requester_agent_name: &str,
     message: &str,
+    tool_call: Option<ForwardedToolCall>,
     timeout: Duration,
     audit: &AuditTrail,
 ) -> PermissionPromptDecision {
@@ -1069,6 +1083,7 @@ pub async fn wait_for_forwarded_approval(
         target_session_id: target.clone(),
         requester_agent_name: requester_agent_name.to_string(),
         message: message.to_string(),
+        tool_call,
     };
     let request_path = location.requests_dir.join(format!("{request_id}.json"));
     let response_path = location.responses_dir.join(format!("{request_id}.json"));
@@ -1586,8 +1601,12 @@ async fn resolve_forwarded_decision(
                 offer_script_reject: false,
                 timeout,
                 timeout_denial_reason,
-                // The call is one of the child's session, which the client does not know.
-                tool_call: None,
+                tool_call: request.tool_call.clone().map(|call| DialogToolCall {
+                    id: call.id,
+                    name: call.name,
+                    input: call.input,
+                    session: Some(request.requester_session_id.clone()),
+                }),
             },
         )
         .await
@@ -1826,6 +1845,7 @@ mod tests {
             target_session_id: "parent".into(),
             requester_agent_name: "worker".into(),
             message: "run bash?".into(),
+            tool_call: None,
         };
         write_json_atomic(&path, &req, None).unwrap();
         let back = read_request(&path).unwrap();
@@ -1849,6 +1869,7 @@ mod tests {
             target_session_id: "parent".into(),
             requester_agent_name: "w".into(),
             message: "m".into(),
+            tool_call: None,
         };
         let forged = ForwardedPermissionResponse {
             request_id: "id1".into(),
@@ -1940,6 +1961,7 @@ mod tests {
             target_session_id: parent.to_string(),
             requester_agent_name: "worker".to_string(),
             message: "run `bash rm -rf /`?".to_string(),
+            tool_call: None,
         };
         write_json_atomic(&loc.requests_dir.join("req-perm005.json"), &req, None).unwrap();
         req.id

@@ -136,6 +136,9 @@ Everything the terminal interface gives you, inside the editor:
 - **The editor's MCP servers.** cyrup connects to the stdio and HTTP servers that the editor sends
   with a session, see [below](#mcp-servers).
 - **Cancellation** that actually stops the run, wired to the editor's stop button.
+- **Each subagent as a conversation of its own.** With [subagents](../extensions/subagents.md) on, an
+  editor that shows subagents gets the steps, questions and cost of each one, and can stop one while
+  the others go on.
 
 ## MCP servers
 
@@ -206,6 +209,22 @@ tokens. `compactAt` is `null` when the user turned automatic compaction off.
 
 `agentCapabilities._meta.cyrup.methods` lists the requests that this cyrup has beside the
 protocol's own.
+
+**Subagents.** With `subagents` in `clientCapabilities`, each subagent that the `subagent` tool runs
+in the foreground is a session below the chat, as the protocol's
+[subagents](https://agentclientprotocol.com/protocol/v1/subagents) describe it:
+
+- `subagent_update` tells its name, the first line of its task, its folder, and whether it is at work.
+  The content of the tool call that started it names its session.
+- Its messages, tool calls, use of the context and cost come under its own session id. The chat's cost
+  has the cost of its subagents in it.
+- Its questions for permission come under its own id too, with the tool call that they are about.
+- `session/cancel` with its id stops it alone. The model is told that the user stopped it.
+
+A `subagent` call that does not say `async` then runs in the foreground, whatever `asyncByDefault`
+says, because one in the background is not shown. Not shown either are the ones that a subagent
+starts itself, and the ones of a `/` command such as `/run`. After `session/load`, the chat's cost
+starts without its earlier subagents.
 
 **Only your tools.** This starts cyrup with no tool, command or instruction that you did not give:
 

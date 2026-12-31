@@ -75,6 +75,7 @@ fn expired_request_json(id: &str, target_session_id: &str) -> String {
         target_session_id: target_session_id.to_string(),
         requester_agent_name: "hostile-child".to_string(),
         message: "Subagent wants to run bash".to_string(),
+        tool_call: None,
     })
     .expect("the request serializes")
 }

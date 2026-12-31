@@ -393,6 +393,9 @@ pub(crate) struct RunShared {
     /// being awaited on the isolate thread. That is what makes the isolate confined but the WORK
     /// parallel: a 12-way `runs.all` becomes 12 tasks on the main pool.
     main_handle: tokio::runtime::Handle,
+    /// Where the front end hears of the script's subagents. The isolate's thread has no task to
+    /// read it from.
+    shown: Option<crate::exec::shown::Shown>,
     /// §5.5: the telemetry queue. Unbounded by design — a slow journal writer must never apply
     /// back-pressure to a running workflow, and it must never touch the isolate thread.
     telemetry: tokio::sync::mpsc::UnboundedSender<TelemetryEvent>,
@@ -499,7 +502,7 @@ impl RunShared {
         T: Send + 'static,
     {
         self.main_handle
-            .spawn(future)
+            .spawn(crate::exec::shown::Shown::scope(self.shown.clone(), future))
             .await
             .map_err(|error| format!("Workflow host call did not complete: {error}"))
     }
@@ -2786,6 +2789,7 @@ pub async fn run_workflow_script(
         fatal: Mutex::new(None),
         settle_tx,
         main_handle: tokio::runtime::Handle::current(),
+        shown: crate::exec::shown::Shown::current(),
         telemetry: telemetry_tx,
         last_progress: Mutex::new(Instant::now()),
         inner: Mutex::new(RunInner::default()),
@@ -3533,6 +3537,7 @@ return "done";
             fatal: Mutex::new(None),
             settle_tx,
             main_handle: tokio::runtime::Handle::current(),
+            shown: crate::exec::shown::Shown::current(),
             telemetry,
             last_progress: Mutex::new(Instant::now()),
             inner: Mutex::new(RunInner::default()),

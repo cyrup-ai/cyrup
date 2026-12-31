@@ -136,6 +136,8 @@ pub struct DialogToolCall {
     pub id: String,
     pub name: String,
     pub input: Value,
+    /// The session whose call it is, when that is a subagent's and not the one that asks.
+    pub session: Option<String>,
 }
 
 impl DialogOptions {
@@ -464,6 +466,50 @@ pub enum ElicitReply {
     Cancel,
 }
 
+/// A subagent: an agent that a tool started in a process of its own.
+#[derive(Clone, Debug)]
+pub struct ChildAgent {
+    /// Names it in every [`ChildAgentEvent`].
+    pub id: String,
+    /// The agent's name.
+    pub agent: String,
+    /// What it was asked to do.
+    pub task: String,
+    pub cwd: PathBuf,
+    /// The call of the tool that started it.
+    pub tool_call: String,
+    /// Stops this one alone.
+    pub stop: CancelToken,
+}
+
+/// What a front end that shows subagents hears about them ([`HostServices::child_agents`]).
+#[derive(Clone, Debug)]
+pub enum ChildAgentEvent {
+    Started(ChildAgent),
+    /// A line that the subagent wrote: an event of its session, as `--mode json` prints it.
+    Line {
+        id: String,
+        line: String,
+    },
+    Ended {
+        id: String,
+        end: ChildAgentEnd,
+    },
+}
+
+/// How a subagent ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ChildAgentEnd {
+    Done,
+    /// It was stopped, alone or with the tool that started it.
+    Stopped,
+    /// With the reason.
+    Failed(String),
+}
+
+/// Where the events of subagents go.
+pub type ChildAgentSink = tokio::sync::mpsc::UnboundedSender<ChildAgentEvent>;
+
 /// The pluggable host backend for interactive capabilities (arch-08 §3.6). Every method defaults to
 /// "denied / empty" so the default host grants NO ambient authority; the session service overrides
 /// the ones it wants to expose. All methods are sync (the host runs them on its own executor; the
@@ -685,6 +731,10 @@ pub trait HostServices: Send + Sync {
     }
     /// What the page of [`ElicitRequest::Link`] was for is over, so the front end can stop waiting.
     fn elicit_finished(&self, _id: &str) {}
+    /// Where to report the subagents that a tool runs, for a front end that shows what each does.
+    fn child_agents(&self) -> Option<ChildAgentSink> {
+        None
+    }
     /// A notification toast (Pi `notify(message, type?)`, `types.ts:142` @v0.83.0).
     fn notify(&self, _message: &str, _kind: NotifyKind) {}
     /// A keyed status-bar segment (Pi `setStatus(key, text?)`, `types.ts:148` @v0.83.0); `None`

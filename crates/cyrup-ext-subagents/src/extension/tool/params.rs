@@ -691,13 +691,17 @@ impl SubagentToolParams {
     /// outright. cyrup has one params type and the field is gone, so the dead term is too. (The
     /// term was live here, and it is how RPC `spawn`'s forced `async: true` used to run in the
     /// FOREGROUND for `clarify: true`.)
+    ///
+    /// [CYRUP-DELTA, upward] Where the front end shows each subagent, a call that does not say runs in
+    /// the foreground, because only those can be shown. `forceTopLevelAsync` still wins.
     pub(crate) fn is_background(&self, cfg: &SubagentExtensionConfig, depth: u32) -> bool {
         let async_param = if depth == 0 && cfg.force_top_level_async {
             Some(true)
         } else {
             self.r#async
         };
-        async_param.unwrap_or(cfg.async_by_default)
+        let is_shown = crate::exec::shown::Shown::current().is_some();
+        async_param.unwrap_or(cfg.async_by_default && !is_shown)
     }
 
     /// The requested fork/fresh context OVERRIDE (pi `context`), as an `Option` that preserves the
@@ -1405,6 +1409,30 @@ mod tests {
     /// `is_background` hardcoded `self.r#async.unwrap_or(false)`, so every one of these assertions
     /// would fail pre-fix (an omitted `async` always resolved to foreground, `forceTopLevelAsync`
     /// never flipped anything to background, and `clarify: true` never suppressed an async request).
+    /// Subagents in the background cannot be shown, so they are not the default for a front end that
+    /// shows them.
+    #[tokio::test]
+    async fn a_front_end_that_shows_subagents_gets_them_in_the_foreground() {
+        use crate::exec::shown::Shown;
+        let (sink, _events) = tokio::sync::mpsc::unbounded_channel();
+        let call = |is_async: Option<bool>| -> SubagentToolParams {
+            let call = serde_json::json!({"agent": "worker", "task": "do it", "async": is_async});
+            serde_json::from_value(call).expect("single shape parses")
+        };
+        let cfg = SubagentExtensionConfig::default();
+        let forced = SubagentExtensionConfig {
+            force_top_level_async: true,
+            ..SubagentExtensionConfig::default()
+        };
+        Shown::scope(Shown::new(Some(sink), "call"), async {
+            assert!(!call(None).is_background(&cfg, 0));
+            assert!(call(Some(true)).is_background(&cfg, 0));
+            assert!(call(None).is_background(&forced, 0));
+        })
+        .await;
+        assert!(call(None).is_background(&cfg, 0));
+    }
+
     #[test]
     fn is_background_honors_async_by_default_and_force_top_level_async() {
         // An omitted `async` falls back to `config.asyncByDefault`, not a hardcoded `false`.

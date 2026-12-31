@@ -155,6 +155,7 @@ async fn a_forwarded_ask_that_times_out_leaves_the_created_warning_and_timed_out
         "child-session",
         "coder",
         "run bash?",
+        None,
         // No parent is servicing this spool, so the wait can only expire. Short, because the bound
         // is a parameter here — nothing about this test is racing a real 10-minute default.
         Duration::from_millis(80),
@@ -481,6 +482,7 @@ async fn a_forged_and_a_misaddressed_response_are_each_named_in_the_trail() {
                 "child-session",
                 "coder",
                 "run bash?",
+                None,
                 // Generous, because the test never relies on it expiring — the final GOOD response
                 // is what ends the wait. It exists only so a broken build fails instead of hanging.
                 Duration::from_secs(20),
