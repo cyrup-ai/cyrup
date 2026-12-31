@@ -347,6 +347,21 @@ async fn the_remote_relay_ends_when_its_runtime_dir_is_removed() {
     }
 }
 
+/// No file is emptied with `:` in the script: when the directory goes away at that moment, the
+/// shell would end there, and not with status 66. The test above meets that moment only rarely.
+#[test]
+fn the_relay_script_survives_a_redirection_that_fails() {
+    assert!(!crate::relay::RELAY_SCRIPT.contains(": >"));
+    for shell in relay_shells() {
+        let output = std::process::Command::new(shell)
+            .args(["-c", "true 2>/dev/null > /nonexistent/file; exit 66"])
+            .stdin(std::process::Stdio::null())
+            .output()
+            .unwrap();
+        assert_eq!(output.status.code(), Some(66), "{shell}: {output:?}");
+    }
+}
+
 /// The same check covers the wait for `started`: a run whose directory is removed before its child
 /// ever starts must not leave the relay counting down its 60 s.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]

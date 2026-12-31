@@ -69,6 +69,8 @@ pub const UPLOAD_TIMEOUT: Duration = Duration::from_secs(15);
 /// local ssh client ends no remote command, so a run that was cleaned up (timed out, cancelled)
 /// leaves this loop running unless it notices by itself that there is nothing left to relay.
 /// Cleanup removes the directory, so the check fires within one 200 ms poll.
+/// The script empties a file with `true >` and not `: >`: a redirection that fails ends the shell
+/// for `:`, so a directory removed at that moment ended it with status 1 or 2.
 pub const RELAY_SCRIPT: &str = r#"rt=$1; id=$2; off=$3; shift 3
 case "${rt##*/}" in cyrup-subagents-herdr-*) ;; *) echo "not a placed-run runtime directory" >&2; exit 64;; esac
 if [ ! -d "$rt" ] || [ -L "$rt" ]; then echo "The placed run's runtime directory is gone." >&2; exit 66; fi
@@ -82,7 +84,7 @@ while [ ! -e "$rt/started" ]; do
   sleep 0.2 2>/dev/null || sleep 1
 done
 f="$rt/events.ndjson"; snap="$rt/.relay-snap.$$"; old="$rt/.relay-old.$$"; new="$rt/.relay-new.$$"
-: > "$old"
+true 2>/dev/null > "$old"
 trap 'rm -f "$snap" "$old" "$new"' EXIT
 emit() {
   cat "$3" > "$snap" 2>/dev/null || return 0
@@ -94,7 +96,7 @@ emit() {
   printf 'F %s %s %s\n' "$1" "$2" "$s"; cat "$snap"
 }
 mirror() {
-  : > "$new"
+  true 2>/dev/null > "$new"
   for spec in "$@"; do
     kind=${spec%%:*}; rest=${spec#*:}; key=${rest%%:*}; rel=${rest#*:}
     if [ "$kind" = d ]; then
