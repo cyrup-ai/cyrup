@@ -100,6 +100,7 @@ mod session_start_lifecycle;
 mod session_stats_shape;
 mod settings_resolve;
 mod startup_timings;
+mod steer_run;
 mod summarization_retry_events;
 mod system_prompt_flags;
 mod thinking_level_on_model_switch;

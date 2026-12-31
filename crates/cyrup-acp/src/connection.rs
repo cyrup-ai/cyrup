@@ -397,7 +397,11 @@ pub async fn serve(
                         // the legacy `_meta["terminal-auth"]` shim gated on the strict probe and
                         // suppressed by the typed `auth.terminal` negotiation.
                         .auth_methods(crate::config_options::auth_methods(&view))
-                        .agent_info(Implementation::new(AGENT_NAME, AGENT_VERSION)),
+                        .agent_info(Implementation::new(AGENT_NAME, AGENT_VERSION))
+                        .meta(serde_json::Map::from_iter([(
+                            "steering".to_owned(),
+                            serde_json::json!({ "supported": true }),
+                        )])),
                 )
             },
             agent_client_protocol::on_receive_request!(),
@@ -559,7 +563,10 @@ pub async fn serve(
             async move |req: UntypedMessage,
                         responder: Responder<serde_json::Value>,
                         cx: ConnectionTo<Client>| {
-                if !crate::setup::EXTENSION_METHODS.contains(&req.method.as_str()) {
+                let method = req.method.as_str();
+                if method != crate::setup::STEER_METHOD
+                    && !crate::setup::EXTENSION_METHODS.contains(&method)
+                {
                     return responder.respond_with_error(method_not_found(&req.method));
                 }
                 let sessions = Arc::clone(extension.sessions());

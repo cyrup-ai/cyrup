@@ -4,7 +4,10 @@
 //! queues (for `queue_update` emission and introspection), their drain modes, and the two abort
 //! entry points — the fire-and-forget `abort` and the bounded `abort_and_settle`.
 
-use crate::event::AgentSessionEvent;
+use cyrup_agent::AgentMessage;
+
+use crate::error::SessionServiceError;
+use crate::event::{AgentSessionEvent, StreamingBehavior, UserInput};
 
 use super::AgentSession;
 
@@ -16,7 +19,97 @@ use super::AgentSession;
 /// the pre-SEAM-024 fire-and-forget `abort()` did — never worse than the old behaviour.
 const ABORT_SETTLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 
+/// What became of a message for the run that is under way ([`AgentSession::steer_run`]).
+#[derive(Debug)]
+pub enum Steer {
+    /// The run reads it after the tools that it has started.
+    Queued(Steered),
+    /// An `input` handler of an extension took it.
+    Handled,
+    /// There is no run.
+    Idle,
+}
+
+/// A message for a run, for [`AgentSession::take_back`].
+#[derive(Clone, Debug)]
+pub struct Steered {
+    input: UserInput,
+    message: Box<AgentMessage>,
+}
+
+impl Steered {
+    /// The time tells it from the same text that somebody else queued.
+    #[must_use]
+    pub fn new(input: UserInput) -> Self {
+        let mut message = input.clone().into_agent_message();
+        if let AgentMessage::User { timestamp, .. } = &mut message {
+            *timestamp = Some(super::now_ms());
+        }
+        let message = Box::new(message);
+        Self { input, message }
+    }
+
+    /// What was queued.
+    #[must_use]
+    pub fn input(&self) -> &UserInput {
+        &self.input
+    }
+}
+
 impl AgentSession {
+    /// [`Self::steer`] for a caller that has to know that the message was read.
+    ///
+    /// [CYRUP-DELTA] A run looks for messages a last time before it ends. One that comes after that
+    /// waits in the queue for the next run, whenever that is. So the caller keeps the [`Steered`] and
+    /// takes it back when the run has settled.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::steer`].
+    pub async fn steer_run(&self, input: UserInput) -> Result<Steer, SessionServiceError> {
+        if !self.is_run_active() {
+            return Ok(Steer::Idle);
+        }
+        let steer = StreamingBehavior::Steer;
+        let Some(input) = self.ready_to_queue(input, steer).await? else {
+            return Ok(Steer::Handled);
+        };
+        let steered = Steered::new(input);
+        Self::lock(&self.steering_messages).push(steered.input.text.clone());
+        self.agent.steer(AgentMessage::clone(&steered.message));
+        self.emit_queue_update().await;
+        Ok(Steer::Queued(steered))
+    }
+
+    /// Take out of the queue what no run has read, in order. It has been through the `input` handlers
+    /// and its templates are expanded.
+    pub async fn take_back(&self, steered: Vec<Steered>) -> Vec<UserInput> {
+        let mut unread = Vec::new();
+        for Steered { input, message } in steered {
+            let mut found = false;
+            let taken = self.agent.take_steering_where(|queued| {
+                let is_first = !found && *queued == *message;
+                found |= is_first;
+                is_first
+            });
+            if !taken.is_empty() {
+                let mut mirror = Self::lock(&self.steering_messages);
+                if let Some(at) = mirror.iter().position(|text| *text == input.text) {
+                    mirror.remove(at);
+                }
+                drop(mirror);
+                unread.push(UserInput {
+                    expand_templates: false,
+                    ..input
+                });
+            }
+        }
+        if !unread.is_empty() {
+            self.emit_queue_update().await;
+        }
+        unread
+    }
+
     /// The pending steering messages, in order (Pi `getSteeringMessages`, agent-session.ts:1408).
     pub fn steering_messages(&self) -> Vec<String> {
         Self::lock(&self.steering_messages).clone()

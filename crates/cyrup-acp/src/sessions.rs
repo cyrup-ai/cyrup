@@ -1204,6 +1204,20 @@ impl TurnAgent for AcpTurnAgent {
         self.inner.fold_into_run(input)
     }
 
+    fn steer_run<'a>(
+        &'a self,
+        input: UserInput,
+    ) -> BoxFuture<'a, Result<cyrup_session_svc::Steer, SessionServiceError>> {
+        self.inner.steer_run(input)
+    }
+
+    fn take_back<'a>(
+        &'a self,
+        steered: Vec<cyrup_session_svc::Steered>,
+    ) -> BoxFuture<'a, Vec<UserInput>> {
+        self.inner.take_back(steered)
+    }
+
     fn abort<'a>(&'a self) -> BoxFuture<'a, ()> {
         self.inner.abort()
     }
@@ -2633,6 +2647,7 @@ impl SessionManager {
         match method {
             crate::setup::CONTEXT_METHOD => Some(self.context_of(params).await),
             crate::setup::COMPACT_AT_METHOD => Some(self.set_compact_at(params).await),
+            crate::setup::STEER_METHOD => Some(self.steer(params).await),
             _ => None,
         }
     }
@@ -2650,6 +2665,53 @@ impl SessionManager {
                 message: error.to_string(),
             }
         })
+    }
+
+    /// Give a message to the run that is under way, or say that the client has to send it as a prompt.
+    /// It never starts a run.
+    async fn steer(&self, params: &Value) -> Result<Value, AcpFailure> {
+        let prompt_required = |reason: &str| {
+            let answer = serde_json::json!({ "outcome": "promptRequired", "reason": reason });
+            Ok(answer)
+        };
+        let id = crate::setup::session_id_of(params)?;
+        let blocks: Vec<ContentBlock> = params
+            .get("prompt")
+            .cloned()
+            .and_then(|prompt| serde_json::from_value(prompt).ok())
+            .filter(|blocks: &Vec<_>| !blocks.is_empty())
+            .ok_or_else(|| AcpFailure::InvalidParams {
+                message: "prompt must be a list of content, as in session/prompt".to_owned(),
+            })?;
+        let (Some(runtime), Some(turn)) = (self.get(&id).await, self.turn_for(&id)) else {
+            // One that is stored has no run.
+            self.locate(&id)?;
+            return prompt_required("noRunningTurn");
+        };
+        let (text, images) = crate::commands::prompt_to_user_input(&blocks);
+        let mut is_text = false;
+        if let Some(name) = crate::commands::command_name(&text) {
+            let session = runtime.session().await;
+            let registry = session.ext_host().registry();
+            let of_extension = registry.has_command(name).unwrap_or(false);
+            let is_ours = crate::commands::intercept(&text, !images.is_empty()).is_some();
+            if (of_extension || is_ours) && self.commands.wants(name) {
+                // It does something at once, and does not go to the model.
+                return prompt_required("command");
+            }
+            // As in a prompt, one that the editor turned off is text.
+            is_text = of_extension;
+        }
+        let input = UserInput {
+            text,
+            images,
+            source: InputSource::Rpc,
+            expand_templates: !is_text,
+        };
+        match turn.steer(input).await? {
+            crate::turn::Steering::Taken => Ok(serde_json::json!({ "outcome": "injected" })),
+            crate::turn::Steering::NoRun => prompt_required("noRunningTurn"),
+        }
     }
 
     /// Set when a session is compacted. A run that is under way follows it too.

@@ -21,6 +21,8 @@ the newest is first. `/changelog` renders this file inside the agent, and a new 
   names its tool call in every editor.
 - The subagents of an editor's chat have the editor's MCP servers and instructions, and not the tools
   that the editor turned off. An editor can send its own agents, in the place of all others.
+- An editor can send a message while cyrup works. The model reads it after the tools that it has
+  started, and answers it in the same turn.
 - `-e builtin:permission-system` and `-e builtin:subagents` keep these two under `--no-extensions`.
 
 ### Fixed

@@ -214,6 +214,8 @@ impl Client {
 pub struct Harness {
     pub client: Client,
     pub host: Arc<HarnessHost>,
+    /// The model, for a test that adds answers.
+    pub faux: Arc<FauxProvider>,
     pub cwd: tempfile::TempDir,
     pub agent_dir: tempfile::TempDir,
     /// The `serve()` task. Awaiting it after [`Client::hang_up`] is what makes `ACP-005`'s teardown
@@ -295,6 +297,7 @@ impl Harness {
                 next_id: 0,
             },
             host,
+            faux,
             cwd,
             agent_dir,
             served,

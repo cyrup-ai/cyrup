@@ -56,10 +56,11 @@ use agent_client_protocol::{BoxFuture, Client};
 use cyrup_core::EventStream;
 use cyrup_session_svc::{
     AgentSession, AgentSessionEvent, AgentSessionRuntime, ChildAgentEvent, CompactionReason,
-    PromptAccepted, PromptOptions, SessionServiceError, StreamingBehavior, UserInput,
+    PromptAccepted, PromptOptions, SessionServiceError, Steer, Steered, StreamingBehavior,
+    UserInput,
 };
 use futures::StreamExt;
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, oneshot};
 
 use crate::error::AcpFailure;
 use crate::ids::AbsCwd;
@@ -417,6 +418,12 @@ impl<R> Turn<R> {
         matches!(self, Turn::Running(_))
     }
 
+    /// Whether the client asked to stop the turn.
+    #[must_use]
+    pub fn is_cancelled(&self) -> bool {
+        matches!(self, Turn::Running(running) if running.cancel != CancelState::None)
+    }
+
     /// How many requests would settle together right now. `0` when idle.
     #[must_use]
     pub fn depth(&self) -> usize {
@@ -727,6 +734,25 @@ pub trait TurnAgent: Send + Sync + 'static {
         input: UserInput,
     ) -> BoxFuture<'a, Result<PromptAccepted, SessionServiceError>>;
 
+    /// `AgentSession::steer_run` — a message that the live run reads while it works.
+    ///
+    /// # Errors
+    ///
+    /// As [`TurnAgent::start_run`].
+    fn steer_run<'a>(
+        &'a self,
+        input: UserInput,
+    ) -> BoxFuture<'a, Result<Steer, SessionServiceError>> {
+        let _ = input;
+        Box::pin(async { Ok(Steer::Idle) })
+    }
+
+    /// `AgentSession::take_back` — those of the messages that no run has read.
+    fn take_back<'a>(&'a self, steered: Vec<Steered>) -> BoxFuture<'a, Vec<UserInput>> {
+        let _ = steered;
+        Box::pin(async { Vec::new() })
+    }
+
     /// `AgentSession::abort` — the **synchronous, fire-and-forget** half (`ACP-123`).
     fn abort<'a>(&'a self) -> BoxFuture<'a, ()>;
 
@@ -910,6 +936,17 @@ impl TurnAgent for RuntimeAgent {
         })
     }
 
+    fn steer_run<'a>(
+        &'a self,
+        input: UserInput,
+    ) -> BoxFuture<'a, Result<Steer, SessionServiceError>> {
+        Box::pin(async move { self.session().await.steer_run(input).await })
+    }
+
+    fn take_back<'a>(&'a self, steered: Vec<Steered>) -> BoxFuture<'a, Vec<UserInput>> {
+        Box::pin(async move { self.session().await.take_back(steered).await })
+    }
+
     /// `ACP-156` — the session's own `FsOps`, never `std::fs`. See [`TurnAgent::snapshot`].
     ///
     /// The body is [`snapshot_through`], which takes the backend rather than reaching for it, so
@@ -1037,6 +1074,13 @@ pub enum TurnMessage<R = Responder<PromptResponse>> {
         /// Moved in, per [`Turn::start`].
         reply: R,
     },
+    /// A message for the run that is under way ([`crate::setup::STEER_METHOD`]).
+    Steer {
+        /// As in [`TurnMessage::Prompt`].
+        input: UserInput,
+        /// Told what became of it. Dropped when the actor ends, which is [`Steering::NoRun`].
+        reply: SteerReply,
+    },
     /// One event off `AgentSession::prompt`'s **run-scoped** stream, injected rather than pumped.
     ///
     /// The actor pumps its own stream; this is the seam that lets a test — and `cyrup-it` — drive
@@ -1060,6 +1104,18 @@ pub enum TurnMessage<R = Responder<PromptResponse>> {
     /// The connection is going away; settle anything outstanding and stop.
     Shutdown,
 }
+
+/// What the client is told of a message for the run that is under way.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Steering {
+    /// The turn that is running answers it too.
+    Taken,
+    /// Nothing is running, and nothing was done with it.
+    NoRun,
+}
+
+/// Where the answer to [`TurnMessage::Steer`] goes.
+pub type SteerReply = oneshot::Sender<Result<Steering, AcpFailure>>;
 
 /// The handle the `session/*` handlers hold. Cheap to clone.
 pub struct TurnHandle<R = Responder<PromptResponse>> {
@@ -1097,6 +1153,17 @@ impl<R: PromptReply> TurnHandle<R> {
             // too.
             Err(_) => Ok(()),
         }
+    }
+
+    /// Give a message to the run that is under way.
+    ///
+    /// # Errors
+    ///
+    /// What the session refuses it with.
+    pub async fn steer(&self, input: UserInput) -> Result<Steering, AcpFailure> {
+        let (reply, answer) = oneshot::channel();
+        let _ = self.tx.send(TurnMessage::Steer { input, reply });
+        answer.await.unwrap_or(Ok(Steering::NoRun))
     }
 
     /// `session/cancel` (`ACP-123`). Idempotent, answers nothing itself, never blocks.
@@ -1145,6 +1212,12 @@ pub struct TurnActor<R = Responder<PromptResponse>> {
     admitting: Option<InFlight<R>>,
     /// Submissions waiting for it, in arrival order.
     waiting: VecDeque<(UserInput, R)>,
+    /// The one message for the running turn that is being given to the agent, and where to answer.
+    steering: Option<(SteerFuture, SteerReply)>,
+    /// Messages for the running turn that wait for that, or for the turn to start.
+    to_steer: VecDeque<(UserInput, SteerReply)>,
+    /// What the agent has queued for the running turn, and may not have read yet.
+    steered: Vec<Steered>,
     /// A `session/cancel` that arrived while a submission was still being admitted, so there was
     /// no running turn to flag. Applied the moment one exists (`ACP-123`).
     cancel_pending: bool,
@@ -1170,8 +1243,12 @@ pub struct TurnActor<R = Responder<PromptResponse>> {
 /// site that needs it.
 struct InFlight<R> {
     future: Pin<Box<dyn Future<Output = Result<Submission, SessionServiceError>> + Send>>,
-    reply: R,
+    /// `None` when the running turn goes on with another run ([`TurnActor::go_on`]).
+    reply: Option<R>,
 }
+
+/// [`TurnAgent::steer_run`] for one message.
+type SteerFuture = Pin<Box<dyn Future<Output = Result<Steer, SessionServiceError>> + Send>>;
 
 /// One submission's acceptance, plus the run-scoped stream if it started a run.
 struct Submission {
@@ -1191,6 +1268,7 @@ enum Wake<R> {
     Message(Option<TurnMessage<R>>),
     Event(Option<AgentSessionEvent>),
     Admitted(Result<Submission, SessionServiceError>),
+    Steered(Result<Steer, SessionServiceError>),
     Subagent(ChildAgentEvent),
 }
 
@@ -1226,6 +1304,16 @@ async fn next_admission<R>(
     }
 }
 
+/// As [`next_admission`], for a message for the running turn.
+async fn next_steered(
+    steering: &mut Option<(SteerFuture, SteerReply)>,
+) -> Result<Steer, SessionServiceError> {
+    match steering.as_mut() {
+        Some((future, _)) => future.await,
+        None => std::future::pending().await,
+    }
+}
+
 impl<R: PromptReply> TurnActor<R> {
     /// Build the actor and its handle.
     ///
@@ -1254,6 +1342,9 @@ impl<R: PromptReply> TurnActor<R> {
                 events: None,
                 admitting: None,
                 waiting: VecDeque::new(),
+                steering: None,
+                to_steer: VecDeque::new(),
+                steered: Vec::new(),
                 cancel_pending: false,
                 termination: RunTermination::Completed,
                 compaction: None,
@@ -1289,11 +1380,12 @@ impl<R: PromptReply> TurnActor<R> {
         loop {
             let wake = {
                 // Disjoint field borrows: the receiver, the stream and the in-flight admission.
-                // Every one of the three futures is cancel-safe, so losing a race drops nothing.
+                // Every one of the futures is cancel-safe, so losing a race drops nothing.
                 let Self {
                     rx,
                     events,
                     admitting,
+                    steering,
                     subagents,
                     ..
                 } = &mut self;
@@ -1301,6 +1393,7 @@ impl<R: PromptReply> TurnActor<R> {
                     message = rx.recv() => Wake::Message(message),
                     event = next_run_event(events) => Wake::Event(event),
                     result = next_admission(admitting) => Wake::Admitted(result),
+                    result = next_steered(steering) => Wake::Steered(result),
                     Some(event) = next_subagent_event(subagents) => Wake::Subagent(event),
                 }
             };
@@ -1318,6 +1411,7 @@ impl<R: PromptReply> TurnActor<R> {
                     self.finish(TurnOutcome::Replaced);
                 }
                 Wake::Admitted(result) => self.on_admitted(result).await,
+                Wake::Steered(result) => self.on_steered(result).await,
                 Wake::Subagent(event) => {
                     let mut shown = Vec::new();
                     if let Some(view) = &mut self.subagents {
@@ -1339,10 +1433,8 @@ impl<R: PromptReply> TurnActor<R> {
     /// [`InFlight`] keeps the reply beside its future instead of inside it — at teardown the
     /// future is abandoned, and a reply inside it would go with it.
     fn drain_unadmitted(&mut self) {
-        if let Some(in_flight) = self.admitting.take() {
-            in_flight
-                .reply
-                .deliver(Ok(PromptResponse::new(StopReason::Cancelled)));
+        if let Some(reply) = self.admitting.take().and_then(|flight| flight.reply) {
+            reply.deliver(Ok(PromptResponse::new(StopReason::Cancelled)));
         }
         while let Some((_, reply)) = self.waiting.pop_front() {
             reply.deliver(Ok(PromptResponse::new(StopReason::Cancelled)));
@@ -1356,6 +1448,10 @@ impl<R: PromptReply> TurnActor<R> {
                 input,
                 reply,
             } => self.on_prompt(session_id, input, reply),
+            TurnMessage::Steer { input, reply } => {
+                self.to_steer.push_back((input, reply));
+                self.pump_steering();
+            }
             TurnMessage::Event(event) => self.on_event(*event).await,
             TurnMessage::Cancel => self.on_cancel().await,
             TurnMessage::Bind { session_id } => self.session_id = session_id,
@@ -1426,8 +1522,104 @@ impl<R: PromptReply> TurnActor<R> {
                     })
                 }
             }),
-            reply,
+            reply: Some(reply),
         });
+    }
+
+    /// Give the next message for the running turn to the agent, off the pump as in
+    /// [`TurnActor::pump_admission`].
+    fn pump_steering(&mut self) {
+        if self.steering.is_some() {
+            return;
+        }
+        // The run that these are for has not begun.
+        if self.admitting.is_some() && self.events.is_none() {
+            return;
+        }
+        while let Some((input, reply)) = self.to_steer.pop_front() {
+            if self.turn.is_running() {
+                let agent = Arc::clone(&self.agent);
+                let future = Box::pin(async move { agent.steer_run(input).await });
+                self.steering = Some((future, reply));
+                return;
+            }
+            let _ = reply.send(Ok(Steering::NoRun));
+        }
+    }
+
+    /// The agent has, or has not, taken a message for the running turn.
+    async fn on_steered(&mut self, result: Result<Steer, SessionServiceError>) {
+        let Some((_, reply)) = self.steering.take() else {
+            return;
+        };
+        let answer = match result {
+            Err(error) => Err(AcpFailure::classify(&error)),
+            Ok(Steer::Idle) => Ok(Steering::NoRun),
+            Ok(Steer::Handled) => Ok(Steering::Taken),
+            Ok(Steer::Queued(steered)) if self.turn.is_running() => {
+                self.steered.push(steered);
+                Ok(Steering::Taken)
+            }
+            // The turn ended meanwhile. The client sends it again, as a prompt.
+            Ok(Steer::Queued(steered)) => {
+                let unread = self.agent.take_back(vec![steered]).await;
+                Ok(if unread.is_empty() {
+                    Steering::Taken
+                } else {
+                    Steering::NoRun
+                })
+            }
+        };
+        let _ = reply.send(answer);
+        self.pump_steering();
+    }
+
+    /// Whether the turn goes on after its run has settled, because the run ended before it read a
+    /// message that the client was told is taken. The message then starts another run of the same turn.
+    async fn go_on(&mut self) -> bool {
+        let steered = std::mem::take(&mut self.steered);
+        // A submission that is under way starts a run itself, which reads the queue.
+        if steered.is_empty() || self.turn.is_cancelled() || self.admitting.is_some() {
+            return false;
+        }
+        let mut unread = self.agent.take_back(steered).await.into_iter();
+        let Some(mut input) = unread.next() else {
+            return false;
+        };
+        for more in unread {
+            input.text = format!("{}\n\n{}", input.text, more.text);
+            input.images.extend(more.images);
+        }
+        let agent = Arc::clone(&self.agent);
+        self.events = None;
+        self.admitting = Some(InFlight {
+            future: Box::pin(async move {
+                agent.start_run(input).await.map(|started| Submission {
+                    accepted: started.accepted,
+                    events: Some(started.events),
+                })
+            }),
+            reply: None,
+        });
+        true
+    }
+
+    /// The run of [`TurnActor::go_on`] has begun, or has not.
+    async fn on_gone_on(&mut self, result: Result<Submission, SessionServiceError>) {
+        match result {
+            Ok(Submission {
+                accepted: PromptAccepted::Started,
+                events: Some(events),
+            }) => {
+                self.events = Some(events);
+                // The stop came before there was a run to stop.
+                if self.turn.is_cancelled() {
+                    self.agent.abort().await;
+                }
+            }
+            Ok(_) => self.finish(TurnOutcome::Settled),
+            Err(error) => self.finish(TurnOutcome::Failed(AcpFailure::classify(&error))),
+        }
     }
 
     /// The agent answered one submission.
@@ -1438,7 +1630,10 @@ impl<R: PromptReply> TurnActor<R> {
             // reply to lose.
             return;
         };
-        self.admit(result, in_flight.reply).await;
+        match in_flight.reply {
+            Some(reply) => self.admit(result, reply).await,
+            None => self.on_gone_on(result).await,
+        }
         // A cancel that arrived while this submission was in the air had no running turn to flag.
         // Apply it now, so a user who pressed stop during preflight is not ignored (`ACP-123`).
         // The latch is TAKEN whether or not it lands: if this submission produced no turn (an
@@ -1448,6 +1643,7 @@ impl<R: PromptReply> TurnActor<R> {
             self.agent.abort().await;
         }
         self.pump_admission();
+        self.pump_steering();
     }
 
     async fn admit(&mut self, result: Result<Submission, SessionServiceError>, reply: R) {
@@ -1596,6 +1792,11 @@ impl<R: PromptReply> TurnActor<R> {
                         RunTermination::Aborted => TurnOutcome::Cancelled,
                         RunTermination::Failed(failure) => TurnOutcome::Failed(failure),
                     };
+                if matches!(outcome, TurnOutcome::Settled | TurnOutcome::MaxTokens)
+                    && self.go_on().await
+                {
+                    return;
+                }
                 // The context meter and the cost readout, once per settle, BEFORE `finish` — which
                 // sends the last notification and then the response, and between which `ACP-122`
                 // allows nothing. A client that renders `usage_update` gets the numbers cyrup
@@ -1621,6 +1822,7 @@ impl<R: PromptReply> TurnActor<R> {
     fn finish(&mut self, outcome: TurnOutcome) {
         // The run this turn was bound to is over on every path that reaches here.
         self.events = None;
+        self.steered.clear();
         self.cancel_pending = false;
         // `ACP-022` — a verdict belongs to exactly one turn. Reset here rather than only on the
         // settle path so a turn ended by `Replaced`/`Refused` cannot leave a failure behind for
@@ -1853,6 +2055,12 @@ mod tests {
         /// `prepare` that runs an `input` extension handler with a human behind it.
         block_start: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
         block_fold: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+        block_steer: Mutex<Option<tokio::sync::oneshot::Receiver<()>>>,
+        /// Whether a run read what it was steered with before it ended.
+        reads_steers: bool,
+        steers: Mutex<Vec<String>>,
+        /// What each run was started with.
+        started_with: Mutex<Vec<String>>,
         /// What `usage` reports. `None` is the un-opted-in agent, which emits no `usage_update`.
         usage: Option<UsageUpdate>,
         aborts: Arc<Mutex<usize>>,
@@ -1869,6 +2077,10 @@ mod tests {
                 refuse: None,
                 block_start: Mutex::new(None),
                 block_fold: Mutex::new(None),
+                block_steer: Mutex::new(None),
+                reads_steers: true,
+                steers: Mutex::default(),
+                started_with: Mutex::default(),
                 usage: None,
                 aborts: Arc::new(Mutex::new(0)),
                 starts: Arc::new(Mutex::new(0)),
@@ -1902,9 +2114,10 @@ mod tests {
     impl TurnAgent for FakeAgent {
         fn start_run<'a>(
             &'a self,
-            _input: UserInput,
+            input: UserInput,
         ) -> BoxFuture<'a, Result<RunStarted, SessionServiceError>> {
             Box::pin(async move {
+                self.started_with.lock().expect("lock").push(input.text);
                 Self::bump(&self.starts);
                 Self::gate(&self.block_start).await;
                 if let Some(make) = self.refuse {
@@ -1934,6 +2147,27 @@ mod tests {
                     return Err(make());
                 }
                 Ok(PromptAccepted::Queued(StreamingBehavior::FollowUp))
+            })
+        }
+
+        fn steer_run<'a>(
+            &'a self,
+            input: UserInput,
+        ) -> BoxFuture<'a, Result<Steer, SessionServiceError>> {
+            Box::pin(async move {
+                let text = input.text.clone();
+                self.steers.lock().expect("lock").push(text);
+                Self::gate(&self.block_steer).await;
+                Ok(Steer::Queued(Steered::new(input)))
+            })
+        }
+
+        fn take_back<'a>(&'a self, steered: Vec<Steered>) -> BoxFuture<'a, Vec<UserInput>> {
+            Box::pin(async move {
+                if self.reads_steers {
+                    return Vec::new();
+                }
+                steered.iter().map(|one| one.input().clone()).collect()
             })
         }
 
@@ -2022,6 +2256,168 @@ mod tests {
             self.handle.shutdown();
             let _ = self.task.await;
         }
+    }
+
+    // -----------------------------------------------------------------------------------------
+    // A message for the run that is under way
+    // -----------------------------------------------------------------------------------------
+
+    impl Harness {
+        fn steer(&self, text: &str) -> tokio::task::JoinHandle<Result<Steering, AcpFailure>> {
+            let handle = self.handle.clone();
+            let input = UserInput::text(text, InputSource::Rpc);
+            tokio::spawn(async move { handle.steer(input).await })
+        }
+
+        /// The next run's events come from here.
+        fn next_run(&self) -> mpsc::Sender<AgentSessionEvent> {
+            let (events, rx) = mpsc::channel(64);
+            let stream = futures::stream::unfold(rx, |mut rx| async move {
+                rx.recv().await.map(|event| (event, rx))
+            });
+            *self.agent.stream.lock().expect("lock") = Some(Box::pin(stream));
+            events
+        }
+
+        fn started_with(&self) -> Vec<String> {
+            self.agent.started_with.lock().expect("lock").clone()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_message_is_taken_only_while_a_run_is_under_way() {
+        let (release, gate) = tokio::sync::oneshot::channel();
+        let h = Harness::with(|agent| FakeAgent {
+            block_start: Mutex::new(Some(gate)),
+            ..agent
+        });
+        let early = h.steer("nothing runs").await.expect("joins");
+        assert_eq!(early.expect("answers"), Steering::NoRun);
+
+        // The run is about to begin, so the message waits for it.
+        h.prompt();
+        h.settle_scheduler().await;
+        let waits = h.steer("look at b first");
+        h.settle_scheduler().await;
+        assert!(!waits.is_finished());
+        release.send(()).expect("the agent waits");
+        let taken = waits.await.expect("joins");
+        assert_eq!(taken.expect("answers"), Steering::Taken);
+        assert_eq!(*h.agent.steers.lock().expect("lock"), ["look at b first"]);
+
+        h.feed(settled_run()).await;
+        h.feed(AgentSessionEvent::AgentSettled { aborted: false })
+            .await;
+        h.settle_scheduler().await;
+        assert_eq!(h.answers.taken(), vec![Ok(StopReason::EndTurn)]);
+        assert_eq!(h.started_with(), ["hello"]);
+        let late = h.steer("it is over").await.expect("joins");
+        assert_eq!(late.expect("answers"), Steering::NoRun);
+        h.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn messages_that_the_run_did_not_read_start_another_run_of_the_same_turn() {
+        let h = Harness::with(|agent| FakeAgent {
+            reads_steers: false,
+            ..agent
+        });
+        h.prompt();
+        h.settle_scheduler().await;
+        for text in ["one", "two"] {
+            let taken = h.steer(text).await.expect("joins");
+            assert_eq!(taken.expect("answers"), Steering::Taken);
+        }
+        let second = h.next_run();
+        h.feed(settled_run()).await;
+        h.feed(AgentSessionEvent::AgentSettled { aborted: false })
+            .await;
+        h.settle_scheduler().await;
+        assert!(h.answers.taken().is_empty(), "the turn goes on");
+        assert_eq!(h.started_with(), ["hello", "one\n\ntwo"]);
+
+        for event in [
+            settled_run(),
+            AgentSessionEvent::AgentSettled { aborted: false },
+        ] {
+            second.send(event).await.expect("the second run is read");
+        }
+        h.settle_scheduler().await;
+        assert_eq!(h.answers.taken(), vec![Ok(StopReason::EndTurn)]);
+        assert_eq!(h.started_with().len(), 2);
+        h.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn a_stop_ends_the_turn_and_its_messages() {
+        let h = Harness::with(|agent| FakeAgent {
+            reads_steers: false,
+            ..agent
+        });
+        h.prompt();
+        h.settle_scheduler().await;
+        let taken = h.steer("one").await.expect("joins");
+        assert_eq!(taken.expect("answers"), Steering::Taken);
+        h.handle.cancel();
+        h.settle_scheduler().await;
+        h.feed(AgentSessionEvent::AgentSettled { aborted: false })
+            .await;
+        h.settle_scheduler().await;
+        assert_eq!(h.answers.taken(), vec![Ok(StopReason::Cancelled)]);
+        assert_eq!(h.started_with(), ["hello"]);
+        h.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn a_stop_before_the_second_run_begins_stops_that_run() {
+        let h = Harness::with(|agent| FakeAgent {
+            reads_steers: false,
+            ..agent
+        });
+        h.prompt();
+        h.settle_scheduler().await;
+        let taken = h.steer("one").await.expect("joins");
+        assert_eq!(taken.expect("answers"), Steering::Taken);
+        let second = h.next_run();
+        let (release, gate) = tokio::sync::oneshot::channel();
+        *h.agent.block_start.lock().expect("lock") = Some(gate);
+        h.feed(AgentSessionEvent::AgentSettled { aborted: false })
+            .await;
+        h.settle_scheduler().await;
+        h.handle.cancel();
+        h.settle_scheduler().await;
+        let before = FakeAgent::read(&h.agent.aborts);
+        release.send(()).expect("the agent waits");
+        h.settle_scheduler().await;
+        assert_eq!(FakeAgent::read(&h.agent.aborts), before + 1);
+        let settled = AgentSessionEvent::AgentSettled { aborted: false };
+        second.send(settled).await.expect("the second run is read");
+        h.settle_scheduler().await;
+        assert_eq!(h.answers.taken(), vec![Ok(StopReason::Cancelled)]);
+        h.shutdown().await;
+    }
+
+    #[tokio::test]
+    async fn a_message_that_is_queued_as_the_turn_ends_goes_back_to_the_client() {
+        let (release, gate) = tokio::sync::oneshot::channel();
+        let h = Harness::with(|agent| FakeAgent {
+            reads_steers: false,
+            block_steer: Mutex::new(Some(gate)),
+            ..agent
+        });
+        h.prompt();
+        h.settle_scheduler().await;
+        let steer = h.steer("one");
+        h.settle_scheduler().await;
+        h.feed(AgentSessionEvent::AgentSettled { aborted: false })
+            .await;
+        h.settle_scheduler().await;
+        assert_eq!(h.answers.taken(), vec![Ok(StopReason::EndTurn)]);
+        release.send(()).expect("the agent waits");
+        let answer = steer.await.expect("joins");
+        assert_eq!(answer.expect("answers"), Steering::NoRun);
+        assert_eq!(h.started_with(), ["hello"]);
+        h.shutdown().await;
     }
 
     // -----------------------------------------------------------------------------------------

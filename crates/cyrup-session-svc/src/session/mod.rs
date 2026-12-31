@@ -59,6 +59,7 @@ pub use auto_compaction::CompactAt;
 pub(crate) use codemode::CodemodeSettings;
 pub use codemode::SessionCodemodeHost;
 pub use files::{delete_session_file_at, rename_session_file_at};
+pub use queue::{Steer, Steered};
 pub use types::{
     BindOptions, CompactionCostKind, DeleteMethod, ForkAnchor, ForkOutcome, ForkPosition,
     ModelCycleResult, NavigateTreeOptions, NavigateTreeOutcome, ReplayItem, ScopedModel,
