@@ -80,17 +80,8 @@ pub(super) fn send_sigkill_tree(
     #[cfg(not(unix))]
     {
         if let Some(pid) = child.id() {
-            // The System32 `taskkill.exe`, not a `PATH`-resolved name (`shell.ts:218-222`).
-            let mut cmd = std::process::Command::new(crate::ops::win::taskkill_program());
-            cmd.args(["/F", "/T", "/PID", &pid.to_string()])
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null());
-            // `killProcessTree`'s `windowsHide: true` (shell.ts:226) — this fires on every cancel
-            // and every bash timeout, i.e. on the hot path the user actually watches.
-            crate::ops::win::windows_hide(&mut cmd);
             // It has to run before the shell ends, because it finds the tree through the shell.
-            let _ = run_taskkill(cmd);
+            taskkill_tree(pid);
         }
         // What `taskkill` missed: a process started after it listed the tree.
         guard.terminate();
@@ -172,6 +163,47 @@ pub fn kill_pid(pid: u32) -> std::io::Result<()> {
         crate::ops::win::windows_hide(&mut cmd);
         run_taskkill(cmd)
     }
+}
+
+/// Kill `child` and everything below it on Windows, for a caller that started it without a group or
+/// a job. Unix callers have the process group for this. The caller still has to wait for the child.
+///
+/// The child goes into a job first, so that a process it starts while `taskkill` reads the list is
+/// ended with the job. What it had started before is in no job, and `taskkill` finds it.
+#[cfg(not(unix))]
+pub fn kill_child_tree(child: &mut tokio::process::Child) {
+    #[cfg(windows)]
+    let job = super::job::Job::holding(child);
+    if let Some(pid) = child.id() {
+        taskkill_tree(pid);
+    }
+    #[cfg(windows)]
+    if let Some(job) = job {
+        job.terminate();
+    }
+    let _ = child.start_kill();
+}
+
+/// What pi's `killProcessTree` passes to `taskkill` (`shell.ts:204` @v0.83.0). `/T` is what makes it
+/// reach the processes below `pid`.
+#[cfg(any(not(unix), test))]
+pub(super) fn tree_kill_args(pid: u32) -> [String; 4] {
+    ["/F".into(), "/T".into(), "/PID".into(), pid.to_string()]
+}
+
+/// End `pid` and what is below it now, and wait until `taskkill` has done so.
+#[cfg(not(unix))]
+fn taskkill_tree(pid: u32) {
+    // The System32 `taskkill.exe`, not a `PATH`-resolved name (`shell.ts:218-222`).
+    let mut cmd = std::process::Command::new(crate::ops::win::taskkill_program());
+    cmd.args(tree_kill_args(pid))
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null());
+    // `killProcessTree`'s `windowsHide: true` (shell.ts:226) — this fires on every cancel
+    // and every bash timeout, i.e. on the hot path the user actually watches.
+    crate::ops::win::windows_hide(&mut cmd);
+    let _ = run_taskkill(cmd);
 }
 
 /// How long [`run_taskkill`] waits. It normally takes well under a second.

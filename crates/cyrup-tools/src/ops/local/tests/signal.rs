@@ -34,3 +34,12 @@ async fn terminate_pid_reports_true_and_the_real_process_dies() {
         "a SIGTERM-terminated child does not exit successfully"
     );
 }
+
+/// Without `/T`, `taskkill` ends the shell alone and leaves what it started.
+#[test]
+fn the_tree_kill_passes_pis_own_arguments() {
+    assert_eq!(
+        crate::ops::local::signal::tree_kill_args(4242),
+        ["/F", "/T", "/PID", "4242"]
+    );
+}

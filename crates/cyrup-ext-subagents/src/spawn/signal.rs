@@ -475,8 +475,8 @@ fn send_sigterm(child: &Child) -> bool {
 /// String(pid)], { stdio: "ignore", detached: true, windowsHide: true })`
 /// (`packages/coding-agent/src/utils/shell.ts:218-230` @v0.87.1; the bare `"taskkill"` of v0.83.0
 /// became the System32 path in v0.84.4, TOOL-051), the `/T` being precisely the tree flag —
-/// fire-and-forget, exactly as upstream leaves it, since the `child.wait()` in
-/// [`terminate_with_graces`] is what actually confirms the death.
+/// but waited for, where upstream does not (`cyrup_tools::ops::kill_child_tree`). The `child.wait()`
+/// in [`terminate_with_graces`] is what confirms the death.
 ///
 /// `tokio::process::Child::start_kill` still runs afterward as the backstop, but it is NOT the
 /// tree kill and must never be mistaken for one: it is `TerminateProcess` against the DIRECT pid
@@ -492,26 +492,14 @@ pub(crate) fn send_sigkill(child: &mut Child) {
             return;
         }
     }
+    // Waited for, unlike upstream's fire-and-forget: `start_kill` below would otherwise end the
+    // child before `taskkill` has looked, and `taskkill` finds the tree only through the child.
     #[cfg(not(unix))]
-    {
-        if let Some(pid) = child.id() {
-            // Fire-and-forget, mirroring upstream's `spawn(...)` (never a blocking `output()`):
-            // the confirmation of death is the caller's own `child.wait()`, not this command's
-            // exit code, and `taskkill` failing (the tree already gone) is the benign, expected
-            // race — the same one the Unix arm swallows as `ESRCH`.
-            let _ = std::process::Command::new(cyrup_tools::ops::taskkill_program())
-                .args(win32_tree_kill_argv(pid))
-                .stdin(std::process::Stdio::null())
-                .stdout(std::process::Stdio::null())
-                .stderr(std::process::Stdio::null())
-                .spawn();
-        }
-    }
-    // Either non-Unix (where the tree kill above has already gone out and this is the direct-pid
-    // backstop), or the pid was already unavailable (child already reaped out-of-band) — fall back
-    // to tokio's own portable kill primitive. `start_kill` is idempotent against an already-exited
-    // child (returns `Ok(())` or a benign `InvalidInput`, per tokio's own docs), so ignoring its
-    // result here is deliberate, not a swallowed real failure.
+    cyrup_tools::ops::kill_child_tree(child);
+    // The pid was already unavailable (child already reaped out-of-band) — fall back to tokio's own
+    // portable kill primitive. `start_kill` is idempotent against an already-exited child (returns
+    // `Ok(())` or a benign `InvalidInput`, per tokio's own docs), so ignoring its result here is
+    // deliberate, not a swallowed real failure.
     let _ = child.start_kill();
 }
 
@@ -526,26 +514,6 @@ pub(crate) fn send_sigkill_to_tree(child: &mut Child) {
     send_sigkill(child);
     #[cfg(unix)]
     kill_strays(&strays);
-}
-
-/// The exact argv pi's `killProcessTree` passes to `taskkill` on win32
-/// (`packages/coding-agent/src/utils/shell.ts:204` @v0.83.0:
-/// `["/F", "/T", "/PID", String(pid)]`), and the in-workspace twin of
-/// `cyrup_tools::ops::local::kill_process_tree`'s `not(unix)` arm (`ops/local/signal.rs`).
-///
-/// `/T` is the load-bearing flag and the reason this is a named function rather than an inline
-/// array: it is what makes the kill reach the child's DESCENDANTS, which is the entire behavioural
-/// difference between stage 3 and a bare `TerminateProcess`. Compiled on Unix too — but only under
-/// `cfg(test)` — so the ported literal is pinned by a test on every platform, not just the one
-/// platform that runs it.
-#[cfg(any(not(unix), test))]
-fn win32_tree_kill_argv(pid: u32) -> [String; 4] {
-    [
-        "/F".to_string(),
-        "/T".to_string(),
-        "/PID".to_string(),
-        pid.to_string(),
-    ]
 }
 
 /// Send `signal` to the child via `nix::sys::signal::kill`, swallowing the result.
@@ -1075,35 +1043,33 @@ mod tests {
         );
     }
 
-    /// Stage 3 must kill the SUBTREE on every platform, not just on Unix.
-    ///
-    /// The Unix arm goes through [`send_signal`] → `kill(-pgid, SIGKILL)` specifically so the
-    /// child's descendants die with it. Before the fix the non-Unix arm was `child.start_kill()`
-    /// alone — `TerminateProcess` against the direct pid — which reaps the re-exec'd `cyrup` child
-    /// and ORPHANS everything it spawned into the worktree the caller is about to clean up. This
-    /// pins the ported upstream remedy: pi `killProcessTree` runs `taskkill /F /T /PID <pid>`
-    /// (`shell.ts:200-212` @v0.83.0), and `/T` — the flag whose absence IS the bug — is the whole
-    /// point of the argv.
-    ///
-    /// The argv is compiled (and therefore pinned) on Unix as well as non-Unix, so this assertion
-    /// is not silently skipped on the platform where the suite actually runs.
-    #[test]
-    fn stage_three_targets_the_whole_tree_on_non_unix_via_pis_own_taskkill_argv() {
-        let argv = win32_tree_kill_argv(4242);
-        assert_eq!(
-            argv,
-            [
-                "/F".to_string(),
-                "/T".to_string(),
-                "/PID".to_string(),
-                "4242".to_string()
-            ],
-            "stage 3's non-Unix argv is pi `killProcessTree`'s literal, `/T` (tree) included"
-        );
-        assert!(
-            argv.contains(&"/T".to_string()),
-            "dropping /T turns stage 3 back into a direct-pid kill that orphans the subtree"
-        );
+    /// Stage 3 must kill the SUBTREE on every platform, also when the child is still starting it: a
+    /// command that is stopped at once may start its first process a moment later. A process that
+    /// is missed keeps the output pipe open, and the read below does not end.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_command_killed_while_it_starts_leaves_no_process_behind() {
+        use tokio::io::AsyncReadExt as _;
+        for round in 0..10 {
+            let mut command = crate::exec::acceptance::lattice::verify::shell_command("sleep 60");
+            command
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::piped())
+                .stderr(std::process::Stdio::null());
+            #[cfg(unix)]
+            command.process_group(0);
+            let mut child = command.spawn().expect("the shell starts");
+            let mut output = child.stdout.take().expect("piped");
+            // From "at once" to "`sleep` runs already".
+            tokio::time::sleep(Duration::from_millis(round * 8)).await;
+
+            send_sigkill(&mut child);
+            child.wait().await.expect("the shell is reaped");
+            let mut text = Vec::new();
+            tokio::time::timeout(Duration::from_secs(20), output.read_to_end(&mut text))
+                .await
+                .unwrap_or_else(|_| panic!("round {round}: a process still holds the pipe"))
+                .expect("the pipe is readable");
+        }
     }
 
     /// [`grace_if_sent`]'s own contract, in isolation: a sent signal keeps its full grace, an
