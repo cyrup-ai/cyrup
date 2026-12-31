@@ -942,6 +942,47 @@ fn assert_no_runtime_collision(
     Ok(())
 }
 
+/// The agent that a name and a definition from outside make.
+fn read_agent(name: &str, definition: &Value) -> Result<AgentDefinition, SubagentError> {
+    let name = validate_string(
+        Some(&Value::String(name.to_string())),
+        "Runtime agent name",
+        MAX_AGENT_NAME_LENGTH,
+    )?;
+    let validated = validate_definition(definition)?;
+    let agent = to_agent_definition(&name, validated)?;
+    // `validateCodeOwnedProfileRunner(agent)` (`:376-377`) over `[name, localName?, ...aliases]`.
+    let selection_names: Vec<&str> = identity_keys(&agent);
+    if let Some(message) = contract::validate_code_owned_profile_runner(
+        &selection_names,
+        agent
+            .runner
+            .as_ref()
+            .and_then(AgentRunnerConfig::code_owned_adapter),
+    ) {
+        return Err(management_error(message));
+    }
+    Ok(agent)
+}
+
+/// The agents of an editor. As they take the place of all others, they can have the names of
+/// cyrup's own.
+///
+/// # Errors
+///
+/// As [`RuntimeAgentRegistry::register_value`], but for the names of cyrup's own agents.
+pub fn read_client_agents(
+    definitions: &[(String, Value)],
+) -> Result<Vec<AgentDefinition>, SubagentError> {
+    let mut agents = Vec::with_capacity(definitions.len());
+    for (name, definition) in definitions {
+        let agent = read_agent(name, definition)?;
+        assert_no_runtime_collision(&agent, &agents)?;
+        agents.push(agent);
+    }
+    Ok(agents)
+}
+
 /// `assertNoBuiltinCollision(agent)` (`:319-323`), against the builtin roster this crate ships
 /// ([`BUILTIN_AGENT_NAMES`]). Upstream's v0.64.0 roster also carries the six code-owned external
 /// CLI adapter names; cyrup does not ship those as builtins (SUBA-074 stage 2), and their
@@ -1183,24 +1224,7 @@ impl RuntimeAgentRegistry {
         name: &str,
         definition: &Value,
     ) -> Result<RuntimeAgentRegistration, SubagentError> {
-        let name = validate_string(
-            Some(&Value::String(name.to_string())),
-            "Runtime agent name",
-            MAX_AGENT_NAME_LENGTH,
-        )?;
-        let validated = validate_definition(definition)?;
-        let agent = to_agent_definition(&name, validated)?;
-        // `validateCodeOwnedProfileRunner(agent)` (`:376-377`) over `[name, localName?, ...aliases]`.
-        let selection_names: Vec<&str> = identity_keys(&agent);
-        if let Some(message) = contract::validate_code_owned_profile_runner(
-            &selection_names,
-            agent
-                .runner
-                .as_ref()
-                .and_then(AgentRunnerConfig::code_owned_adapter),
-        ) {
-            return Err(management_error(message));
-        }
+        let agent = read_agent(name, definition)?;
         assert_no_builtin_collision(&agent)?;
         let mut records = self.records();
         if records.len() >= MAX_RUNTIME_AGENTS_PER_OWNER {

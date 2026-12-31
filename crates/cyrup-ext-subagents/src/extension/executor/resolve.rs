@@ -130,6 +130,7 @@ impl SubagentExecutor {
         // tool routing, chains, nested control, the management `list`, the doctor — sees the
         // same runtime agents without each wiring its own merge.
         cfg.runtime_agents = self.runtime_agents().list();
+        cfg.client_agents.clone_from(&self.client_agents);
         Ok(cfg)
     }
 

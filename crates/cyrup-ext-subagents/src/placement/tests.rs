@@ -867,6 +867,13 @@ fn the_native_launch_serializes_for_the_machine_or_refuses() {
         .unwrap_err(),
         RESOURCE_NAMES_REFUSAL
     );
+    // What an editor gave the chat is on this machine.
+    let given = [(cyrup_config::env::CLIENT_SESSION_VAR, "/gone/0.json")];
+    assert_eq!(
+        serialize_placed_launch(&child_spec(&[], &given), ctx.clone()).unwrap_err(),
+        super::native::CLIENT_REFUSAL
+    );
+
     let dir = tempfile::tempdir().unwrap();
     let local = dir.path().display().to_string();
     // A Windows host launches nothing on another machine, so it recognizes no path of its own.

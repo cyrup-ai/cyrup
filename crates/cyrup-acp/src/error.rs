@@ -377,6 +377,10 @@ pub enum AcpError {
     #[error("acp host: {0}")]
     Host(String),
 
+    /// The host cannot apply what the client gave the session.
+    #[error("{0}")]
+    Setup(String),
+
     /// A path that had to be under a known root was not, or a session id failed
     /// `cyrup_session::validate_session_id`. See [`crate::ids`].
     #[error("acp path: {0}")]
@@ -402,7 +406,9 @@ impl From<AcpError> for AcpFailure {
     fn from(err: AcpError) -> Self {
         match err {
             AcpError::Session(ref inner) => AcpFailure::classify(inner),
-            AcpError::Path(message) => AcpFailure::InvalidParams { message },
+            AcpError::Path(message) | AcpError::Setup(message) => {
+                AcpFailure::InvalidParams { message }
+            }
             other => AcpFailure::Internal {
                 message: other.to_string(),
             },

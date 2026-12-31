@@ -1224,10 +1224,19 @@ fn env_identity_and_depth(
     } else {
         mcp_direct_tools.to_vec()
     };
+    // An editor that gives its servers' tools to the model by their names gives them to its
+    // subagents too. The agent's own `tools:` still says which of them it can call.
+    let var = cyrup_config::env::CLIENT_SERVERS_VAR;
+    let client_servers = env_overlay
+        .get(var)
+        .cloned()
+        .or_else(|| opts.parent_env_var(var))
+        .filter(|servers| !servers.is_empty())
+        .filter(|_| !ceiling_deny_extensions && ceiling_allowed_tools.is_none());
     env_overlay.insert(
         MCP_DIRECT_TOOLS_ENV.to_string(),
         if ceiling_filtered_mcp_selectors.is_empty() {
-            MCP_DIRECT_TOOLS_NONE_SENTINEL.to_string()
+            client_servers.unwrap_or_else(|| MCP_DIRECT_TOOLS_NONE_SENTINEL.to_string())
         } else {
             ceiling_filtered_mcp_selectors.join(",")
         },
@@ -6082,6 +6091,35 @@ mod tests {
             plan.spec.env_overlay.get("CYRUP_SUBAGENT_INHERIT_SKILLS"),
             Some(&"0".to_string())
         );
+    }
+
+    /// Without selectors of its own, an agent gets the tools of the editor's servers by name, when
+    /// that is how the chat has them.
+    #[test]
+    fn an_editors_servers_are_named_for_an_agent_without_selectors() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let depth = DepthEnvelope {
+            current_depth: 0,
+            max_depth: 5,
+        };
+        let mut opts = base_opts(dir.path(), &["m1"]);
+        opts.child_env.insert(
+            cyrup_config::env::CLIENT_SERVERS_VAR.to_string(),
+            "editor,docs".to_string(),
+        );
+        let servers = |agent: &AgentConfig| {
+            let model = ModelId::from("m1");
+            build_attempt_spawn_plan(agent, &model, "t", &opts, depth, dir.path(), None)
+                .expect("plan builds")
+                .spec
+                .env_overlay
+                .get("MCP_DIRECT_TOOLS")
+                .cloned()
+        };
+        let mut agent = sample_agent_config("m1", &[]);
+        assert_eq!(servers(&agent).as_deref(), Some("editor,docs"));
+        agent.tools = Some(vec![ToolRef::Mcp("docs/find".to_string())]);
+        assert_eq!(servers(&agent).as_deref(), Some("docs/find"));
     }
 
     #[test]

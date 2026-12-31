@@ -555,7 +555,7 @@ pub enum OverrideScope {
 /// `base_snapshot` retains the pre-override definition so callers (notably management/diagnostic
 /// surfaces) can show "what changed and from where" without re-deriving it from settings state a
 /// second time.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AgentOverrideInfo {
     /// The scope of the LAST pass that applied something, not "the only scope involved" — see
     /// [`Self::field_scopes`] for the per-key truth. pi builds the record with `{ ...meta, ... }`
@@ -1211,7 +1211,7 @@ pub struct ResolvedToolBudget {
 
 /// The parsed, resolved form of one agent `.md` file (func-SA §4.1). Deliberately does **not**
 /// implement `cyrup_resources::discovery::Named` — see module doc.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq)]
 pub struct AgentDefinition {
     /// Fully-qualified runtime name: `{package}.{local_name}` when `package_name` is set, else
     /// the bare `local_name` (R-SA-008). Selection at execution time matches against this field

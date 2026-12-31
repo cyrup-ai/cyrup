@@ -931,6 +931,7 @@ async fn run() -> anyhow::Result<i32> {
         diagnostics::report(&settings_diagnostics);
         let sessions_root = cyrup_acp::SessionsRoot(dirs.session_dir.clone());
         timings::print_timings();
+        let agent_dir = dirs.agent_dir.clone();
         let host: Arc<dyn cyrup_acp::AcpHost> = Arc::new(cyrup::acp_host::BinaryAcpHost::new(
             Box::new(move |cwd, mcp, instructions| {
                 let mut config = config.clone();
@@ -955,6 +956,7 @@ async fn run() -> anyhow::Result<i32> {
                     mcp,
                 )
             }),
+            agent_dir,
             sessions_root,
             cancel.clone(),
         ));
@@ -975,7 +977,20 @@ async fn run() -> anyhow::Result<i32> {
     // behind `hasUI` (:86-88), so the store is wired and the prompt deliberately is not.
     let target = config.target.clone();
     let fresh = cyrup::session_resolve::is_fresh_target(&target);
-    let factory = session_launch::build_factory(
+    // A subagent of an editor's chat starts with what the editor gave the chat.
+    let mut config = config;
+    let host_mcp = match cyrup::client_session::ClientSession::from_env()? {
+        Some(session) => {
+            let (servers, agents) = session.apply(&mut config);
+            session_launch::HostMcp {
+                servers,
+                agents,
+                ..session_launch::HostMcp::default()
+            }
+        }
+        None => session_launch::HostMcp::default(),
+    };
+    let factory = session_launch::build_factory_with_mcp_servers(
         provider,
         config,
         settings_store.clone(),
@@ -983,6 +998,7 @@ async fn run() -> anyhow::Result<i32> {
         &dirs,
         models_json.clone(),
         None,
+        host_mcp,
     )?;
     let session_launch::Launched {
         runtime, session, ..

@@ -287,6 +287,9 @@ pub struct SubagentExecutor {
     /// agent reaches each discovery consumer; cleared by [`Self::teardown_session`]
     /// (`clearRuntimeAgentsForPi`, `extension/index.ts:971`).
     runtime_agents: Arc<crate::discovery::runtime_registry::RuntimeAgentRegistry>,
+    /// [`SubagentExtensionConfig::client_agents`], for the readers that cannot wait for the
+    /// configuration.
+    client_agents: Vec<crate::discovery::types::AgentDefinition>,
     /// SCOPE_3d — the session-scoped workflow resource registry (pi's
     /// `Symbol.for("pi-subagents.workflow-resources.v1")` global, `workflow-resources.ts:45-56`).
     /// Hung off the executor rather than a `static`/`OnceLock` for the same reason
@@ -352,6 +355,7 @@ impl SubagentExecutor {
             runtime_agents: Arc::new(
                 crate::discovery::runtime_registry::RuntimeAgentRegistry::new(),
             ),
+            client_agents: Vec::new(),
             workflow_resources: crate::workflows::WorkflowResourceRegistry::new(),
             model_exclusions: Arc::new(
                 crate::exec::model_exclusions::ModelExclusionStore::from_env(),
@@ -447,6 +451,14 @@ impl SubagentExecutor {
             config: Arc::new(AsyncMutex::new(config)),
             ..Self::new()
         }
+    }
+
+    /// See [`SubagentExtensionConfig::client_agents`].
+    pub(crate) fn set_client_agents(
+        &mut self,
+        agents: Vec<crate::discovery::types::AgentDefinition>,
+    ) {
+        self.client_agents = agents;
     }
 
     /// Late-bind the live capability backend (P-1). Called by

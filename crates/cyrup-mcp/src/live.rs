@@ -98,6 +98,20 @@ where
 // Failure tracking (MCP-024) — `init.ts:53-81`, `mcp-status.ts:15-21`
 // =================================================================================================
 
+/// The id by which the host that gave a server knows this session.
+///
+/// A subagent's own id says nothing to an editor. It knows the subagent by the id that it was told, or
+/// else, for one in the background, the chat.
+fn client_session_id(own: Option<String>, var: impl Fn(&str) -> Option<String>) -> Option<String> {
+    let named = |name| var(name).filter(|id| !id.is_empty());
+    if named(cyrup_config::env::CLIENT_SESSION_VAR).is_none() {
+        return own;
+    }
+    named(cyrup_config::env::CLIENT_SESSION_ID_VAR)
+        .or_else(|| named("CYRUP_SUBAGENT_PARENT_SESSION"))
+        .or(own)
+}
+
 /// `init.ts:53-60` `clearFailure(state, serverName)` — idempotent, and the first thing
 /// [`record_failure`] calls.
 pub fn clear_failure(state: &McpState, server: &str) {
@@ -1609,8 +1623,11 @@ impl ProxyEnv for RuntimeEnv {
             .mcp_servers
             .get(server)
             .filter(|entry| entry.literal)
-            .and(self.state.ui.as_ref())
-            .and_then(|ui| cyrup_ext::HostServices::session_id(ui.as_ref()));
+            .and_then(|_| {
+                let ui = self.state.ui.as_ref();
+                let own = ui.and_then(|ui| cyrup_ext::HostServices::session_id(ui.as_ref()));
+                client_session_id(own, |var| std::env::var(var).ok())
+            });
         let result = self
             .with_session_recovery(server, recovery, cancel, |peer| {
                 let mut params =
@@ -3308,5 +3325,28 @@ done
                 && elapsed < Duration::from_secs(if cfg!(windows) { 75 } else { 61 }),
             "the call gave up after {elapsed:?}, not at the SDK's 60 s"
         );
+    }
+}
+
+#[cfg(test)]
+mod client_session_id_tests {
+    use super::client_session_id;
+
+    #[test]
+    fn a_subagent_calls_as_the_one_that_the_editor_knows() {
+        let id = |vars: &[(&str, &str)]| {
+            let var = |name: &str| {
+                let found = vars.iter().find(|(var, _)| *var == name);
+                found.map(|(_, value)| (*value).to_string())
+            };
+            client_session_id(Some("own".to_string()), var)
+        };
+        let chat = ("CYRUP_SUBAGENT_CLIENT_SESSION", "/a/file");
+        let parent = ("CYRUP_SUBAGENT_PARENT_SESSION", "chat");
+        let shown = ("CYRUP_SUBAGENT_CLIENT_SESSION_ID", "shown");
+        assert_eq!(id(&[]).as_deref(), Some("own"));
+        assert_eq!(id(&[parent]).as_deref(), Some("own"));
+        assert_eq!(id(&[chat, parent]).as_deref(), Some("chat"));
+        assert_eq!(id(&[chat, parent, shown]).as_deref(), Some("shown"));
     }
 }

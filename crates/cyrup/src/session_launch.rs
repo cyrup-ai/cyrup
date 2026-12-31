@@ -40,6 +40,7 @@ use cyrup_session_svc::{
 };
 
 use crate::cli::Cli;
+use crate::client_session::{Agents, ClientSession, ClientSessionFiles};
 use crate::diagnostics::{self, Diagnostic};
 use crate::timings;
 
@@ -140,6 +141,7 @@ fn attach_native_extensions(
     session_cwd: PathBuf,
     builtins: &BuiltinSelection,
     mcp: HostMcp,
+    handed_on: Option<ClientSession>,
 ) -> anyhow::Result<SessionFactory> {
     let agent_dir: &Path = &dirs.agent_dir;
     // `-e builtin:<name>` naming no built-in: pi's loader records `Unknown built-in extension:
@@ -255,21 +257,29 @@ fn attach_native_extensions(
             );
             None
         }
-        SubagentAttachment::Configured(config) => match &intercom_ext {
-            Some(ic) => cyrup_ext_subagents::extension::subagent_extension_for_env_with_channels(
-                agent_dir,
-                *config,
-                session_cwd.clone(),
-                ic.delivery_channel(),
-                ic.clarify_channel(),
-                ic.steer_channel(),
-            ),
-            None => cyrup_ext_subagents::extension::subagent_extension_for_env(
-                agent_dir,
-                *config,
-                session_cwd.clone(),
-            ),
-        },
+        SubagentAttachment::Configured(mut config) => {
+            config.client_agents = cyrup_ext_subagents::read_client_agents(&mcp.agents)?;
+            if let (Some(session), Some(on)) = (&handed_on, &mcp.handing_on) {
+                hand_on(&mut config, session, &on.files, &mcp.servers)?;
+            }
+            match &intercom_ext {
+                Some(ic) => {
+                    cyrup_ext_subagents::extension::subagent_extension_for_env_with_channels(
+                        agent_dir,
+                        *config,
+                        session_cwd.clone(),
+                        ic.delivery_channel(),
+                        ic.clarify_channel(),
+                        ic.steer_channel(),
+                    )
+                }
+                None => cyrup_ext_subagents::extension::subagent_extension_for_env(
+                    agent_dir,
+                    *config,
+                    session_cwd.clone(),
+                ),
+            }
+        }
     };
     if let Some(ext) = subagent_ext {
         builder = builder.with_native_extension(ext);
@@ -447,6 +457,39 @@ pub struct HostMcp {
     pub servers: McpServers,
     /// Whether it can ask the person to open a page.
     pub opens_links: bool,
+    /// The agents that the session has, in the place of all others.
+    pub agents: Agents,
+    /// How the subagents of the session get the same, when the host is an editor.
+    pub handing_on: Option<HandingOn>,
+}
+
+/// What it takes to hand a chat on to its subagents.
+pub struct HandingOn {
+    /// Where to write what they read when they start.
+    pub files: Arc<ClientSessionFiles>,
+    /// The chat's own instructions.
+    pub instructions: Option<cyrup_acp::ClientInstructions>,
+}
+
+/// Let the subagents extension start its processes with what the chat has.
+fn hand_on(
+    config: &mut cyrup_ext_subagents::registration::SubagentExtensionConfig,
+    session: &ClientSession,
+    files: &ClientSessionFiles,
+    servers: &McpServers,
+) -> anyhow::Result<()> {
+    let path = files.write(session).context("handing on the chat")?;
+    let path = path.to_str().context("the path is not text")?.to_string();
+    let env = &mut config.child_env;
+    env.insert(cyrup_config::env::CLIENT_SESSION_VAR.to_string(), path);
+    if cyrup_config::env::mcp_direct_only() {
+        let names: Vec<_> = servers.keys().map(String::as_str).collect();
+        env.insert(
+            cyrup_config::env::CLIENT_SERVERS_VAR.to_string(),
+            names.join(","),
+        );
+    }
+    Ok(())
 }
 
 /// [`build_factory_with_mcp_servers`] with none but the ones in the configuration files.
@@ -491,6 +534,14 @@ pub fn build_factory_with_mcp_servers(
     mcp: HostMcp,
 ) -> anyhow::Result<Arc<SessionFactory>> {
     let session_cwd = config.cwd.clone();
+    let handed_on = mcp
+        .handing_on
+        .as_ref()
+        .map(|on| {
+            let instructions = on.instructions.clone();
+            ClientSession::of(&config, &mcp.servers, instructions, mcp.agents.clone())
+        })
+        .filter(|session| !session.is_empty());
     let builtins = BuiltinSelection::resolve(&mut config, &settings_store, dirs);
     // The resolver's providers read the SAME store `/login` writes through (`.auth` below).
     let credentials = cyrup_config::login::runtime_credentials(auth_store.clone());
@@ -518,6 +569,7 @@ pub fn build_factory_with_mcp_servers(
         session_cwd,
         &builtins,
         mcp,
+        handed_on,
     )?))
 }
 

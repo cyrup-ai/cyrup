@@ -1403,12 +1403,6 @@ mod tests {
         assert_eq!(control.index, Some(0));
     }
 
-    /// R-SA parity regression: `config.asyncByDefault`/`forceTopLevelAsync` must actually be
-    /// consulted by [`SubagentToolParams::is_background`] (pi `subagent-executor.ts:3318-3322,3382` @v0.34.0,
-    /// `runs/background/top-level-async.ts:5-12`), not just parsed and discarded. Before this fix
-    /// `is_background` hardcoded `self.r#async.unwrap_or(false)`, so every one of these assertions
-    /// would fail pre-fix (an omitted `async` always resolved to foreground, `forceTopLevelAsync`
-    /// never flipped anything to background, and `clarify: true` never suppressed an async request).
     /// Subagents in the background cannot be shown, so they are not the default for a front end that
     /// shows them.
     #[tokio::test]
@@ -1433,6 +1427,12 @@ mod tests {
         assert!(call(None).is_background(&cfg, 0));
     }
 
+    /// R-SA parity regression: `config.asyncByDefault`/`forceTopLevelAsync` must actually be
+    /// consulted by [`SubagentToolParams::is_background`] (pi `subagent-executor.ts:3318-3322,3382` @v0.34.0,
+    /// `runs/background/top-level-async.ts:5-12`), not just parsed and discarded. Before this fix
+    /// `is_background` hardcoded `self.r#async.unwrap_or(false)`, so every one of these assertions
+    /// would fail pre-fix (an omitted `async` always resolved to foreground, `forceTopLevelAsync`
+    /// never flipped anything to background, and `clarify: true` never suppressed an async request).
     #[test]
     fn is_background_honors_async_by_default_and_force_top_level_async() {
         // An omitted `async` falls back to `config.asyncByDefault`, not a hardcoded `false`.

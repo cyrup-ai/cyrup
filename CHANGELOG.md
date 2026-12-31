@@ -19,6 +19,8 @@ the newest is first. `/changelog` renders this file inside the agent, and a new 
 - An editor that shows subagents gets each one as a session of its own, with its steps, its questions
   for permission and its cost, and can stop one while the others go on. The question of a subagent
   names its tool call in every editor.
+- The subagents of an editor's chat have the editor's MCP servers and instructions, and not the tools
+  that the editor turned off. An editor can send its own agents, in the place of all others.
 - `-e builtin:permission-system` and `-e builtin:subagents` keep these two under `--no-extensions`.
 
 ### Fixed

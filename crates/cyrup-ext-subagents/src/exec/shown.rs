@@ -97,6 +97,11 @@ impl ShownRun {
 
         let mut own = opts.clone();
         own.cancel = stop.clone();
+        // So that an MCP server of the editor hears which subagent calls it.
+        own.child_env.insert(
+            cyrup_config::env::CLIENT_SESSION_ID_VAR.to_string(),
+            id.clone(),
+        );
         let has_spoken = Arc::new(AtomicBool::new(false));
         let (lines, of, spoken) = (sink.clone(), id.clone(), Arc::clone(&has_spoken));
         own.live_events = Some(LiveEventSink::and_lines(

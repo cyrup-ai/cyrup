@@ -150,8 +150,10 @@ no `!command` is resolved in them. cyrup has no support for servers over SSE.
 While a tool of a server runs, its progress is shown with the tool call. When a server asks for
 input, an editor that has forms shows all fields at once. When a server needs you to sign in, or to
 open a page, an editor that can open pages asks you first. Other editors get one question at a time,
-and cyrup opens the browser itself. The subagents that cyrup starts do not have the editor's
-servers.
+and cyrup opens the browser itself.
+
+[Subagents](../extensions/subagents.md) have the editor's servers too, by the same rules as those
+from a file. An agent whose definition lists its `tools` has only the ones in the list.
 
 For the authors of an editor:
 
@@ -171,7 +173,8 @@ For the authors of an editor:
   come in alphabetical order, because ACP keeps no other.
 - **Which chat and which call.** Each `tools/call` has the id of the ACP tool call in
   `_meta["pi-mcp-adapter/toolCallId"]`. A server that the editor sent also gets the session's id, in
-  `_meta["cyrup/sessionId"]`. No other server is told that one.
+  `_meta["cyrup/sessionId"]`. No other server is told that one. When a subagent calls, that is its own
+  session, or the chat's if you do not show subagents or it runs in the background.
 - **Another list for an open session.** Send `session/resume` for it with the new list. The
   conversation goes on, a server that is no longer in the list is stopped, and a new one is started.
   Do it between two prompts, because it ends the one that is running.
@@ -225,6 +228,28 @@ A `subagent` call that does not say `async` then runs in the foreground, whateve
 says, because one in the background is not shown. Not shown either are the ones that a subagent
 starts itself, and the ones of a `/` command such as `/run`. After `session/load`, the chat's cost
 starts without its earlier subagents.
+
+A subagent is a program of its own, and starts with what you gave the chat: your servers and your
+instructions. It does not have the tools of cyrup that you turned off. All of this is in a file below
+`~/.cyrup/agent/subagents/client-sessions` that only the user can read, and that is gone when cyrup
+ends. After a crash it is removed at the next start. A subagent in the background that starts after
+cyrup ended finds no file, and fails. Such a chat cannot run a subagent on another machine.
+
+The agents that a subagent can be are cyrup's and the user's. Many of them name tools of cyrup, and do
+not work without those. Send your own with the request that opens the session, and they are the only
+ones, also if they have the name of one of cyrup's:
+
+```json
+{ "_meta": { "cyrup": { "agents": [
+  { "name": "reviewer", "description": "Reads a change and says what is wrong with it.",
+    "systemPrompt": "You review changes. Change nothing yourself.",
+    "tools": ["editor_read_file", "editor_search"] } ] } } }
+```
+
+`name`, `description` and `systemPrompt` are needed. `tools` are the names that the model sees; without
+them the agent has all. `model`, `thinking` and the other fields of an
+[agent](../extensions/subagents.md) that an extension can register are taken too. A field that cyrup
+does not know is an error, and no session is opened.
 
 **Only your tools.** This starts cyrup with no tool, command or instruction that you did not give:
 
