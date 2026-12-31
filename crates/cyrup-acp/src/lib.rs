@@ -125,6 +125,7 @@ pub mod sessions;
 pub mod setup;
 pub mod startup;
 pub mod status;
+pub mod subagents;
 pub mod translate;
 pub mod turn;
 

@@ -241,7 +241,7 @@ individual runs rather than the one-line summary. `/subagents-stop` ends a run y
 
 | Key | Type | Default | Meaning |
 |---|---|---|---|
-| `asyncByDefault` | bool | `false` | Runs go to the background unless told otherwise |
+| `asyncByDefault` | bool | `true` | The `subagent` tool runs in the background unless told otherwise. Not in an [editor that shows subagents](../guides/zed-acp.md#for-the-authors-of-an-editor) |
 | `forceTopLevelAsync` | bool | `false` | Force every top-level run async, overriding per-call choice |
 | `globalConcurrencyLimit` | number | `20` | Cap on concurrently running children |
 | `maxSubagentSpawnsPerSession` | number | `40` | Cap on total spawns in one session |

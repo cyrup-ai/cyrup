@@ -473,7 +473,7 @@ impl ForwardingAskChannel {
 
 #[async_trait]
 impl AskChannel for ForwardingAskChannel {
-    async fn confirm(&self, _title: &str, message: &str, _opts: PromptOpts) -> AskOutcome {
+    async fn confirm(&self, _title: &str, message: &str, opts: PromptOpts) -> AskOutcome {
         // pi `resolvePermissionForwardingTargetSessionId` subagent branch (`permission-forwarding.ts:
         // 139-145`): the target is the direct parent, from the `CYRUP_SUBAGENT_PARENT_SESSION` anchor
         // (pi `PI_AGENT_ROUTER_PARENT_SESSION_ID`). Empty/absent ⇒ `wait_for_forwarded_approval`
@@ -503,6 +503,12 @@ impl AskChannel for ForwardingAskChannel {
             &requester_session_id,
             &requester_agent_name,
             message,
+            opts.tool_call
+                .map(|call| crate::forwarding::ForwardedToolCall {
+                    id: call.id,
+                    name: call.name,
+                    input: call.input,
+                }),
             self.timeout,
             &self.audit,
         )
@@ -694,6 +700,7 @@ mod tests {
             id: "call-1".to_string(),
             name: "bash".to_string(),
             input: serde_json::json!({"command": "ls"}),
+            session: None,
         };
         let opts = PromptOpts {
             tool_call: Some(call.clone()),

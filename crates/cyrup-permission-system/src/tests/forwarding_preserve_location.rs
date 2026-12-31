@@ -72,6 +72,7 @@ fn request_json(target_session_id: &str) -> String {
         target_session_id: target_session_id.to_string(),
         requester_agent_name: "reviewer".to_string(),
         message: "Subagent wants to run bash".to_string(),
+        tool_call: None,
     })
     .expect("the request serializes")
 }

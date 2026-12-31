@@ -100,8 +100,9 @@ use cyrup_session::header::SessionHeader;
 use cyrup_session::layout::SessionsRoot;
 use cyrup_session::listing::SessionInfo as StoredInfo;
 use cyrup_session_svc::{
-    AgentSession, AgentSessionEvent, AgentSessionRuntime, ElicitSink, InputSource, ReplayItem,
-    SessionServiceError, SessionTarget, UiEffectSink, UiSink, UserInput, delete_session_file_at,
+    AgentSession, AgentSessionEvent, AgentSessionRuntime, ChildAgentSink, ElicitSink, InputSource,
+    ReplayItem, SessionServiceError, SessionTarget, UiEffectSink, UiSink, UserInput,
+    delete_session_file_at,
 };
 use futures::StreamExt as _;
 use serde_json::Value;
@@ -115,6 +116,7 @@ use crate::ledger::{Announce, FileSnapshot, ToolCallLedger, ToolClass, ToolStatu
 use crate::permission::{CallFiles, DialogCaps, DialogClient, PermissionBridge};
 use crate::setup::SessionSetup;
 use crate::status::{ClientFeatures, CompactionPhase, Status};
+use crate::subagents::{SubagentView, Subagents};
 use crate::translate::bash_exit_code;
 use crate::turn::{RunStarted, RuntimeAgent, TurnAgent, TurnHandle, TurnSink};
 /// What [`AcpHost::build_runtime`] is asked for.
@@ -1134,6 +1136,8 @@ struct SessionSinks {
     ui: UiSink,
     effect: UiEffectSink,
     elicit: ElicitSink,
+    /// `None` for a client that does not show subagents.
+    subagents: Option<ChildAgentSink>,
 }
 
 impl SessionSinks {
@@ -1153,6 +1157,10 @@ impl SessionSinks {
             .services()
             .host_services
             .set_elicit_sink(self.elicit.clone());
+        if let Some(subagents) = &self.subagents {
+            let services = &session.services().host_services;
+            services.set_child_agent_sink(subagents.clone());
+        }
     }
 }
 
@@ -1167,14 +1175,16 @@ struct AcpTurnAgent {
     inner: RuntimeAgent,
     runtime: Arc<AgentSessionRuntime>,
     sinks: SessionSinks,
+    subagents: Subagents,
 }
 
 impl AcpTurnAgent {
-    fn new(runtime: Arc<AgentSessionRuntime>, sinks: SessionSinks) -> Self {
+    fn new(runtime: Arc<AgentSessionRuntime>, sinks: SessionSinks, subagents: Subagents) -> Self {
         Self {
             inner: RuntimeAgent::new(Arc::clone(&runtime)),
             runtime,
             sinks,
+            subagents,
         }
     }
 }
@@ -1208,7 +1218,14 @@ impl TurnAgent for AcpTurnAgent {
     /// every test of `usage_update` in isolation, and shipped a context-window meter that never
     /// filled — the emission was built and tested but no production path ever asked for it.
     fn usage<'a>(&'a self) -> BoxFuture<'a, Option<UsageUpdate>> {
-        self.inner.usage()
+        Box::pin(async move {
+            let usage = self.inner.usage().await?;
+            Some(self.subagents.with_cost(usage))
+        })
+    }
+
+    fn context_window<'a>(&'a self, provider: String, model: String) -> BoxFuture<'a, Option<u64>> {
+        self.inner.context_window(provider, model)
     }
 
     /// `ACP-061` / `ACP-154` — re-install the ui sinks on whatever session is live now.
@@ -1216,6 +1233,7 @@ impl TurnAgent for AcpTurnAgent {
         Box::pin(async move {
             let session = self.runtime.session().await;
             self.sinks.install(&session);
+            self.subagents.reset();
         })
     }
 }
@@ -1266,6 +1284,7 @@ async fn config_pump(
     wire: Arc<WireClient>,
     sinks: SessionSinks,
     rename_echo: crate::commands::RenameEcho,
+    subagents: Subagents,
 ) {
     let mut generation = runtime.watch_generation();
     loop {
@@ -1292,8 +1311,12 @@ async fn config_pump(
                     None => return,
                 },
             };
-            for update in session_updates_for(&session, &event, &rename_echo, wire.features()).await
+            for mut update in
+                session_updates_for(&session, &event, &rename_echo, wire.features()).await
             {
+                if let SessionUpdate::UsageUpdate(usage) = update {
+                    update = SessionUpdate::UsageUpdate(subagents.with_cost(usage));
+                }
                 wire.notify(&session_id, update);
             }
         }
@@ -1428,6 +1451,8 @@ struct SessionBinding {
     /// [`crate::commands::RenameEcho`]. Per-binding rather than per-manager so a claim left behind
     /// by a replaced session cannot silence a rename on its successor.
     rename_echo: crate::commands::RenameEcho,
+    /// The chat's subagents, each of which `session/cancel` can stop alone.
+    subagents: Subagents,
 }
 
 /// The live half of the slot.
@@ -1624,6 +1649,12 @@ impl SessionManager {
         &self.host
     }
 
+    /// The subagents of the live session.
+    fn subagents(&self) -> Option<Subagents> {
+        let bound = self.bound.lock().ok()?;
+        Some(bound.as_ref()?.subagents.clone())
+    }
+
     /// The live turn handle, when its id matches. `ACP-120`'s gate for the cancel path.
     fn turn_for(&self, id: &SessionId) -> Option<TurnHandle> {
         let bound = self.bound.lock().ok()?;
@@ -1720,21 +1751,33 @@ impl SessionManager {
         let wire = self.wire();
 
         // --- the dialog bridge (`ACP-144`…`ACP-150`) ------------------------------------------
+        let subagents = Subagents::default();
+        let (child_sink, view) = if wire.features().subagents {
+            let terminals = wire.features().terminal_output;
+            let (sink, view) = SubagentView::new(subagents.clone(), live.cwd.clone(), terminals);
+            (Some(sink), Some(view))
+        } else {
+            (None, None)
+        };
+
         let runtime = Arc::downgrade(&live.runtime);
-        let bridge = PermissionBridge::new().with_files(CallFiles {
-            cwd: live.cwd.clone(),
-            read: Arc::new(move |path, named| {
-                let runtime = runtime.clone();
-                Box::pin(async move {
-                    let agent = RuntimeAgent::new(runtime.upgrade()?);
-                    Some(agent.snapshot(path, named).await)
-                })
-            }),
-        });
+        let bridge = PermissionBridge::new()
+            .with_subagents(subagents.clone())
+            .with_files(CallFiles {
+                cwd: live.cwd.clone(),
+                read: Arc::new(move |path, named| {
+                    let runtime = runtime.clone();
+                    Box::pin(async move {
+                        let agent = RuntimeAgent::new(runtime.upgrade()?);
+                        Some(agent.snapshot(path, named).await)
+                    })
+                }),
+            });
         let sinks = SessionSinks {
             ui: bridge.sink(),
             effect: bridge.effect_sink(),
             elicit: bridge.elicit_sink(),
+            subagents: child_sink,
         };
         sinks.install(&session);
         let caps = self
@@ -1744,13 +1787,15 @@ impl SessionManager {
         tokio::spawn(bridge.run_with_caps(live.id.clone(), Arc::clone(&wire), caps));
 
         // --- the turn actor (`ACP-121`, `ACP-153`, `ACP-155`) ---------------------------------
-        let agent = AcpTurnAgent::new(Arc::clone(&live.runtime), sinks.clone());
-        let turn = crate::turn::TurnActor::spawn(
+        let runtime = Arc::clone(&live.runtime);
+        let agent = AcpTurnAgent::new(runtime, sinks.clone(), subagents.clone());
+        let (turn, actor) = crate::turn::TurnActor::new(
             live.id.clone(),
             live.cwd.clone(),
             Arc::new(agent),
             Box::new(WireSink(Arc::clone(&wire))),
         );
+        tokio::spawn(actor.with_subagents(view).run());
 
         // --- the config pump (`ACP-077`, `ACP-285`) -------------------------------------------
         let rename_echo = crate::commands::RenameEcho::default();
@@ -1760,6 +1805,7 @@ impl SessionManager {
             wire,
             sinks,
             rename_echo.clone(),
+            subagents.clone(),
         ));
 
         SessionBinding {
@@ -1767,6 +1813,7 @@ impl SessionManager {
             turn,
             pump,
             rename_echo,
+            subagents,
         }
     }
 
@@ -3148,6 +3195,9 @@ impl SessionManager {
     /// A cancel for a session that is not live, or for no session at all, is a legal no-op —
     /// upstream included. There is nothing to answer.
     pub fn request_cancel(&self, id: &SessionId) {
+        if self.subagents().is_some_and(|subagents| subagents.stop(id)) {
+            return;
+        }
         if let Some(turn) = self.turn_for(id) {
             turn.cancel();
         }
@@ -4371,6 +4421,7 @@ mod tests {
             turn,
             pump,
             rename_echo: crate::commands::RenameEcho::default(),
+            subagents: Subagents::default(),
         });
         (agent, dropped)
     }

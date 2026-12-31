@@ -282,7 +282,7 @@ where
         let global_semaphore = Arc::clone(&global_limit.semaphore);
         let cancel = cancel.clone();
 
-        join_set.spawn(async move {
+        join_set.spawn(crate::exec::shown::Shown::keep(async move {
             loop {
                 if cancel.is_cancelled() {
                     // Mark every remaining unclaimed slot as Cancelled (best-effort; a slot may
@@ -364,7 +364,7 @@ where
                 }
                 // Permits released here via `_group_permit`/`_global_permit` drop at loop-end.
             }
-        });
+        }));
     }
 
     // Drain the pool. A worker task panicking (should never happen given every fallible step

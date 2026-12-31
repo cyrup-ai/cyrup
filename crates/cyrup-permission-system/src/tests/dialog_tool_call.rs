@@ -1,6 +1,11 @@
 //! The dialog of the gate names the call that waits, exactly as it was made, so that a client can
 //! show what the user agrees to.
-#![allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+#![allow(
+    clippy::unwrap_used,
+    clippy::expect_used,
+    clippy::panic,
+    clippy::indexing_slicing
+)]
 
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -12,6 +17,7 @@ use cyrup_ext::{
 };
 use serde_json::{Value, json};
 
+use crate::forwarding::{ProcessForwardedOptions, forwarding_location, process_forwarded_requests};
 use crate::{ExtensionConfig, ManagerPaths, NoOpAskChannel, PermissionSystemExtension};
 
 /// Allows each call once, and keeps what the dialog named.
@@ -88,8 +94,56 @@ async fn the_dialog_names_the_call_as_it_was_made() {
                 id: id.to_string(),
                 name: name.to_string(),
                 input: input.clone(),
+                session: None,
             };
             assert_eq!(call, Some(expected));
         }
     }
+}
+
+/// A question of a subagent names its call too, and whose it is. One from a subagent that says
+/// nothing of a call, as pi's does not, is asked all the same.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_forwarded_question_names_the_call_and_the_session_that_made_it() {
+    let dir = tempfile::tempdir().unwrap();
+    let location = forwarding_location(dir.path(), "parent").unwrap();
+    std::fs::create_dir_all(&location.requests_dir).unwrap();
+    std::fs::create_dir_all(&location.responses_dir).unwrap();
+    let input = json!({"path": "a.txt", "edits": []});
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap();
+    let request = |id: &str| {
+        json!({
+            "id": id, "responseNonce": "n", "createdAt": now.as_millis() as i64,
+            "requesterSessionId": "child", "targetSessionId": "parent",
+            "requesterAgentName": "worker", "message": "wants to edit a.txt"
+        })
+    };
+    let mut named = request("named");
+    named["toolCall"] = json!({"id": "call-1", "name": "edit", "input": input});
+
+    let person = Arc::new(Person::default());
+    let services: Arc<dyn HostServices> = person.clone();
+    for request in [named, request("unnamed")] {
+        let file = location.requests_dir.join("request.json");
+        std::fs::write(file, request.to_string()).unwrap();
+        process_forwarded_requests(
+            dir.path(),
+            "parent",
+            &services,
+            &ExtensionConfig::default(),
+            ProcessForwardedOptions::preserve_location(),
+            &crate::logging::AuditTrail::detached(dir.path().join("logs")),
+            true,
+        )
+        .await;
+    }
+    let call = DialogToolCall {
+        id: "call-1".to_string(),
+        name: "edit".to_string(),
+        input,
+        session: Some("child".to_string()),
+    };
+    assert_eq!(*person.0.lock().unwrap(), [Some(call), None]);
 }

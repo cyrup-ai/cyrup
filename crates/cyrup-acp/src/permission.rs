@@ -86,6 +86,7 @@ use crate::connection::ClientView;
 use crate::ids::AbsCwd;
 use crate::ledger::{FileSnapshot, ToolClass, diff_content};
 use crate::status::{Severity, Status};
+use crate::subagents::Subagents;
 use crate::translate::tool_path;
 use crate::turn::TurnSink;
 
@@ -798,6 +799,7 @@ pub struct PermissionBridge {
     elicit_sink: ElicitSink,
     elicit_rx: tokio::sync::mpsc::UnboundedReceiver<ElicitEvent>,
     files: Option<CallFiles>,
+    subagents: Subagents,
 }
 
 impl PermissionBridge {
@@ -817,7 +819,15 @@ impl PermissionBridge {
             elicit_sink,
             elicit_rx,
             files: None,
+            subagents: Subagents::default(),
         }
+    }
+
+    /// Ask a subagent's questions in its own session.
+    #[must_use]
+    pub fn with_subagents(mut self, subagents: Subagents) -> Self {
+        self.subagents = subagents;
+        self
     }
 
     /// Show the change that a gated `edit` or `write` would make.
@@ -879,11 +889,12 @@ impl PermissionBridge {
 
         loop {
             tokio::select! {
-                Some(request) = self.ui_rx.recv() => {
+                Some(mut request) = self.ui_rx.recv() => {
                     let client = Arc::clone(&client);
-                    let session_id = session_id.clone();
                     let seq = seq.fetch_add(1, Ordering::Relaxed);
-                    let files = self.files.clone();
+                    let files = self.files.as_ref();
+                    let (session_id, files) =
+                        place(&session_id, &self.subagents, files, seq, &mut request);
                     // `ACP-155`, upstream's `void this.handleExtensionUiRequest(ev)`: one task per
                     // dialog, so a human sitting on one prompt blocks neither this drain nor
                     // another guest's dialog. Detached rather than joined — each task is bounded by
@@ -927,6 +938,31 @@ impl Default for PermissionBridge {
     fn default() -> Self {
         Self::new()
     }
+}
+
+/// The session that `request` is asked in, and how to show what its call would do to a file.
+fn place(
+    chat: &SessionId,
+    subagents: &Subagents,
+    files: Option<&CallFiles>,
+    seq: u64,
+    request: &mut UiRequest,
+) -> (SessionId, Option<CallFiles>) {
+    let call = request.opts.tool_call.as_mut();
+    let Some((call, session)) = call.and_then(|call| {
+        let session = call.session.clone()?;
+        Some((call, session))
+    }) else {
+        return (chat.clone(), files.cloned());
+    };
+    let Some((id, cwd)) = subagents.find(&session) else {
+        // The client was not told of this subagent, so its call is none of the chat's, and where it
+        // works is not known.
+        call.id = format!("cyrup-ui-{seq}");
+        return (chat.clone(), None);
+    };
+    let files = AbsCwd::parse(cwd).ok().zip(files.cloned());
+    (id, files.map(|(cwd, files)| CallFiles { cwd, ..files }))
 }
 
 /// Service one dialog and answer it (`ACP-144`…`ACP-147`, `ACP-150`).
@@ -2051,6 +2087,7 @@ mod tests {
                 compaction: false,
                 config_options: false,
                 terminal_output: false,
+                subagents: false,
             });
             let notice = serde_json::to_value(&notice).unwrap();
             assert_eq!(notice["sessionUpdate"], json!("notice"));
@@ -2202,6 +2239,7 @@ mod tests {
                 id: "call-7".to_string(),
                 name: "edit".to_string(),
                 input: input.clone(),
+                session: None,
             }),
             None,
         ] {
@@ -2237,6 +2275,62 @@ mod tests {
         let other = serde_json::to_value(&asked[1].tool_call).unwrap();
         assert_eq!(other["toolCallId"], "cyrup-ui-1");
         assert_eq!(other["title"], "Allow this edit?");
+    }
+
+    /// A subagent asks in its own session and about files where it works. One that the client was not
+    /// told of asks in the chat, about a call that can be none of the chat's.
+    #[test]
+    fn a_question_of_a_subagent_is_asked_in_its_session() {
+        let known = Subagents::default();
+        let here = AbsCwd::parse(std::env::temp_dir()).unwrap();
+        let there = here.as_path().join("worktree");
+        let (_, mut view) = crate::subagents::SubagentView::new(known.clone(), here.clone(), false);
+        let mut out = Vec::new();
+        let call = "call-1".into();
+        let started = cyrup_session_svc::AgentSessionEvent::ToolExecutionStart {
+            tool_call_id: call,
+            tool_name: "subagent".to_string(),
+            args: json!({}),
+        };
+        view.after(&started, &mut out);
+        let child = cyrup_session_svc::ChildAgent {
+            id: "run".to_string(),
+            agent: "worker".to_string(),
+            task: "Work".to_string(),
+            cwd: there.clone(),
+            tool_call: "call-1".to_string(),
+            stop: cyrup_core::CancelToken::new(),
+        };
+        view.on_event(cyrup_session_svc::ChildAgentEvent::Started(child), &mut out);
+        let line = json!({"type": "session", "id": "own"}).to_string();
+        let id = "run".to_string();
+        view.on_event(
+            cyrup_session_svc::ChildAgentEvent::Line { id, line },
+            &mut out,
+        );
+
+        let files = CallFiles {
+            cwd: here.clone(),
+            read: Arc::new(|_, _| Box::pin(async { None })),
+        };
+        let chat = SessionId::new("chat");
+        let asked = |session: Option<&str>| {
+            let (mut request, _) = request(UiKind::Select, "Allow?", json!([]));
+            request.opts.tool_call = Some(DialogToolCall {
+                id: "call-7".to_string(),
+                name: "edit".to_string(),
+                input: json!({}),
+                session: session.map(str::to_string),
+            });
+            let (id, files) = place(&chat, &known, Some(&files), 3, &mut request);
+            let cwd = files.map(|files| files.cwd.as_path().to_path_buf());
+            (id.to_string(), request.opts.tool_call.unwrap().id, cwd)
+        };
+        let row = |session: &str, call: &str, cwd| (session.to_string(), call.to_string(), cwd);
+        let here = here.as_path().to_path_buf();
+        assert_eq!(asked(None), row("chat", "call-7", Some(here)));
+        assert_eq!(asked(Some("own")), row("run", "call-7", Some(there)));
+        assert_eq!(asked(Some("other")), row("chat", "cyrup-ui-3", None));
     }
 
     /// A question about `edit` or `write` shows the change as the finished call would, and one about a
@@ -2296,6 +2390,7 @@ mod tests {
                 id: "call-7".to_string(),
                 name: name.to_string(),
                 input: input.clone(),
+                session: None,
             });
             serve_dialog(
                 &*client,

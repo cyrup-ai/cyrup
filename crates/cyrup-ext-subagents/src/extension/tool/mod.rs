@@ -263,6 +263,24 @@ impl Tool for SubagentTool {
         cancel: CancelToken,
         on_update: ToolUpdateSink,
     ) -> Result<ToolResult, ToolError> {
+        let sink = self.executor.host_services();
+        let sink = sink.and_then(|services| services.child_agents());
+        let shown = crate::exec::shown::Shown::new(sink, call_id.as_str());
+        // Boxed, because it is large and most of the frame of everything above it.
+        let work = Box::pin(self.execute_shown(call_id, params, cancel, on_update));
+        crate::exec::shown::Shown::scope(shown, work).await
+    }
+}
+
+impl SubagentTool {
+    /// [`Tool::execute`], within [`crate::exec::shown::Shown::scope`].
+    async fn execute_shown(
+        &self,
+        call_id: ToolCallId,
+        params: serde_json::Value,
+        cancel: CancelToken,
+        on_update: ToolUpdateSink,
+    ) -> Result<ToolResult, ToolError> {
         // WORKFLOW_2 / WORKFLOW_1 §6.3 — refuse a nested `workflowScript` at the boundary that
         // actually leaks. `runs.run` already refuses one in the guest (`prelude.js:186` in
         // `cyrup-workflow-runtime`), but a CHILD AGENT calling this tool with a `workflowScript`

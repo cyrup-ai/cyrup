@@ -1115,6 +1115,20 @@ impl LiveEventSink {
         }
     }
 
+    /// `sink`, which also hands its lines to `more`; or one for `more` alone.
+    #[must_use]
+    pub fn and_lines(sink: Option<Self>, more: impl Fn(&str) + Send + Sync + 'static) -> Self {
+        let Some(mut sink) = sink else {
+            return Self::new(more);
+        };
+        let first = std::sync::Arc::clone(&sink.lines);
+        sink.lines = std::sync::Arc::new(move |line: &str| {
+            first(line);
+            more(line);
+        });
+        sink
+    }
+
     /// Also route PARENT-side attempt notes to `sink` (additive; a sink without one drops them).
     #[must_use]
     pub fn with_note_sink(mut self, sink: impl Fn(&str) + Send + Sync + 'static) -> Self {

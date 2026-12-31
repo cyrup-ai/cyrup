@@ -248,6 +248,7 @@ impl ClientView {
                 compaction: session.is_some_and(|s| s.compaction.is_some()),
                 config_options: session.is_some_and(|s| s.config_options.is_some()),
                 terminal_output: meta_flag("terminal_output"),
+                subagents: caps.subagents.is_some(),
             },
         }
     }

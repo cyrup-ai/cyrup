@@ -235,6 +235,15 @@ impl Harness {
     /// [`Harness::start`] over a provider the test configured, e.g. one listing two models with
     /// different context windows.
     pub async fn start_with(faux: FauxProvider, responses: Vec<AssistantMessage>) -> Self {
+        Self::start_extended(faux, responses, None).await
+    }
+
+    /// [`Harness::start_with`], with an extension in the session.
+    pub async fn start_extended(
+        faux: FauxProvider,
+        responses: Vec<AssistantMessage>,
+        extension: Option<Arc<dyn cyrup_ext::NativeExtension>>,
+    ) -> Self {
         let cwd = tempfile::tempdir().unwrap();
         // A file for a scripted `edit` to hit. `edit` is one of the four tools pi activates by
         // default (`read`, `write`, `edit`, `bash`); `ls` is registered but NOT active, which is
@@ -250,7 +259,11 @@ impl Harness {
         let provider: Arc<dyn Provider> = Arc::<FauxProvider>::clone(&faux);
 
         let config = SessionConfig::new(cwd.path(), agent_dir.path());
-        let factory = Arc::new(SessionFactory::new(provider, config));
+        let mut factory = SessionFactory::new(provider, config);
+        if let Some(extension) = extension {
+            factory = factory.with_native_extension(extension);
+        }
+        let factory = Arc::new(factory);
         let host = Arc::new(HarnessHost {
             factory,
             // `SessionConfig::session_dir` is `None`, which resolves to `<agent_dir>/sessions`
@@ -298,12 +311,19 @@ impl Harness {
 
     /// `initialize` + `session/new`, returning the new session id.
     pub async fn open_session(&mut self) -> String {
+        let fs = json!({"readTextFile": true, "writeTextFile": true});
+        self.open_session_for(json!({"fs": fs, "terminal": true}))
+            .await
+    }
+
+    /// [`Harness::open_session`] for a client with these capabilities.
+    pub async fn open_session_for(&mut self, capabilities: Value) -> String {
         let cwd = self.cwd.path().to_path_buf();
         let id = self
             .client
             .request(
                 "initialize",
-                json!({"protocolVersion": 1, "clientCapabilities": {"fs": {"readTextFile": true, "writeTextFile": true}, "terminal": true}}),
+                json!({"protocolVersion": 1, "clientCapabilities": capabilities}),
             )
             .await;
         self.client.response_to(id).await;

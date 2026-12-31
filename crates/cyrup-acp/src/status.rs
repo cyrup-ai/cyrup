@@ -43,6 +43,8 @@ pub struct ClientFeatures {
     /// `clientCapabilities._meta.terminal_output`: the client reads a command's output from the
     /// `terminal_*` `_meta`. Any other client gets it as the call's text.
     pub terminal_output: bool,
+    /// `clientCapabilities.subagents`: the client shows each subagent ([`crate::subagents`]).
+    pub subagents: bool,
 }
 
 /// How serious a [`Status::Note`] is.
@@ -202,6 +204,7 @@ mod tests {
         compaction: true,
         config_options: false,
         terminal_output: false,
+        subagents: false,
     };
 
     fn wire(status: &Status, features: ClientFeatures) -> serde_json::Value {
@@ -239,12 +242,14 @@ mod tests {
             compaction: true,
             config_options: false,
             terminal_output: false,
+            subagents: false,
         };
         let only_notices = ClientFeatures {
             notices: true,
             compaction: false,
             config_options: false,
             terminal_output: false,
+            subagents: false,
         };
         assert_eq!(
             wire(&Status::note(Severity::Info, "Retrying"), only_compaction),

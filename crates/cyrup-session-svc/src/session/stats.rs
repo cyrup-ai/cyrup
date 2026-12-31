@@ -36,6 +36,15 @@ impl AgentSession {
         crate::state::usage_cost_breakdown(mgr.entries())
     }
 
+    /// How many tokens a model has room for, or `None` when that is not known.
+    #[must_use]
+    pub fn context_window_of(&self, provider: &str, model: &str) -> Option<u64> {
+        let models = self.full_model_registry();
+        let mut models = models.iter();
+        let found = models.find(|it| it.provider.as_str() == provider && it.id.as_str() == model);
+        found.map(|it| it.context_window).filter(|size| *size > 0)
+    }
+
     /// Session-wide prompt-cache waste for `/session` (Pi `computeCacheWaste(entries,
     /// this.session.modelRuntime)`, `interactive-mode.ts:5660` @v0.83.0). PROV-035.
     ///

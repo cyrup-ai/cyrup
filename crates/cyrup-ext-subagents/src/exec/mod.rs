@@ -58,6 +58,7 @@ pub mod partial_output;
 pub mod permissions;
 pub mod refinement_evidence;
 pub mod result_summary;
+pub mod shown;
 pub mod spawn_budget;
 pub mod structured;
 /// SUBA-078 — the `subagents.maxThinking` reasoning-level ceiling.
@@ -336,7 +337,14 @@ pub async fn run_sync(agent: &AgentConfig, task: &str, opts: &RunOptions) -> Sin
     // childSessionName` on the success and every early-failure result, `execution.ts:464,503,1505`
     // @v0.71.0): the launcher-assigned name when there is one, else the derivation the child itself
     // was given ([`crate::exec::attempt_runner`] hands it the same value).
-    let mut result = run_sync_unnamed(agent, task, opts).await;
+    let mut result = match shown::ShownRun::begin(agent, task, opts) {
+        Some((run, own)) => {
+            let mut result = run_sync_unnamed(agent, task, &own).await;
+            run.end(&mut result);
+            result
+        }
+        None => run_sync_unnamed(agent, task, opts).await,
+    };
     if result.session_name.is_none() {
         result.session_name = crate::exec::child_session_name::resolve_child_session_name(
             &agent.name,
