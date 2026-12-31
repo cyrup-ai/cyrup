@@ -480,6 +480,28 @@ pub fn write_json_atomic<T: Serialize>(
     Ok(())
 }
 
+/// Write a request or a response into `location`, whose directories another process may remove at any
+/// time while they are empty.
+///
+/// \[CYRUP-DELTA] Upstream writes once. When the subagents of one session ask at the same time, the
+/// first one to get its answer cleans up behind itself. A request that then has no directory is a
+/// denial that nobody gave, and an answer that has none makes the user answer the same question again.
+fn write_into_location<T: Serialize>(
+    location: &ForwardingLocation,
+    path: &Path,
+    value: &T,
+    audit: &AuditTrail,
+) -> Result<(), PermissionError> {
+    const ATTEMPTS: usize = 5;
+    for _ in 1..ATTEMPTS {
+        if write_json_atomic(path, value, Some(audit)).is_ok() {
+            return Ok(());
+        }
+        let _ = ensure_location(location, Some(audit));
+    }
+    write_json_atomic(path, value, Some(audit))
+}
+
 /// The read-then-validate ladder shared by [`read_request`] and [`read_response`], reproducing the
 /// TWO DISTINCT diagnostics upstream raises for what Rust would otherwise collapse into one
 /// `serde_json::from_str` failure:
@@ -636,6 +658,10 @@ fn cleanup_location_if_empty(location: &ForwardingLocation, audit: Option<&Audit
         "primary permission forwarding requests",
         audit,
     );
+    // [CYRUP-DELTA] Another subagent still waits for an answer, which needs a place to go.
+    if location.requests_dir.exists() {
+        return;
+    }
     try_remove_directory_if_empty(
         &location.responses_dir,
         "primary permission forwarding responses",
@@ -1103,7 +1129,7 @@ pub async fn wait_for_forwarded_approval(
         }),
     );
 
-    if let Err(err) = write_json_atomic(&request_path, &request, Some(audit)) {
+    if let Err(err) = write_into_location(&location, &request_path, &request, audit) {
         // pi request-write failure deny + error entry (v0.8.0 `index.ts:1039-1044`).
         audit.forwarding_error(
             &format!(
@@ -1453,7 +1479,7 @@ pub async fn process_forwarded_requests(
             responder_session_id: current.clone(),
             responded_at: now_millis(),
         };
-        if let Err(err) = write_json_atomic(&response_path, &response, Some(audit)) {
+        if let Err(err) = write_into_location(&location, &response_path, &response, audit) {
             // pi response-write failure: report it and leave the request for a retry
             // (v0.8.0 `index.ts:1240-1243`).
             audit.forwarding_error(
@@ -2074,6 +2100,77 @@ mod tests {
             "the watcher must put its inbox back, or its directory watch reports a missing path \
              on every poll for the rest of the session"
         );
+    }
+
+    /// Two subagents ask at once. The first one has its answer and cleans up, while the user still
+    /// looks at the question of the second one.
+    #[tokio::test]
+    async fn an_answer_arrives_after_another_requester_cleaned_up() {
+        struct CleaningHost {
+            location: ForwardingLocation,
+            is_removed: bool,
+            selects: AtomicUsize,
+        }
+        impl HostServices for CleaningHost {
+            fn select(
+                &self,
+                _prompt: &str,
+                _options: &serde_json::Value,
+                _opts: &cyrup_ext::DialogOptions,
+            ) -> Option<String> {
+                self.selects.fetch_add(1, Ordering::SeqCst);
+                cleanup_location_if_empty(&self.location, None);
+                assert!(self.location.responses_dir.exists());
+                if self.is_removed {
+                    // As a cyrup without this rule does, or one that looked just before the request.
+                    std::fs::remove_dir(&self.location.responses_dir).unwrap();
+                }
+                Some("Reject".to_owned())
+            }
+        }
+
+        for is_removed in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let parent = "perm-two-at-once";
+            let id = seed_request(dir.path(), parent);
+            let location = forwarding_location(dir.path(), parent).unwrap();
+            let host = Arc::new(CleaningHost {
+                location: location.clone(),
+                is_removed,
+                selects: AtomicUsize::new(0),
+            });
+            let services: Arc<dyn HostServices> = Arc::clone(&host) as _;
+            let audit = AuditTrail::detached(dir.path().join("logs"));
+            for _ in 0..2 {
+                process_forwarded_requests(
+                    dir.path(),
+                    parent,
+                    &services,
+                    &ExtensionConfig::default(),
+                    ProcessForwardedOptions {
+                        preserve_location: true,
+                    },
+                    &audit,
+                    true,
+                )
+                .await;
+            }
+            let answer = location.responses_dir.join(format!("{id}.json"));
+            assert!(read_response(&answer).is_some(), "{is_removed}");
+            let asked = host.selects.load(Ordering::SeqCst);
+            assert_eq!(asked, 1, "the user answers a question once: {is_removed}");
+        }
+    }
+
+    /// A request is written although its directories are gone since they were made.
+    #[test]
+    fn a_request_puts_its_directories_back() {
+        let dir = tempfile::tempdir().unwrap();
+        let location = forwarding_location(dir.path(), "perm-gone").unwrap();
+        let audit = AuditTrail::detached(dir.path().join("logs"));
+        let path = location.requests_dir.join("a.json");
+        write_into_location(&location, &path, &1, &audit).unwrap();
+        assert!(path.exists() && location.responses_dir.exists());
     }
 
     /// A `HostServices` with a fixed session id that FAILS the test if a dialog is ever surfaced —
