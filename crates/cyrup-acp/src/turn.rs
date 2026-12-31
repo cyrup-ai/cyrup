@@ -2359,6 +2359,7 @@ mod tests {
         let taken = h.steer("one").await.expect("joins");
         assert_eq!(taken.expect("answers"), Steering::Taken);
         h.handle.cancel();
+        h.settle_scheduler().await;
         h.feed(AgentSessionEvent::AgentSettled { aborted: false })
             .await;
         h.settle_scheduler().await;
