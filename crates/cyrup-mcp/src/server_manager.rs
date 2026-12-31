@@ -2785,6 +2785,7 @@ impl McpServerManager {
         // the guard is released) and nothing inside awaits. `connections.shift_remove` cannot run a
         // `ServerConnection::drop` under the guard either: the clone taken one line earlier holds
         // the record alive.
+        let mut pages = HashSet::new();
         let step = {
             let mut tables = self.tables();
             match tables.connections.get(name).map(Arc::clone) {
@@ -2816,7 +2817,10 @@ impl McpServerManager {
                 Some(connection) => {
                     connection.set_status(ConnectionStatus::Closed);
                     tables.connections.shift_remove(name);
-                    tables.accepted_url_elicitations.remove(name);
+                    pages = tables
+                        .accepted_url_elicitations
+                        .remove(name)
+                        .unwrap_or_default();
 
                     let closing: CloseFuture = {
                         let manager = Arc::clone(self);
@@ -2861,6 +2865,21 @@ impl McpServerManager {
             }
             Step::Dispose(closing) => closing,
         };
+
+        // [CYRUP-DELTA, upward] Nobody else will say that these pages are done: a completion that
+        // arrives from now on finds no entry, also one that the server sent before the close.
+        if !pages.is_empty() {
+            let config = self
+                .elicitation
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone();
+            if let Some(config) = config {
+                for page in &pages {
+                    (config.finished)(&crate::elicitation::link_id(name, page));
+                }
+            }
+        }
 
         // ── the teardown runs detached; the caller only waits for it ──────────────────────────
         //
@@ -5183,6 +5202,8 @@ mod tests {
         let notices: Arc<std::sync::Mutex<Vec<String>>> =
             Arc::new(std::sync::Mutex::new(Vec::new()));
         let sink = Arc::clone(&notices);
+        let pages: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+        let done = Arc::clone(&pages);
         manager.set_elicitation_config(Some(crate::runtime::ElicitationConfig {
             mode: crate::runtime::ElicitationMode { allow_url: true },
             handler: Arc::new(|_server: String, _params| {
@@ -5198,7 +5219,11 @@ mod tests {
                     .unwrap_or_else(PoisonError::into_inner)
                     .push(message.to_string());
             }),
-            finished: Arc::new(|_id: &str| {}),
+            finished: Arc::new(move |id: &str| {
+                done.lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push(id.to_string());
+            }),
         }));
         // Half one — accepting the URL, through the PRODUCTION entry point
         // (`proxy/call.rs:1103`'s callee), so upstream's `onUrlAccepted` is what is exercised and
@@ -5255,6 +5280,18 @@ mod tests {
         assert!(
             manager.is_idle("s", Duration::from_secs(60)),
             "and leaves the idle clock alone — the touch is ordered AFTER the delete"
+        );
+
+        // A server that closes before it says so leaves no page open, and says so once.
+        manager.remember_url_elicitation("s", "e2");
+        manager.close("s").await.unwrap();
+        handler.elicitation_complete("e2");
+        assert_eq!(
+            *pages.lock().unwrap_or_else(PoisonError::into_inner),
+            [
+                crate::elicitation::link_id("s", "e1"),
+                crate::elicitation::link_id("s", "e2")
+            ]
         );
     }
 

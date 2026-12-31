@@ -18,6 +18,7 @@ the newest is first. `/changelog` renders this file inside the agent, and a new 
 ### Fixed
 
 - `--no-extensions` leaves out Flux too, as its documentation said.
+- An editor hears that a page of an MCP server is done also when the server closes first.
 
 ## 0.2.0 - 2026-12-31
 
