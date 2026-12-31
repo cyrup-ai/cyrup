@@ -40,6 +40,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 pub use command::detach_into_new_session;
 pub use fs::LocalFs;
 pub use proc::LocalProc;
+#[cfg(not(unix))]
+pub use signal::kill_child_tree;
 pub use signal::{kill_pid, kill_process_tree, terminate_pid};
 pub use tracking::{
     kill_tracked_detached_children, track_detached_child_pid, untrack_detached_child_pid,
