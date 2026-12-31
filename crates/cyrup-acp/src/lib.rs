@@ -117,6 +117,7 @@ macro_rules! abs {
 pub mod commands;
 pub mod config_options;
 pub mod connection;
+pub mod cursors;
 pub mod error;
 pub mod ids;
 pub mod ledger;

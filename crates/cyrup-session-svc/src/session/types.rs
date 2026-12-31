@@ -140,6 +140,15 @@ pub struct NavigateTreeOutcome {
     pub summary_entry: Option<cyrup_session::compaction::BranchSummaryEntry>,
 }
 
+/// How much of a conversation [`crate::AgentSession::copy_to_new_file`] takes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CopyPoint {
+    /// Up to and including this answer.
+    Answer(cyrup_core::EntryId),
+    /// All of it. During a run, up to and including the latest answer.
+    Latest,
+}
+
 /// Which summarization a [`ReplayItem::CompactionCost`] is reporting — pi's
 /// `CompactionCostNotice.kind`, which carries the source `entry.type`
 /// (`modes/interactive/interactive-mode.ts:3790-3792` @v0.83.0).
@@ -178,6 +187,9 @@ pub enum ReplayItem {
     /// A counted prompt-cache miss on the assistant message immediately preceding it — pi's
     /// `cacheMisses.get(message)` re-injection (`interactive-mode.ts:3753-3755`).
     CacheMiss(cyrup_provider::cache_stats::CacheMiss),
+    /// The message immediately preceding it is an answer, and this is its entry: a conversation can
+    /// go on from there ([`CopyPoint::Answer`]).
+    Answer(cyrup_core::EntryId),
     /// What the compaction / branch summary immediately preceding it cost — pi's synthesised
     /// `{type: "compaction_cost", kind, usage}` (`interactive-mode.ts:3790-3792`).
     CompactionCost {

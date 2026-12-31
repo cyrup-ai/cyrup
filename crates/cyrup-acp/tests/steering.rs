@@ -10,69 +10,13 @@ mod support;
 
 use std::sync::Arc;
 
-use cyrup_core::{
-    CancelToken, Content, ExtensionId, StopReason, Tool, ToolCallId, ToolError, ToolResult,
-    ToolUpdateSink,
-};
-use cyrup_ext::{EventKind, ExtError, HookOutcome, HostCtx, HostEvent, InitApi, NativeExtension};
+use cyrup_core::StopReason;
 use cyrup_provider::faux::{
     FauxProvider, FauxResponseStep, faux_assistant_message, faux_text, faux_tool_call,
 };
 use serde_json::{Value, json};
-use support::{Harness, in_local_set, is_response_to, updates_of};
+use support::{Harness, Waiting, in_local_set, is_response_to, updates_of};
 use tokio::sync::Notify;
-
-/// Has a tool that works until the test lets it go, and can hold the end of a run as well.
-struct Waiting {
-    release: Arc<Notify>,
-    /// Told when a run has read its queue for the last time. It then waits for the other one.
-    at_end: Option<Arc<Notify>>,
-}
-
-#[async_trait::async_trait]
-impl NativeExtension for Waiting {
-    fn id(&self) -> ExtensionId {
-        ExtensionId::from("waiting")
-    }
-    async fn init(&self, api: &mut InitApi) -> Result<(), ExtError> {
-        api.subscribe(&[EventKind::AgentEnd]);
-        let parameters = json!({"type": "object"});
-        api.register_tool(Arc::new(Wait(Arc::clone(&self.release), parameters)));
-        Ok(())
-    }
-    async fn on_event(&self, _event: &HostEvent, _ctx: &HostCtx) -> HookOutcome {
-        if let Some(at_end) = &self.at_end {
-            at_end.notify_one();
-            self.release.notified().await;
-        }
-        HookOutcome::Noop
-    }
-}
-
-struct Wait(Arc<Notify>, Value);
-
-#[async_trait::async_trait]
-impl Tool for Wait {
-    fn name(&self) -> &str {
-        "wait"
-    }
-    fn parameters(&self) -> &Value {
-        &self.1
-    }
-    async fn execute(
-        &self,
-        _call_id: ToolCallId,
-        _params: Value,
-        _cancel: CancelToken,
-        _on_update: ToolUpdateSink,
-    ) -> Result<ToolResult, ToolError> {
-        self.0.notified().await;
-        Ok(ToolResult {
-            content: vec![Content::text("waited")],
-            ..ToolResult::default()
-        })
-    }
-}
 
 async fn start(release: &Arc<Notify>, at_end: Option<&Arc<Notify>>) -> Harness {
     let first = match at_end {

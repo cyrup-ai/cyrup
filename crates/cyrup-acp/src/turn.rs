@@ -48,16 +48,16 @@ use std::pin::Pin;
 use std::sync::Arc;
 
 use agent_client_protocol::v1::schema::{
-    Cost, Meta, PromptResponse, SessionId, SessionInfoUpdate, SessionNotification, SessionUpdate,
-    StopReason, UsageUpdate,
+    Cost, MessageId, Meta, PromptResponse, SessionId, SessionInfoUpdate, SessionNotification,
+    SessionUpdate, StopReason, UsageUpdate,
 };
 use agent_client_protocol::v1::{ConnectionTo, Responder};
 use agent_client_protocol::{BoxFuture, Client};
-use cyrup_core::EventStream;
+use cyrup_core::{AssistantMessage, EntryId, EventStream};
 use cyrup_session_svc::{
-    AgentSession, AgentSessionEvent, AgentSessionRuntime, ChildAgentEvent, CompactionReason,
-    PromptAccepted, PromptOptions, SessionServiceError, Steer, Steered, StreamingBehavior,
-    UserInput,
+    AgentMessage, AgentSession, AgentSessionEvent, AgentSessionRuntime, ChildAgentEvent,
+    CompactionReason, PromptAccepted, PromptOptions, SessionServiceError, Steer, Steered,
+    StreamingBehavior, UserInput,
 };
 use futures::StreamExt;
 use tokio::sync::{mpsc, oneshot};
@@ -753,6 +753,15 @@ pub trait TurnAgent: Send + Sync + 'static {
         Box::pin(async { Vec::new() })
     }
 
+    /// `AgentSession::answer_entry` — the entry of an answer that has just ended.
+    fn answer_entry<'a>(
+        &'a self,
+        message: Arc<AssistantMessage>,
+    ) -> BoxFuture<'a, Option<EntryId>> {
+        let _ = message;
+        Box::pin(async { None })
+    }
+
     /// `AgentSession::abort` — the **synchronous, fire-and-forget** half (`ACP-123`).
     fn abort<'a>(&'a self) -> BoxFuture<'a, ()>;
 
@@ -945,6 +954,13 @@ impl TurnAgent for RuntimeAgent {
 
     fn take_back<'a>(&'a self, steered: Vec<Steered>) -> BoxFuture<'a, Vec<UserInput>> {
         Box::pin(async move { self.session().await.take_back(steered).await })
+    }
+
+    fn answer_entry<'a>(
+        &'a self,
+        message: Arc<AssistantMessage>,
+    ) -> BoxFuture<'a, Option<EntryId>> {
+        Box::pin(async move { self.session().await.answer_entry(&message).await })
     }
 
     /// `ACP-156` — the session's own `FsOps`, never `std::fs`. See [`TurnAgent::snapshot`].
@@ -1218,6 +1234,9 @@ pub struct TurnActor<R = Responder<PromptResponse>> {
     to_steer: VecDeque<(UserInput, SteerReply)>,
     /// What the agent has queued for the running turn, and may not have read yet.
     steered: Vec<Steered>,
+    /// The id that the client knows the current message of the model by, once it got some of it. Only
+    /// for a client that shows cursors ([`crate::cursors`]).
+    message_id: Option<MessageId>,
     /// A `session/cancel` that arrived while a submission was still being admitted, so there was
     /// no running turn to flag. Applied the moment one exists (`ACP-123`).
     cancel_pending: bool,
@@ -1345,6 +1364,7 @@ impl<R: PromptReply> TurnActor<R> {
                 steering: None,
                 to_steer: VecDeque::new(),
                 steered: Vec::new(),
+                message_id: None,
                 cancel_pending: false,
                 termination: RunTermination::Completed,
                 compaction: None,
@@ -1766,8 +1786,15 @@ impl<R: PromptReply> TurnActor<R> {
             if let Some(view) = &mut self.subagents {
                 view.link(&mut update);
             }
+            if let SessionUpdate::AgentMessageChunk(chunk) = &mut update
+                && self.sink.features().cursors
+            {
+                let new = || MessageId::new(uuid::Uuid::now_v7().to_string());
+                chunk.message_id = Some(self.message_id.get_or_insert_with(new).clone());
+            }
             self.emit(update);
         }
+        self.mark_answer(&event).await;
         if let Some(view) = &mut self.subagents {
             let mut shown = Vec::new();
             view.after(&event, &mut shown);
@@ -1815,6 +1842,22 @@ impl<R: PromptReply> TurnActor<R> {
                 self.finish(TurnOutcome::Replaced);
                 self.agent.rebound().await;
             }
+        }
+    }
+
+    /// Tell a client that shows cursors that the conversation can be branched after the message that
+    /// has just ended.
+    async fn mark_answer(&mut self, event: &AgentSessionEvent) {
+        let AgentSessionEvent::MessageEnd {
+            message: AgentMessage::Assistant(message),
+        } = event
+        else {
+            return;
+        };
+        if let Some(message_id) = self.message_id.take()
+            && let Some(entry) = self.agent.answer_entry(Arc::clone(message)).await
+        {
+            self.emit(crate::cursors::after(&entry, message_id));
         }
     }
 
@@ -2755,6 +2798,7 @@ mod tests {
             config_options: false,
             terminal_output: false,
             subagents: false,
+            cursors: false,
         };
         let mut open = None;
         let mut wire = |ev: &AgentSessionEvent| {

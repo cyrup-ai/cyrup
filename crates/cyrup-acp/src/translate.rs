@@ -481,7 +481,8 @@ fn message_update(ledger: &mut ToolCallLedger, ev: &StreamEvent) -> Translated {
         // `ContentChunk` also has an optional `message_id` the TS SDK lacked. Left `None` for
         // parity: upstream emits no `messageId`, and a client that groups by it would start
         // grouping cyrup's chunks differently from pi-acp's for no behavioural gain. Recorded here
-        // as the option it is, per `ACP-127`.
+        // as the option it is, per `ACP-127`. The turn sets one for a client that shows cursors, which
+        // needs it to place them ([`crate::cursors`]).
         StreamEvent::TextDelta { delta, .. } => Translated::one(SessionUpdate::AgentMessageChunk(
             ContentChunk::new(ContentBlock::from(delta.clone())),
         )),
