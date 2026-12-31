@@ -430,7 +430,9 @@ joined with a blank line.
 `--no-extensions` also turns off installed-package extensions and the native extensions
 (subagents, the permission system, intercom, Flux, and the built-in MCP and `codemode` ones, so the `mcp`
 gateway tool and `codemode` do not exist in that run), and removes the built-in [llama.cpp](../llama-cpp.md)
-provider and its `/llama` command. `-e` paths survive it. Relative resource paths resolve
+provider and its `/llama` command. `-e` paths survive it. So do the permission system and subagents
+when they are turned on and you name them, as `-e builtin:permission-system` and
+`-e builtin:subagents`; naming one that is not turned on is an error. Relative resource paths resolve
 against the current directory.
 
 ```sh

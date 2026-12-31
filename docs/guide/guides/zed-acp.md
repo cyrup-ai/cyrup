@@ -117,7 +117,8 @@ Everything the terminal interface gives you, inside the editor:
   [Tools and permissions](tools-and-permissions.md#the-built-in-tools)), each call shown with its name as it runs,
   and file edits rendered as diffs in the editor's own review UI.
 - **Permission prompts** raised through `session/request_permission`, so you approve a command in
-  the editor rather than in a terminal you cannot see.
+  the editor rather than in a terminal you cannot see. A question about `edit` or `write` shows the
+  change as a diff before it is made.
 - **Codemode scripts as one tool call.** With the [`codemode`](codemode.md#what-you-see) tool on, a
   script is a single tool call in the editor: the calls it makes are not listed, its progress is
   shown as raw JSON, and a call that needs approval arrives as a permission request ending
@@ -215,7 +216,10 @@ CYRUP_NO_MCP_FILES=1 CYRUP_MCP_DIRECT_ONLY=1 CYRUP_ACP_COMMANDS=compact \
 
 - `--no-extensions -e builtin:mcp` keeps only the part that talks to MCP servers. It also leaves out
   Flux, subagents and the [permission system](../extensions/permissions.md), so cyrup itself asks
-  nothing before a tool runs: your servers decide.
+  nothing before a tool runs: your servers decide. To have it ask, set `CYRUP_PERMISSION_SYSTEM=1`
+  and add `-e builtin:permission-system`. The permission system turns on every tool that it does not
+  deny, whatever `--no-builtin-tools` says, so name cyrup's own with
+  `--exclude-tools read,bash,powershell,edit,write,grep,find,ls` too.
 - `--no-builtin-tools` leaves out `read`, `bash`, `edit`, `write` and the others. `--tools` with a
   list keeps some.
 - `CYRUP_MCP_DIRECT_ONLY` gives the model your servers' tools by their names, without the `mcp` tool

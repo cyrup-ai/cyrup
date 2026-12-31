@@ -19,7 +19,7 @@ pub(crate) use rgconfig::config_path_from_env as rg_config_path_from_env;
 pub mod write;
 
 pub use bash::{BASH_CONFIG, ShellTool, ShellToolConfig};
-pub use edit::EditTool;
+pub use edit::{EditTool, preview_edit};
 pub use find::FindTool;
 pub use grep::GrepTool;
 pub use ls::LsTool;

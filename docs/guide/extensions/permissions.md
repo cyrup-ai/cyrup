@@ -312,7 +312,7 @@ alone keeps arming it. To disable the permission system while keeping your polic
 ```
 
 Only the literal `false` disables it. Deleting your policy files works too, and so does
-`cyrup --no-extensions` for one run.
+`cyrup --no-extensions` for one run, unless you add `-e builtin:permission-system`.
 
 ## When a policy is malformed
 
