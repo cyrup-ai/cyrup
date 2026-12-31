@@ -1588,6 +1588,128 @@ fn a_session_has_the_mcp_servers_the_editor_gives_it() {
     acp.shutdown();
 }
 
+/// An editor can have the model see its own instructions and tools and nothing of cyrup's: no
+/// built-in tool, no `mcp` tool, no `/` command that it did not name. It learns what fills the
+/// context, and says when the chat is compacted, also while the chat is open.
+#[cfg(unix)]
+#[test]
+fn the_model_sees_only_what_the_editor_gave_it() {
+    let mut acp = Acp::start_with(
+        &[
+            "--no-extensions",
+            "-e",
+            "builtin:mcp",
+            "--no-builtin-tools",
+            "--model",
+            "faux/faux-1",
+            "--offline",
+        ],
+        &[
+            ("CYRUP_NO_MCP_FILES", "1"),
+            ("CYRUP_MCP_DIRECT_ONLY", "1"),
+            ("CYRUP_ACP_COMMANDS", "compact"),
+        ],
+    );
+    let log = acp.home.join("editor.log");
+    acp.send(json!({
+        "jsonrpc": "2.0", "id": 2, "method": "session/new",
+        "params": {
+            "cwd": acp.project,
+            "mcpServers": [mcp_server("editor", &log)],
+            "systemPrompt": {
+                "mode": "override",
+                "content": [{"type": "text", "text": "You live in an editor."}],
+            },
+            "_meta": {"cyrup": {"compactAt": {"tokens": 1000}}},
+        }
+    }));
+    let response = acp.answer(2);
+    let session = response["result"]["sessionId"].as_str().unwrap().to_owned();
+    let commands = acp.update("available_commands_update");
+    let names: Vec<_> = commands["availableCommands"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|command| command["name"].as_str().unwrap())
+        .collect();
+    assert_eq!(names, ["compact"]);
+
+    // The first prompt waits for the server, and `/export` is a prompt like any other here. The
+    // scripted model has no answer to it.
+    acp.send(json!({
+        "jsonrpc": "2.0", "id": 3, "method": "session/prompt",
+        "params": {"sessionId": session, "prompt": [{"type": "text", "text": "/export"}]}
+    }));
+    acp.answer(3);
+    let files: Vec<_> = std::fs::read_dir(&acp.project).unwrap().collect();
+    assert!(files.is_empty(), "{files:?}");
+
+    let context = |acp: &mut Acp, id: u64| {
+        acp.send(json!({
+            "jsonrpc": "2.0", "id": id, "method": "_cyrup/session/context",
+            "params": {"sessionId": session}
+        }));
+        acp.answer(id)["result"].clone()
+    };
+    let seen = context(&mut acp, 4);
+    assert_eq!(seen["tools"], 0, "{seen}");
+    assert_eq!(seen["servers"][0]["name"], "editor", "{seen}");
+    assert_eq!(seen["servers"][0]["tools"], 1, "{seen}");
+    assert_eq!(seen["servers"][1], Value::Null, "{seen}");
+    assert_eq!(seen["compactAt"], 1000, "{seen}");
+    assert!(seen["messages"].as_u64().unwrap() > 0, "{seen}");
+    // cyrup's own instructions take more than a thousand.
+    assert!(seen["instructions"].as_u64().unwrap() < 200, "{seen}");
+
+    acp.send(json!({
+        "jsonrpc": "2.0", "id": 5, "method": "_cyrup/session/compact_at",
+        "params": {"sessionId": session, "compactAt": {"percent": 50}}
+    }));
+    assert_eq!(acp.answer(5)["result"], json!({}));
+    let seen = context(&mut acp, 6);
+    assert_eq!(
+        seen["compactAt"],
+        seen["contextWindow"].as_u64().unwrap() / 2,
+        "{seen}"
+    );
+
+    let dir = seeded_dir(&acp.home, &acp.project);
+    let file = std::fs::read_dir(dir).unwrap().next().unwrap().unwrap();
+    let transcript = std::fs::read_to_string(file.path()).unwrap();
+    assert!(
+        transcript.contains("You live in an editor."),
+        "{transcript}"
+    );
+    acp.shutdown();
+}
+
+/// Instructions and limits that cyrup cannot apply make no session, and the connection goes on.
+#[test]
+fn a_setup_that_cannot_be_applied_is_refused() {
+    let mut acp = Acp::start();
+    let text = json!([{"type": "text", "text": "x"}]);
+    for (id, field, value) in [
+        (2, "systemPrompt", json!({"mode": "_mine", "content": text})),
+        (3, "systemPrompt", json!({"mode": "append", "content": []})),
+        (4, "_meta", json!({"cyrup": {"compactAt": {"percent": 0}}})),
+    ] {
+        let mut params = json!({"cwd": acp.project, "mcpServers": []});
+        params[field] = value;
+        acp.send(json!({
+            "jsonrpc": "2.0", "id": id, "method": "session/new", "params": params
+        }));
+        let refused = acp.answer(id);
+        assert_eq!(refused["error"]["code"], -32602, "{refused}");
+    }
+    acp.send(json!({
+        "jsonrpc": "2.0", "id": 5, "method": "_cyrup/session/context",
+        "params": {"sessionId": "01a07000-0000-7000-8000-00000000dead"}
+    }));
+    assert_eq!(acp.answer(5)["error"]["code"], -32602);
+    acp.new_session(6);
+    acp.shutdown();
+}
+
 /// Without `CYRUP_NO_MCP_FILES` the user's own servers are there too.
 #[cfg(unix)]
 #[test]

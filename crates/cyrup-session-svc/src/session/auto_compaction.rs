@@ -20,6 +20,26 @@ use crate::event::{AgentSessionEvent, SummarizationRetrySource, raw_message_to_a
 use super::AgentSession;
 use super::compaction::{BeforeCompactOutcome, CompactionCancelGuard, compaction_reason_str};
 
+/// When a front end wants a session compacted. It can only make that earlier than cyrup's own limit,
+/// the context window without `compaction.reserveTokens`. With both, the lower one counts.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CompactAt {
+    /// At this share of the context window, 1 to 100.
+    pub percent: Option<u8>,
+    /// At this many tokens.
+    pub tokens: Option<u64>,
+}
+
+impl CompactAt {
+    /// The limit in tokens for a window of `window` tokens.
+    fn limit(self, window: u64) -> u64 {
+        let share = self.percent.map_or(window, |percent| {
+            window.saturating_mul(u64::from(percent.min(100))) / 100
+        });
+        self.tokens.map_or(share, |tokens| tokens.min(share))
+    }
+}
+
 impl AgentSession {
     /// Whether any compaction (manual / auto / branch-summary) is running (Pi `isCompacting`,
     /// agent-session.ts:831).
@@ -38,6 +58,33 @@ impl AgentSession {
     /// Toggle auto-compaction (Pi `setAutoCompactionEnabled`, agent-session.ts:2078).
     pub fn set_auto_compaction_enabled(&self, enabled: bool) {
         *Self::lock(&self.auto_compaction_override) = Some(enabled);
+    }
+
+    /// When the front end wants this session compacted, besides cyrup's own limit.
+    pub fn compact_at(&self) -> CompactAt {
+        *Self::lock(&self.compact_at)
+    }
+
+    /// Set [`Self::compact_at`]. The next check uses it, also in a run that is under way.
+    pub fn set_compact_at(&self, at: CompactAt) {
+        *Self::lock(&self.compact_at) = at;
+    }
+
+    /// How many tokens of context may be used before a compaction: the window without the reserve
+    /// (Pi `shouldCompact`), or less when [`Self::compact_at`] says so.
+    fn compaction_threshold(&self, window: u64, reserve_tokens: u32) -> u64 {
+        self.compact_at()
+            .limit(window)
+            .min(window.saturating_sub(u64::from(reserve_tokens)))
+    }
+
+    /// [`Self::compaction_threshold`] for the model that answers now. `None` when automatic
+    /// compaction is off, its settings are invalid, or the window is not known.
+    pub(crate) async fn current_compaction_threshold(&self) -> Option<u64> {
+        let settings = self.effective_compaction_settings().ok()?;
+        let window = self.limits_model().await?.context_window;
+        (settings.enabled && window > 0)
+            .then(|| self.compaction_threshold(window, settings.reserve_tokens))
     }
 
     /// Check whether the given assistant turn requires compaction and run it (Pi `_checkCompaction`,
@@ -209,7 +256,7 @@ impl AgentSession {
             direct_context_tokens
         };
         // Pi `shouldCompact`: contextTokens > contextWindow − reserveTokens (compaction.ts).
-        let threshold = window.saturating_sub(u64::from(settings.reserve_tokens));
+        let threshold = self.compaction_threshold(window, settings.reserve_tokens);
         if u64::from(context_tokens) > threshold {
             return self
                 .run_auto_compaction(CompactionReason::Threshold, false)
@@ -633,7 +680,7 @@ impl AgentSession {
         // pi `shouldCompact`: contextTokens > contextWindow − reserveTokens
         // (core/compaction/compaction.ts:289 @v0.87.1 — the file moved into a `compaction/`
         // subdirectory since this row was filed).
-        let threshold = window.saturating_sub(u64::from(settings.reserve_tokens));
+        let threshold = self.compaction_threshold(window, settings.reserve_tokens);
         if u64::from(estimate.tokens) <= threshold {
             return Ok(None);
         }
@@ -692,9 +739,7 @@ impl AgentSession {
             return Ok(None);
         }
         let estimate = self.manager.lock().await.projected_context_estimate();
-        let threshold = routed
-            .context_window
-            .saturating_sub(u64::from(settings.reserve_tokens));
+        let threshold = self.compaction_threshold(routed.context_window, settings.reserve_tokens);
         if u64::from(estimate.tokens) <= threshold {
             return Ok(None);
         }
@@ -744,5 +789,19 @@ impl AgentSession {
             reserve_tokens: to_u32(resolved.reserve_tokens),
             keep_recent_tokens: to_u32(resolved.keep_recent_tokens),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::CompactAt;
+
+    #[test]
+    fn the_lower_of_a_share_and_a_number_counts() {
+        let limit = |percent, tokens, window| CompactAt { percent, tokens }.limit(window);
+        assert_eq!(limit(None, None, 200_000), 200_000);
+        assert_eq!(limit(Some(80), None, 200_000), 160_000);
+        assert_eq!(limit(Some(80), Some(225_000), 200_000), 160_000);
+        assert_eq!(limit(Some(80), Some(225_000), 1_000_000), 225_000);
     }
 }

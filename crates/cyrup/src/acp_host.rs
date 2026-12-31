@@ -16,8 +16,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use cyrup_acp::{
-    AcpError, AcpHost, AgentSessionRuntime, BoxFuture, McpServer, Meta, RuntimeRequest,
-    SessionsRoot,
+    AcpError, AcpHost, AgentSessionRuntime, BoxFuture, COMMANDS_ENV, ClientInstructions,
+    CommandFilter, McpServer, Meta, RuntimeRequest, SessionsRoot,
 };
 use cyrup_config::AppMode;
 use cyrup_mcp::config::{ServerEntry, StringRecord};
@@ -26,9 +26,13 @@ use cyrup_session_svc::SessionFactory;
 
 use crate::session_launch::{HostMcp, McpServers};
 
-/// Builds the factory of one session, for its directory and what the client gave it for MCP.
-pub type BuildFactory =
-    Box<dyn Fn(&Path, HostMcp) -> anyhow::Result<Arc<SessionFactory>> + Send + Sync>;
+/// Builds the factory of one session, for its directory and what the client gave it for MCP and as
+/// instructions.
+pub type BuildFactory = Box<
+    dyn Fn(&Path, HostMcp, Option<ClientInstructions>) -> anyhow::Result<Arc<SessionFactory>>
+        + Send
+        + Sync,
+>;
 
 /// The client's MCP servers as cyrup's own entries.
 ///
@@ -168,10 +172,10 @@ impl AcpHost for BinaryAcpHost {
             // and keep the directory, and the MCP servers, that they are made with. With one factory
             // for the connection a second project had the first one's permission policy and servers.
             let mcp = HostMcp {
-                servers: mcp_servers(&req.mcp_servers),
+                servers: mcp_servers(&req.setup.mcp_servers),
                 opens_links: req.opens_links,
             };
-            let factory = (self.factory)(req.cwd.as_path(), mcp)
+            let factory = (self.factory)(req.cwd.as_path(), mcp, req.setup.instructions.clone())
                 .map_err(|error| AcpError::Host(format!("{error:#}")))?;
             AgentSessionRuntime::create_unannounced_at(
                 factory,
@@ -210,6 +214,10 @@ impl AcpHost for BinaryAcpHost {
 
     fn sessions_root(&self) -> SessionsRoot {
         self.sessions_root.clone()
+    }
+
+    fn commands(&self) -> CommandFilter {
+        CommandFilter::parse(std::env::var(COMMANDS_ENV).ok().as_deref())
     }
 }
 

@@ -77,7 +77,7 @@ services in first-write-wins `OnceLock` slots, so the limit is structural rather
 ## What a client gets
 
 `initialize`, `session/new`, `session/prompt`, `session/cancel`, `session/load`, `session/list`,
-`session/delete`, `session/set_mode` and `session/set_config_option`. Turns stream back as
+`session/resume`, `session/close`, `session/delete`, `session/set_mode` and `session/set_config_option`. Turns stream back as
 `session/update` notifications, and permission requests go out as `session/request_permission`.
 
 Four behaviours are worth knowing before reading the code:
@@ -101,6 +101,7 @@ Four behaviours are worth knowing before reading the code:
 |---|---|
 | `connection` | Transport bootstrap, the `Agent` builder chain, handler registration |
 | `sessions` | The one-live-session manager and the `session/*` entry points |
+| `setup` | What the client gives a session: MCP servers, instructions, when to compact |
 | `turn` | The ACP turn: sole owner of a `session/prompt`'s responder, and the actor driving it |
 | `translate` | The pure core: `AgentSessionEvent` → `Vec<SessionUpdate>`, over an explicit ledger |
 | `ledger` | The tool-call ledger and terminal appender — the state the translator mutates |

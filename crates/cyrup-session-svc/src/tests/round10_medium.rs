@@ -687,7 +687,10 @@ fn under_threshold_settings() -> cyrup_config::Settings {
     cli
 }
 
-async fn run_bulky_loop(settings: cyrup_config::Settings) -> Vec<&'static str> {
+async fn run_bulky_loop(
+    settings: cyrup_config::Settings,
+    at: crate::CompactAt,
+) -> Vec<&'static str> {
     let fx = fixture();
     let mut cfg = base_config(&fx);
     cfg.no_extensions = true;
@@ -700,6 +703,7 @@ async fn run_bulky_loop(settings: cyrup_config::Settings) -> Vec<&'static str> {
         .await
         .unwrap()
         .into_shared();
+    session.set_compact_at(at);
     session
         .set_active_tools_by_name(&["bulky".to_string()])
         .await;
@@ -735,7 +739,7 @@ async fn run_bulky_loop(settings: cyrup_config::Settings) -> Vec<&'static str> {
 /// had ended.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn seam126_threshold_compaction_runs_before_the_next_provider_request() {
-    let kinds = run_bulky_loop(over_threshold_settings()).await;
+    let kinds = run_bulky_loop(over_threshold_settings(), crate::CompactAt::default()).await;
     let agent_end_at = kinds
         .iter()
         .position(|k| *k == "agent_end")
@@ -758,7 +762,7 @@ async fn seam126_threshold_compaction_runs_before_the_next_provider_request() {
 /// loop is nowhere near its window, so no compaction may fire at all — anywhere.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn seam126_no_compaction_when_under_threshold() {
-    let kinds = run_bulky_loop(under_threshold_settings()).await;
+    let kinds = run_bulky_loop(under_threshold_settings(), crate::CompactAt::default()).await;
     assert!(
         kinds.contains(&"turn_end"),
         "the tool loop drove at least one turn: {kinds:?}"
@@ -766,5 +770,26 @@ async fn seam126_no_compaction_when_under_threshold() {
     assert!(
         !kinds.contains(&"compaction_start"),
         "a context well under the threshold must not be compacted: {kinds:?}"
+    );
+}
+
+/// A front end's own limit compacts a loop that cyrup's limit leaves alone.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_front_end_can_have_a_session_compacted_earlier() {
+    let at = crate::CompactAt {
+        percent: Some(100),
+        tokens: Some(1),
+    };
+    let kinds = run_bulky_loop(under_threshold_settings(), at).await;
+    let agent_end_at = kinds
+        .iter()
+        .position(|k| *k == "agent_end")
+        .unwrap_or(kinds.len());
+    assert!(
+        kinds
+            .iter()
+            .take(agent_end_at)
+            .any(|k| *k == "compaction_start"),
+        "{kinds:?}"
     );
 }

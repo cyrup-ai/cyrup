@@ -4,6 +4,21 @@ All notable changes to cyrup are recorded here. Each released version gets a `##
 the newest is first. `/changelog` renders this file inside the agent, and a new entry raises the
 "What's New" notice on the next start.
 
+## Unreleased
+
+### Editors
+
+- An editor can give a chat its own instructions, after cyrup's or in their place, and say when the
+  chat is compacted, also while it is open. It can ask what fills the context.
+- `CYRUP_MCP_DIRECT_ONLY=1` gives the model the tools of MCP servers without the `mcp` tool, and
+  `CYRUP_ACP_COMMANDS` names the `/` commands that an editor gets.
+- An editor's chat looks for new model lists at start, as the terminal does.
+  `CYRUP_NO_PACKAGE_INSTALL=1` turns off the download of missing packages alone.
+
+### Fixed
+
+- `--no-extensions` leaves out Flux too, as its documentation said.
+
 ## 0.2.0 - 2026-12-31
 
 The first version with programs to download, for macOS, Linux and Windows.

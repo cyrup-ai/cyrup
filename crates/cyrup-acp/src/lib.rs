@@ -122,6 +122,7 @@ pub mod ids;
 pub mod ledger;
 pub mod permission;
 pub mod sessions;
+pub mod setup;
 pub mod startup;
 pub mod status;
 pub mod translate;
@@ -146,8 +147,8 @@ pub use cyrup_session_svc::AgentSessionRuntime;
 
 pub use agent_client_protocol::v1::schema::{McpServer, Meta};
 pub use commands::{
-    BUILTIN_STOP_REASON, BUILTINS, Builtin, available_commands, available_commands_update,
-    dispatch, intercept, merge_commands, prompt_to_user_input,
+    BUILTIN_STOP_REASON, BUILTINS, Builtin, COMMANDS_ENV, CommandFilter, available_commands,
+    available_commands_update, dispatch, intercept, merge_commands, prompt_to_user_input,
 };
 pub use config_options::{
     AppliedKnob, SessionConfigKnob, SessionConfigView, agent_capabilities, apply_config_option,
@@ -165,6 +166,7 @@ pub use sessions::{
     AcpHost, LoadOutcome, RestoreGate, RuntimeRequest, SessionManager, StoredSession, find_stored,
     replay_updates,
 };
+pub use setup::{ClientInstructions, SessionSetup};
 pub use status::{ClientFeatures, CompactionPhase, Severity, Status};
 pub use translate::{
     SnapshotPhase, SnapshotRequest, Translated, TurnSignal, snapshot_needed, translate,

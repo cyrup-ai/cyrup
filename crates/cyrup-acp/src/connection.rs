@@ -368,6 +368,7 @@ pub async fn serve(
     let set_mode = conn.clone();
     let set_config = conn.clone();
     let cancel = conn.clone();
+    let extension = conn.clone();
 
     let served = Agent
         .v1()
@@ -549,14 +550,25 @@ pub async fn serve(
             agent_client_protocol::on_receive_notification!(),
         )
         // ---- everything else (`ACP-014`) ------------------------------------------------------
-        // LAST, so it sees only what every handler above declined: a request is answered as
+        // LAST, so it sees only what every handler above declined. cyrup's own requests
+        // (`crate::setup::EXTENSION_METHODS`) are served here; any other is answered as
         // pi-acp's SDK answers a method it does not serve, rather than with the Rust SDK's own
         // `method_not_found`, whose message and data differ. See the module docs.
         .on_receive_request(
             async move |req: UntypedMessage,
                         responder: Responder<serde_json::Value>,
-                        _cx: ConnectionTo<Client>| {
-                responder.respond_with_error(method_not_found(&req.method))
+                        cx: ConnectionTo<Client>| {
+                if !crate::setup::EXTENSION_METHODS.contains(&req.method.as_str()) {
+                    return responder.respond_with_error(method_not_found(&req.method));
+                }
+                let sessions = Arc::clone(extension.sessions());
+                cx.spawn(async move {
+                    match sessions.extension_request(&req.method, &req.params).await {
+                        Some(Ok(answer)) => responder.respond(answer),
+                        Some(Err(failure)) => responder.respond_with_error(failure.into()),
+                        None => responder.respond_with_error(method_not_found(&req.method)),
+                    }
+                })
             },
             agent_client_protocol::on_receive_request!(),
         )

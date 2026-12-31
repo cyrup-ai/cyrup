@@ -160,10 +160,10 @@ async fn print_and_json_modes_issue_no_catalog_request() {
     );
 }
 
-/// The other half of the gate: the two modes Pi DOES refresh in still refresh, so gating the
+/// The other half of the gate: the two modes Pi DOES refresh in still refresh, and ACP with them, so gating the
 /// scripted path off cannot have been achieved by disabling the feature.
 #[tokio::test]
-async fn rpc_and_interactive_modes_do_refresh() {
+async fn rpc_interactive_and_acp_modes_do_refresh() {
     assert_eq!(
         accepts_for(AppMode::Rpc).await,
         1,
@@ -174,13 +174,18 @@ async fn rpc_and_interactive_modes_do_refresh() {
         1,
         "interactive must still refresh (Pi interactive-mode.ts `run()`)"
     );
+    assert_eq!(
+        accepts_for(AppMode::Acp).await,
+        1,
+        "[CYRUP-DELTA] an editor's chat has as current a model list as the terminal"
+    );
 }
 
 /// Offline still wins in the refreshing modes — the mode gate is an ADDITIONAL narrowing, never a
 /// replacement for `CYRUP_OFFLINE` (Pi guards on both: `!offlineMode && appMode === "rpc"`).
 #[tokio::test]
 async fn offline_still_suppresses_the_refreshing_modes() {
-    for mode in [AppMode::Rpc, AppMode::Interactive] {
+    for mode in [AppMode::Rpc, AppMode::Interactive, AppMode::Acp] {
         let origin = MockOrigin::spawn().await;
         let mut policy = online();
         policy.offline = true;

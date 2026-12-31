@@ -3320,15 +3320,18 @@ impl NativeExtension for McpExtension {
     }
 }
 
-/// The directories of a session, with [`cyrup_config::env::NO_MCP_FILES_VAR`] taken into account.
+/// The directories of a session, with [`cyrup_config::env::NO_MCP_FILES_VAR`] and
+/// [`cyrup_config::env::MCP_DIRECT_ONLY_VAR`] taken into account.
 #[must_use]
 pub fn dirs_for_env(agent_dir: &Path, cwd: PathBuf) -> McpDirs {
-    let dirs = McpDirs::new(agent_dir.to_path_buf(), cwd);
+    let mut dirs = McpDirs::new(agent_dir.to_path_buf(), cwd);
     if cyrup_config::env::mcp_files_disabled() {
-        dirs.without_files()
-    } else {
-        dirs
+        dirs = dirs.without_files();
     }
+    if cyrup_config::env::mcp_direct_only() {
+        dirs = dirs.direct_only();
+    }
+    dirs
 }
 
 /// The construction gate — `cyrup_mcp::mcp_extension_for_env(...)`, mirroring

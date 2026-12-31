@@ -87,7 +87,8 @@ use agent_client_protocol::v1::schema::{
     Meta, PromptCapabilities, SessionCloseCapabilities, SessionConfigOption,
     SessionConfigOptionCategory, SessionConfigOptionValue, SessionConfigSelectOption,
     SessionDeleteCapabilities, SessionInfoUpdate, SessionListCapabilities, SessionMode,
-    SessionModeId, SessionModeState, SessionResumeCapabilities, SessionUpdate,
+    SessionModeId, SessionModeState, SessionResumeCapabilities, SessionSystemPromptCapabilities,
+    SessionSystemPromptModeCapabilities, SessionSystemPromptOverrideCapabilities, SessionUpdate,
     SetSessionConfigOptionResponse, SetSessionModeResponse,
 };
 use cyrup_core::ModelThinkingLevel;
@@ -204,12 +205,24 @@ pub fn agent_capabilities(embedded_context: bool) -> AgentCapabilities {
                 .list(SessionListCapabilities::new())
                 .delete(SessionDeleteCapabilities::new())
                 .resume(SessionResumeCapabilities::new())
-                .close(SessionCloseCapabilities::new()),
+                .close(SessionCloseCapabilities::new())
+                // [CYRUP-DELTA] pi-acp takes no instructions from the client.
+                .system_prompt(
+                    SessionSystemPromptCapabilities::new().mode(
+                        SessionSystemPromptModeCapabilities::new()
+                            .override_(SessionSystemPromptOverrideCapabilities::new()),
+                    ),
+                ),
         )
         // Required, non-`Option`, and always serializes an `"auth":{}` key pi-acp never emits —
         // which is why `ACP-052`'s golden is a SUBSET assertion over the keys this port controls
         // rather than the byte-for-byte fixture the survey proposed.
         .auth(AgentAuthCapabilities::new())
+        // The requests that only cyrup has ([`crate::setup`]).
+        .meta(serde_json::Map::from_iter([(
+            "cyrup".to_owned(),
+            serde_json::json!({ "methods": crate::setup::EXTENSION_METHODS }),
+        )]))
 }
 
 /// The `authMethods` list and its conditional legacy `_meta` shim (`ACP-054`, `ACP-010`…`ACP-013`).
@@ -1122,6 +1135,14 @@ mod tests {
                 "{method}"
             );
         }
+        assert_eq!(
+            json["sessionCapabilities"]["systemPrompt"],
+            serde_json::json!({"mode": {"override": {}}})
+        );
+        assert_eq!(
+            json["_meta"]["cyrup"]["methods"],
+            serde_json::json!(["_cyrup/session/context", "_cyrup/session/compact_at"])
+        );
         // Not advertised without an implementation.
         assert!(json["sessionCapabilities"]["additionalDirectories"].is_null());
         assert_eq!(json["auth"], serde_json::json!({}));

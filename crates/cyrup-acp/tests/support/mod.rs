@@ -94,10 +94,14 @@ impl AcpHost for HarnessHost {
     ) -> BoxFuture<'a, Result<Arc<AgentSessionRuntime>, AcpError>> {
         Box::pin(async move {
             let nth = self.builds.fetch_add(1, Ordering::SeqCst);
-            let names = req.mcp_servers.iter().filter_map(|server| match server {
-                cyrup_acp::McpServer::Stdio(stdio) => Some(stdio.name.clone()),
-                _ => None,
-            });
+            let names = req
+                .setup
+                .mcp_servers
+                .iter()
+                .filter_map(|server| match server {
+                    cyrup_acp::McpServer::Stdio(stdio) => Some(stdio.name.clone()),
+                    _ => None,
+                });
             self.servers.lock().unwrap().push(names.collect());
             // `BinaryAcpHost::build_runtime` verbatim (`crates/cyrup/src/acp_host.rs:100-108`):
             // unannounced, at the cwd the CLIENT named, not the factory's base cwd.

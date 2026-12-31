@@ -55,6 +55,7 @@ mod types;
 mod virtual_models;
 
 // The seam surface `lib.rs` re-exports (`pub use session::{...}`) — same names, same paths.
+pub use auto_compaction::CompactAt;
 pub(crate) use codemode::CodemodeSettings;
 pub use codemode::SessionCodemodeHost;
 pub use files::{delete_session_file_at, rename_session_file_at};
@@ -307,6 +308,8 @@ pub struct AgentSession {
     // ---- auto-compaction (Pi agent-session.ts:831,1811-1905,2078-2086) ----
     /// Runtime override of the settings `compaction.enabled` toggle (Pi `setAutoCompactionEnabled`).
     auto_compaction_override: Mutex<Option<bool>>,
+    /// See [`Self::set_compact_at`].
+    compact_at: Mutex<CompactAt>,
     auto_compaction_enabled_default: bool,
     /// Cancel handle for an in-flight auto-compaction (Pi `_autoCompactionAbortController`).
     auto_compaction_cancel: Mutex<Option<CancelToken>>,
@@ -559,6 +562,7 @@ impl AgentSession {
             retry_base_delay_ms: extras.retry_base_delay_ms,
             retry_max_agent_delay_ms: extras.retry_max_agent_delay_ms,
             auto_compaction_override: Mutex::new(None),
+            compact_at: Mutex::new(CompactAt::default()),
             auto_compaction_enabled_default: extras.auto_compaction_enabled,
             auto_compaction_cancel: Mutex::new(None),
             overflow_recovery_attempted: Mutex::new(false),

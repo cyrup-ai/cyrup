@@ -177,6 +177,10 @@ pub struct SessionConfig {
     pub system_prompt: Option<String>,
     /// Append text after the assembled prompt.
     pub append_system_prompt: Option<String>,
+    /// Instructions of the front end for this session, such as an editor's. They come after
+    /// [`Self::append_system_prompt`] or the `APPEND_SYSTEM.md` that takes its place, and replace
+    /// neither.
+    pub client_instructions: Option<String>,
     /// Persist to disk (`false` ⇒ ephemeral in-memory session; print/json default, R-11-008).
     pub persist: bool,
     /// Parent session file recorded on a freshly-created session (Pi `newSession({parentSession})`,
@@ -266,6 +270,7 @@ impl SessionConfig {
             extra_theme_paths: Vec::new(),
             system_prompt: None,
             append_system_prompt: None,
+            client_instructions: None,
             persist: true,
             parent_session: None,
             target: SessionTarget::New,
@@ -284,6 +289,14 @@ impl SessionConfig {
             confine_to_cwd: false,
             extension_flag_values: Vec::new(),
         }
+    }
+}
+
+/// The user's text for the end of the prompt, then the front end's.
+fn append_client_instructions(own: Option<String>, client: Option<&str>) -> Option<String> {
+    match (own.filter(|own| !own.trim().is_empty()), client) {
+        (Some(own), Some(client)) => Some(format!("{}\n\n{client}", own.trim_end())),
+        (own, client) => own.or_else(|| client.map(str::to_owned)),
     }
 }
 
@@ -2506,11 +2519,11 @@ impl SessionBuilder {
             hidden_tools,
             tool_contributions,
             prompt_guidelines: Vec::new(),
-            append_system_prompt: cfg
-                .append_system_prompt
-                .clone()
-                .or(discovered_append)
-                .map(Arc::from),
+            append_system_prompt: append_client_instructions(
+                cfg.append_system_prompt.clone().or(discovered_append),
+                cfg.client_instructions.as_deref(),
+            )
+            .map(Arc::from),
             cwd: cwd.clone(),
             context_files: snapshot.context_files.clone(),
             skills: snapshot.skills.clone(),
@@ -5160,5 +5173,20 @@ mod tests {
             "got {active:?}"
         );
         assert!(active.contains(&"read".to_string()), "got {active:?}");
+    }
+
+    #[test]
+    fn a_front_ends_instructions_come_after_the_users_own() {
+        let own = || Some("own\n".to_owned());
+        assert_eq!(super::append_client_instructions(None, None), None);
+        assert_eq!(super::append_client_instructions(own(), None), own());
+        assert_eq!(
+            super::append_client_instructions(None, Some("client")).as_deref(),
+            Some("client")
+        );
+        assert_eq!(
+            super::append_client_instructions(own(), Some("client")).as_deref(),
+            Some("own\n\nclient")
+        );
     }
 }

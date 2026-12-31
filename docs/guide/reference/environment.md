@@ -27,6 +27,9 @@ literal string `1`. Each table below says which rule applies.
 | `CYRUP_PACKAGE_DIR` | path | `<agent dir>/packages` | Installed-package root |
 | `CYRUP_OFFLINE` | `1`, `true`, `yes` | off | Disable startup network operations; same as `--offline` |
 | `CYRUP_NO_MCP_FILES` | `1`, `true`, `yes` | off | Read no MCP configuration file, neither the user's nor the project's. For an editor that sends the [MCP servers of each session](../guides/zed-acp.md#mcp-servers) itself |
+| `CYRUP_MCP_DIRECT_ONLY` | `1`, `true`, `yes` | off | Give the model the tools of every MCP server as tools of their own, and never the `mcp` tool. A server's own `directTools` list or `false` still counts |
+| `CYRUP_ACP_COMMANDS` | names separated by commas | *unset: all* | With `--acp`, which of cyrup's `/` commands [the editor gets](../guides/zed-acp.md#for-the-authors-of-an-editor). Empty is none |
+| `CYRUP_NO_PACKAGE_INSTALL` | `1`, `true`, `yes` | off | Do not download a package that the settings name and that is missing. Everything else that `CYRUP_OFFLINE` stops goes on |
 | `CYRUP_SKIP_VERSION_CHECK` | `1`, `true`, `yes` | off | Disable the package update check only; telemetry is unaffected |
 | `CYRUP_TELEMETRY` | tri-state, see below | *unset* | Override the `enableInstallTelemetry` setting |
 | `CYRUP_CACHE_RETENTION` | `short`, `long` | `short` | Cache retention policy; trimmed and case-insensitive, anything else falls back to `short` |

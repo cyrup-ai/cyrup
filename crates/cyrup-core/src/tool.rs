@@ -278,6 +278,12 @@ pub trait Tool: Send + Sync {
         crate::is_mcp_tool_name(self.name())
     }
 
+    /// The MCP server that this tool belongs to, by its configured name. `None` for every other
+    /// tool, and for one that reaches all servers.
+    fn mcp_server(&self) -> Option<&str> {
+        None
+    }
+
     /// One-line snippet for the "Available tools" section of the default system prompt (Pi
     /// `ToolDefinition.promptSnippet`, extensions/types.ts:442-443). Default `None` omits the tool
     /// from that section (today's behavior).

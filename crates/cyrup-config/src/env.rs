@@ -388,7 +388,32 @@ pub const NO_MCP_FILES_VAR: &str = "CYRUP_NO_MCP_FILES";
 /// Whether [`NO_MCP_FILES_VAR`] is set.
 #[must_use]
 pub fn mcp_files_disabled() -> bool {
-    std::env::var(NO_MCP_FILES_VAR).is_ok_and(|value| truthy(&value))
+    is_on(NO_MCP_FILES_VAR)
+}
+
+/// `1`, `true` or `yes`: the model gets the tools of every MCP server as tools of their own, and
+/// not the `mcp` tool that finds and calls them. For an editor that wants the model to see its tools
+/// and nothing else. A variable for the reason that [`NO_MCP_FILES_VAR`] is one.
+pub const MCP_DIRECT_ONLY_VAR: &str = "CYRUP_MCP_DIRECT_ONLY";
+
+/// Whether [`MCP_DIRECT_ONLY_VAR`] is set.
+#[must_use]
+pub fn mcp_direct_only() -> bool {
+    is_on(MCP_DIRECT_ONLY_VAR)
+}
+
+/// `1`, `true` or `yes`: a package that the settings name and that is not there is not downloaded.
+/// Unlike `CYRUP_OFFLINE` this leaves the model lists up to date.
+pub const NO_PACKAGE_INSTALL_VAR: &str = "CYRUP_NO_PACKAGE_INSTALL";
+
+/// Whether [`NO_PACKAGE_INSTALL_VAR`] is set.
+#[must_use]
+pub fn package_install_disabled() -> bool {
+    is_on(NO_PACKAGE_INSTALL_VAR)
+}
+
+fn is_on(var: &str) -> bool {
+    std::env::var(var).is_ok_and(|value| truthy(&value))
 }
 
 #[cfg(test)]

@@ -70,6 +70,11 @@ impl NativeExtension for FluxExtension {
         self.id.clone()
     }
 
+    /// `--no-extensions` leaves Flux out like every other extension that cyrup brings itself.
+    fn is_ambient(&self) -> bool {
+        true
+    }
+
     async fn init(&self, api: &mut InitApi) -> Result<(), ExtError> {
         api.subscribe(&[EventKind::ResourcesDiscover]);
         api.register_command(
