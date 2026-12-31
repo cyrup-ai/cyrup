@@ -438,8 +438,22 @@ fn signal_pid(pid: i32, signal: nix::sys::signal::Signal) -> McpResult<()> {
 fn signal_process_group(pid: i32, signal: nix::sys::signal::Signal) -> McpResult<()> {
     match nix::sys::signal::killpg(nix::unistd::Pid::from_raw(pid), signal) {
         Ok(()) | Err(nix::errno::Errno::ESRCH) => Ok(()),
+        // Darwin says this, and not ESRCH, of a group in which every process has exited and one is
+        // not reaped yet. That one can be a helper that `launchd` is about to reap.
+        Err(nix::errno::Errno::EPERM) if !process_group_is_alive(pid)? => Ok(()),
         Err(errno) => Err(cleanup_failed(&format!("killpg({pid}) failed: {errno}"))),
     }
+}
+
+/// Whether a process of the group is still there and has not exited.
+#[cfg(unix)]
+fn process_group_is_alive(group: i32) -> McpResult<bool> {
+    let output = run_posix_ps(&["-axo", "pgid=,stat="])?;
+    Ok(output.lines().any(|line| {
+        let mut fields = line.split_whitespace();
+        let is_in_group = fields.next().and_then(|id| id.parse().ok()) == Some(group);
+        is_in_group && !fields.next().is_some_and(|stat| stat.starts_with('Z'))
+    }))
 }
 
 /// One 50 ms sweep of `trackPosixDescendants` (`request-headers-command.ts:209`).
@@ -1323,6 +1337,32 @@ mod tests {
             !marker.exists(),
             "a detached helper survived the request that spawned it"
         );
+    }
+
+    /// Darwin refuses a signal to a group of exited processes. That is not a failed cleanup.
+    #[cfg(unix)]
+    #[test]
+    fn a_group_of_exited_processes_is_no_failed_cleanup() {
+        use nix::sys::signal::Signal;
+        use std::os::unix::process::CommandExt as _;
+
+        let mut child = std::process::Command::new("sleep")
+            .arg("30")
+            .process_group(0)
+            .spawn()
+            .unwrap();
+        let group = i32::try_from(child.id()).unwrap();
+        assert!(process_group_is_alive(group).unwrap());
+
+        signal_process_group(group, Signal::SIGKILL).unwrap();
+        // It is not reaped until `wait` below.
+        let started = Instant::now();
+        while process_group_is_alive(group).unwrap() {
+            assert!(started.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        signal_process_group(group, Signal::SIGKILL).unwrap();
+        child.wait().unwrap();
     }
 
     #[cfg(unix)]
