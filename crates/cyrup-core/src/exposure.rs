@@ -505,6 +505,9 @@ impl Tool for DescribedTool {
     fn is_mcp_tool(&self) -> bool {
         self.inner.is_mcp_tool()
     }
+    fn mcp_server(&self) -> Option<&str> {
+        self.inner.mcp_server()
+    }
     fn prompt_snippet(&self) -> Option<&str> {
         self.inner.prompt_snippet()
     }

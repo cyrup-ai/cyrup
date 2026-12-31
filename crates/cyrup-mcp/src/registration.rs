@@ -2874,6 +2874,10 @@ impl Tool for DirectTool {
         true
     }
 
+    fn mcp_server(&self) -> Option<&str> {
+        Some(&self.spec.server_name)
+    }
+
     /// Every MCP tool declares the `CallToolResult` its scripts receive, not only a search-mode one
     /// (`outputSchema: createMcpResultSchema(tool.outputSchema)`, `createMcpToolDefinition`,
     /// `extensions/mcp/tools.ts` @v1.0.4).
@@ -3627,7 +3631,9 @@ pub fn register_surface<S: SurfaceSink + ?Sized>(
     }
 
     // --- syncProxyTool (MCP-213 / MCP-218 / MCP-247) --------------------------------------------
-    if should_register_proxy_tool(config, cache.as_ref(), &direct_specs, missing_override) {
+    if !dirs.is_direct_only()
+        && should_register_proxy_tool(config, cache.as_ref(), &direct_specs, missing_override)
+    {
         let description = build_proxy_description(config, cache.as_ref(), &direct_specs);
         // Recorded before the gate, for the same reason the fingerprints are.
         surface.proxy_description = Some(description.clone());
@@ -4733,6 +4739,21 @@ mod tests {
     }
 
     // --- MCP-003, the whole surface -------------------------------------------------------------
+
+    /// The `mcp` tool stays away under direct only, also while no server's tools are known yet.
+    #[test]
+    fn direct_only_never_registers_the_gateway() {
+        let temp = tempfile::tempdir().expect("tempdir");
+        let dirs = McpDirs::new(temp.path().join("agent"), temp.path().to_path_buf()).direct_only();
+        let surface = register_surface(
+            &mut InitApi::new(),
+            &dirs,
+            &config_of(&[("s", entry(true))]),
+            Arc::new(ToolDispatch::default()),
+        );
+        assert!(surface.tool_names.is_empty(), "{:?}", surface.tool_names);
+        assert!(surface.proxy_description.is_none());
+    }
 
     #[test]
     fn register_surface_survives_a_garbage_cache_and_still_registers_the_surface() {

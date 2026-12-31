@@ -157,9 +157,12 @@ pub async fn restore_model_catalog(dirs: &cyrup_config::ConfigDirs) {
 /// CI path; silently adding an outbound `https://pi.dev` request to it would be a network trigger
 /// upstream does not have. The catalog data those runs read is the persisted overlay restored by
 /// [`restore_model_catalog`], which is disk-only.
+///
+/// [CYRUP-DELTA] ACP refreshes too: an editor's chat is as interactive as the terminal's, and its
+/// model list came from whatever the last terminal start had fetched.
 pub fn mode_refreshes_catalogs(mode: cyrup_config::trust::AppMode) -> bool {
     use cyrup_config::trust::AppMode;
-    matches!(mode, AppMode::Rpc | AppMode::Interactive)
+    matches!(mode, AppMode::Rpc | AppMode::Interactive | AppMode::Acp)
 }
 
 /// **Phase 2 of the runtime model catalog (DRIFT-007) — fire and forget.**

@@ -172,6 +172,64 @@ For the authors of an editor:
   conversation goes on, a server that is no longer in the list is stopped, and a new one is started.
   Do it between two prompts, because it ends the one that is running.
 
+## For the authors of an editor
+
+An editor can decide what the model is told and which tools it has, and learn what fills the
+context. All of this is for one session, and each request that opens the session says it again.
+
+**Instructions.** `session/new`, `session/load` and `session/resume` take the protocol's
+`systemPrompt`, in both modes. `append` puts your text after cyrup's own instructions and after the
+user's `APPEND_SYSTEM.md`. `override` puts it in the place of cyrup's own instructions; the
+project's context files, the skills and the working directory are still told. A mode or a kind of
+content that cyrup does not know is an error, and no session is opened.
+
+**When to compact.** cyrup compacts a chat when the context window is full but for a reserve. To
+have that happen earlier, send a share of the window, a number of tokens, or both, in `_meta`. The
+lower limit counts:
+
+```json
+{ "_meta": { "cyrup": { "compactAt": { "percent": 80, "tokens": 225000 } } } }
+```
+
+`_cyrup/session/compact_at` changes it while the session is open, also during a run. Its params are
+`sessionId` and the same `compactAt`; without one, cyrup's own limit is back. A compaction keeps the
+latest messages, up to `compaction.keepRecentTokens` (20,000), so a limit near that compacts often.
+
+**What fills the context.** `_cyrup/session/context` with a `sessionId` answers with estimates in
+tokens. `compactAt` is `null` when the user turned automatic compaction off.
+
+```json
+{ "contextWindow": 200000, "compactAt": 160000, "instructions": 2100, "tools": 1800,
+  "servers": [{ "name": "build", "tokens": 950, "tools": 6 }], "messages": 41200 }
+```
+
+`agentCapabilities._meta.cyrup.methods` lists the requests that this cyrup has beside the
+protocol's own.
+
+**Only your tools.** This starts cyrup with no tool, command or instruction that you did not give:
+
+```sh
+CYRUP_NO_MCP_FILES=1 CYRUP_MCP_DIRECT_ONLY=1 CYRUP_ACP_COMMANDS=compact \
+  cyrup --acp --no-extensions -e builtin:mcp --no-builtin-tools
+```
+
+- `--no-extensions -e builtin:mcp` keeps only the part that talks to MCP servers. It also leaves out
+  Flux, subagents and the [permission system](../extensions/permissions.md), so cyrup itself asks
+  nothing before a tool runs: your servers decide.
+- `--no-builtin-tools` leaves out `read`, `bash`, `edit`, `write` and the others. `--tools` with a
+  list keeps some.
+- `CYRUP_MCP_DIRECT_ONLY` gives the model your servers' tools by their names, without the `mcp` tool
+  that finds and calls them. What a server says about itself in `instructions` is then not told
+  either.
+- `CYRUP_ACP_COMMANDS` names the `/` commands that stay, of cyrup and of its extensions. `/export`
+  for one writes a file in the project. The user's prompt templates and skills always stay
+  (`--no-prompt-templates` and `--no-skills` leave them out). What looks like another command goes
+  to the model as text.
+
+**Little network at start.** cyrup looks for new model lists when it starts. `CYRUP_TELEMETRY=0`,
+`CYRUP_SKIP_VERSION_CHECK=1` and `CYRUP_NO_PACKAGE_INSTALL=1` turn off everything else, and
+`CYRUP_OFFLINE=1` turns off the model lists too.
+
 ## Troubleshooting
 
 **Zed reports the agent exited immediately.** Check the `command` path is absolute and executable.

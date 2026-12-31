@@ -146,6 +146,7 @@ pub struct McpDirs {
     cwd: PathBuf,
     host_servers: Option<Arc<IndexMap<String, ServerEntry>>>,
     skip_files: bool,
+    direct_only: bool,
     host_opens_links: bool,
 }
 
@@ -160,6 +161,7 @@ impl McpDirs {
             cwd,
             host_servers: None,
             skip_files: false,
+            direct_only: false,
             host_opens_links: false,
         }
     }
@@ -177,6 +179,19 @@ impl McpDirs {
     pub fn without_files(mut self) -> Self {
         self.skip_files = true;
         self
+    }
+
+    /// Give the model every server's tools as tools of their own, and never the `mcp` tool
+    /// ([`cyrup_config::env::MCP_DIRECT_ONLY_VAR`]).
+    #[must_use]
+    pub fn direct_only(mut self) -> Self {
+        self.direct_only = true;
+        self
+    }
+
+    /// See [`Self::direct_only`].
+    pub(crate) fn is_direct_only(&self) -> bool {
+        self.direct_only
     }
 
     /// Say whether the front end can ask the person to open a page

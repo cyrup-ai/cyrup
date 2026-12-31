@@ -104,12 +104,14 @@ pub use runtime::{
 };
 pub use services::{AgentSessionServices, ExtensionLoadDiagnostic, StartupDiagnostics};
 pub use session::{
-    AgentSession, BindOptions, CompactionCostKind, DeleteMethod, ForkAnchor, ForkOutcome,
-    ForkPosition, ModelCycleResult, NavigateTreeOptions, NavigateTreeOutcome, ReplayItem,
-    ScopedModel, SessionDagKind, SessionDagNode, delete_session_file_at, rename_session_file_at,
+    AgentSession, BindOptions, CompactAt, CompactionCostKind, DeleteMethod, ForkAnchor,
+    ForkOutcome, ForkPosition, ModelCycleResult, NavigateTreeOptions, NavigateTreeOutcome,
+    ReplayItem, ScopedModel, SessionDagKind, SessionDagNode, delete_session_file_at,
+    rename_session_file_at,
 };
 pub use state::{
-    CompactionResult, ContextUsage, SessionStateView, SessionStats, StatsContextUsage, StatsTokens,
+    CompactionResult, ContextBreakdown, ContextUsage, ServerTokens, SessionStateView, SessionStats,
+    StatsContextUsage, StatsTokens,
 };
 pub use tools::ToolInfo;
 // The compaction `reason` carried by `AgentSessionEvent::Compaction{Start,End}` (so a front-end can

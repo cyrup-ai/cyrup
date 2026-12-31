@@ -170,6 +170,65 @@ impl AgentSession {
         })
     }
 
+    /// What fills the context, estimated at four characters a token as compaction does, so the parts
+    /// add up to about what [`Self::stats_context_usage`] says and not exactly.
+    ///
+    /// Tools are the ones that the next request declares, with their descriptions and schemas.
+    pub async fn context_breakdown(&self) -> crate::state::ContextBreakdown {
+        use cyrup_session::compaction::tokens::{estimate_agent_message, estimate_summary_text};
+
+        let hidden = self.hidden_declarations();
+        let mut tools = 0u64;
+        let mut servers: Vec<crate::state::ServerTokens> = Vec::new();
+        for tool in self.agent.tools().await {
+            if hidden.contains(tool.name()) {
+                continue;
+            }
+            let declaration = serde_json::json!({
+                "name": tool.name(),
+                "description": tool.description(),
+                "parameters": tool.parameters(),
+            });
+            let tokens = u64::from(estimate_summary_text(&declaration.to_string()));
+            let Some(server) = tool.mcp_server() else {
+                tools += tokens;
+                continue;
+            };
+            match servers.iter_mut().find(|known| known.name == server) {
+                Some(known) => {
+                    known.tokens += tokens;
+                    known.tools += 1;
+                }
+                None => servers.push(crate::state::ServerTokens {
+                    name: server.to_owned(),
+                    tokens,
+                    tools: 1,
+                }),
+            }
+        }
+        let messages = self
+            .raw_context_messages()
+            .await
+            .iter()
+            // The transcript keeps the instructions too; they are counted once, above.
+            .filter(|message| {
+                !matches!(
+                    message,
+                    cyrup_session::AgentMessage::Core(Message::System(_))
+                )
+            })
+            .map(|message| u64::from(estimate_agent_message(message)))
+            .sum();
+        crate::state::ContextBreakdown {
+            context_window: self.limits_model().await.map_or(0, |m| m.context_window),
+            compact_at: self.current_compaction_threshold().await,
+            instructions: u64::from(estimate_summary_text(&self.effective_system_prompt())),
+            tools,
+            servers,
+            messages,
+        }
+    }
+
     /// Context-window occupancy from the last assistant turn (Pi `getContextUsage`,
     /// agent-session.ts:3164-3208 @v0.83.0; byte-identical at `:3375-3413` @v0.84.4).
     ///

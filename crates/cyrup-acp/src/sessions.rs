@@ -86,7 +86,7 @@ use std::time::SystemTime;
 use agent_client_protocol::v1::schema::{
     CloseSessionRequest, CloseSessionResponse, ContentBlock, ContentChunk, DeleteSessionRequest,
     DeleteSessionResponse, ListSessionsRequest, ListSessionsResponse, LoadSessionRequest,
-    LoadSessionResponse, McpServer, Meta, NewSessionRequest, NewSessionResponse, PromptRequest,
+    LoadSessionResponse, Meta, NewSessionRequest, NewSessionResponse, PromptRequest,
     PromptResponse, ResumeSessionRequest, ResumeSessionResponse, SessionId,
     SessionInfo as AcpSessionInfo, SessionUpdate, SetSessionConfigOptionRequest,
     SetSessionConfigOptionResponse, SetSessionModeRequest, SetSessionModeResponse,
@@ -107,11 +107,13 @@ use futures::StreamExt as _;
 use serde_json::Value;
 
 use crate::HandlerOutcome;
+use crate::commands::CommandFilter;
 use crate::connection::ClientView;
 use crate::error::{AcpError, AcpFailure};
 use crate::ids::{AbsCwd, AcpSessionId, SessionFile};
 use crate::ledger::{Announce, FileSnapshot, ToolCallLedger, ToolClass, ToolStatus, UpdatePatch};
 use crate::permission::{DialogCaps, DialogClient, PermissionBridge};
+use crate::setup::SessionSetup;
 use crate::status::{ClientFeatures, CompactionPhase, Status};
 use crate::translate::bash_exit_code;
 use crate::turn::{RunStarted, RuntimeAgent, TurnAgent, TurnHandle, TurnSink};
@@ -124,8 +126,8 @@ pub struct RuntimeRequest {
     /// Which session to attach to: `New` for `session/new`, `Resume(path)` for `session/load` and
     /// for the `session/prompt` restore path.
     pub target: SessionTarget,
-    /// The MCP servers that the client gave this session, besides the ones cyrup is configured with.
-    pub mcp_servers: Vec<McpServer>,
+    /// What the client gave this session. [`SessionManager`] applies its `compact_at` itself.
+    pub setup: SessionSetup,
     /// Whether the client can ask the person to open a page (`elicitation.url`).
     pub opens_links: bool,
 }
@@ -201,6 +203,11 @@ pub trait AcpHost: Send + Sync + 'static {
     /// already applied by the binary (`ACP-200`), which is why it is asked for rather than
     /// re-derived: re-deriving it here would drop the `--session-dir` tier.
     fn sessions_root(&self) -> SessionsRoot;
+
+    /// Which of cyrup's `/` commands the client gets. Asked once, when the connection starts.
+    fn commands(&self) -> CommandFilter {
+        CommandFilter::default()
+    }
 }
 
 /// A host that builds nothing, for unit tests and for the `AcpConnection` constructor's own tests.
@@ -1400,9 +1407,11 @@ pub struct SessionManager {
     /// title); never interleaved, where the auto-title reads "no name" and then overwrites the
     /// user's. Upstream's `titleUpdateQueue` (`session.ts:428-441`) serialises the same two.
     title_lock: tokio::sync::Mutex<()>,
-    /// The MCP servers each session of this connection was last given. A `session/prompt` for a
-    /// session that is no longer live opens it again, and names no servers.
-    servers: Mutex<HashMap<SessionId, Vec<McpServer>>>,
+    /// What each session of this connection was last given. A `session/prompt` for a session that is
+    /// no longer live opens it again, and gives it nothing.
+    setups: Mutex<HashMap<SessionId, SessionSetup>>,
+    /// [`AcpHost::commands`].
+    commands: CommandFilter,
 }
 
 /// The per-session plumbing [`SessionManager::install`] spawns and [`SessionManager::install`]
@@ -1473,7 +1482,7 @@ impl LiveSession {
 
 /// What a client is told after the response to `session/load` or `session/resume`: the title, the
 /// context window and the commands.
-async fn reopened_updates(session: &AgentSession) -> Vec<SessionUpdate> {
+async fn reopened_updates(session: &AgentSession, commands: &CommandFilter) -> Vec<SessionUpdate> {
     // `ACP-217` — deliberately after the response, which is upstream's `setTimeout(fn, 0)`
     // and its stated reason: *"some clients (e.g. Zed) will ignore notifications for an
     // unknown sessionId"*. The command set itself is `crate::commands`' (`ACP-071`,
@@ -1496,7 +1505,7 @@ async fn reopened_updates(session: &AgentSession) -> Vec<SessionUpdate> {
         .into_iter()
         .chain(crate::turn::usage_of(session).await)
         .chain(std::iter::once(crate::commands::available_commands_update(
-            session,
+            session, commands,
         )))
         .collect()
 }
@@ -1561,6 +1570,7 @@ impl SessionManager {
     #[must_use]
     pub fn new(host: Arc<dyn AcpHost>) -> Self {
         Self {
+            commands: host.commands(),
             host,
             live: tokio::sync::Mutex::new(None),
             last_cwd: tokio::sync::Mutex::new(None),
@@ -1569,7 +1579,7 @@ impl SessionManager {
             client: Arc::new(OnceLock::new()),
             bound: Mutex::new(None),
             title_lock: tokio::sync::Mutex::new(()),
-            servers: Mutex::new(HashMap::new()),
+            setups: Mutex::new(HashMap::new()),
         }
     }
 
@@ -2021,12 +2031,12 @@ impl SessionManager {
         id: &SessionId,
         target: SessionTarget,
         cwd: AbsCwd,
-        mcp_servers: Vec<McpServer>,
+        setup: SessionSetup,
     ) -> Result<Arc<AgentSessionRuntime>, AcpFailure> {
         let request = RuntimeRequest {
             cwd: cwd.clone(),
             target,
-            mcp_servers: mcp_servers.clone(),
+            setup: setup.clone(),
             opens_links: self.opens_links(),
         };
         let runtime = self
@@ -2034,6 +2044,7 @@ impl SessionManager {
             .build_runtime(&request)
             .await
             .map_err(AcpFailure::from)?;
+        runtime.session().await.set_compact_at(setup.compact_at);
         self.install(LiveSession {
             id: id.clone(),
             runtime: Arc::clone(&runtime),
@@ -2042,7 +2053,7 @@ impl SessionManager {
             title_pending: false,
         })
         .await;
-        self.remember_servers(id, mcp_servers);
+        self.remember_setup(id, setup);
         self.set_last_cwd(cwd).await;
         Ok(runtime)
     }
@@ -2085,7 +2096,7 @@ impl SessionManager {
                             id,
                             SessionTarget::Resume(stored.file.path().to_path_buf()),
                             cwd,
-                            self.remembered_servers(id),
+                            self.remembered_setup(id),
                         )
                         .await?;
                     // `ACP-300` — the build branch only, never the live short-circuit above
@@ -2169,16 +2180,22 @@ impl SessionManager {
     ) -> Result<HandlerOutcome<NewSessionResponse>, AcpFailure> {
         // `ACP-056` — first statement, before any filesystem work, and the only parser.
         let cwd = AbsCwd::parse(req.cwd.clone())?;
+        let setup = SessionSetup::read(
+            &req.mcp_servers,
+            req.system_prompt.as_ref(),
+            req.meta.as_ref(),
+        )?;
         let runtime = self
             .host
             .build_runtime(&RuntimeRequest {
                 cwd: cwd.clone(),
                 target: SessionTarget::New,
-                mcp_servers: req.mcp_servers.clone(),
+                setup: setup.clone(),
                 opens_links: self.opens_links(),
             })
             .await
             .map_err(AcpFailure::from)?;
+        runtime.session().await.set_compact_at(setup.compact_at);
 
         // cyrup mints the id; upstream reads it back off the child's `session_start`. The response
         // must carry the id the session file is named after, which is why it is read from the
@@ -2190,7 +2207,7 @@ impl SessionManager {
             .await
         {
             Ok(outcome) => {
-                self.remember_servers(&id, req.mcp_servers.clone());
+                self.remember_setup(&id, setup);
                 self.install(LiveSession {
                     id,
                     runtime,
@@ -2284,7 +2301,10 @@ impl SessionManager {
         // is right before the first prompt (pi-acp v0.0.34 `agent.ts:400-406`). Before the command
         // advertisement, as there.
         follow_up.extend(crate::turn::usage_of(&session).await);
-        follow_up.push(crate::commands::available_commands_update(&session));
+        follow_up.push(crate::commands::available_commands_update(
+            &session,
+            &self.commands,
+        ));
         Ok(HandlerOutcome::with_follow_up(
             NewSessionResponse::new(id)
                 .modes(modes)
@@ -2330,7 +2350,15 @@ impl SessionManager {
     /// byte-for-byte) or an unknown id, and whatever the build failure classifies as.
     pub async fn prepare_load(&self, req: &LoadSessionRequest) -> Result<LoadOutcome, AcpFailure> {
         let (session, cwd) = self
-            .reopen(&req.session_id, &req.cwd, &req.mcp_servers)
+            .reopen(
+                &req.session_id,
+                &req.cwd,
+                SessionSetup::read(
+                    &req.mcp_servers,
+                    req.system_prompt.as_ref(),
+                    req.meta.as_ref(),
+                )?,
+            )
             .await?;
         let replay = replay_updates(&session.replay_items().await, &cwd, self.features());
         // `ACP-062` / `ACP-064` — the same one-read surface `session/new` advertises, so a client
@@ -2344,7 +2372,7 @@ impl SessionManager {
             response: LoadSessionResponse::new()
                 .modes(modes)
                 .config_options(options),
-            follow_up: reopened_updates(&session).await,
+            follow_up: reopened_updates(&session, &self.commands).await,
         })
     }
 
@@ -2359,7 +2387,15 @@ impl SessionManager {
         req: &ResumeSessionRequest,
     ) -> Result<LoadOutcome<ResumeSessionResponse>, AcpFailure> {
         let (session, _) = self
-            .reopen(&req.session_id, &req.cwd, &req.mcp_servers)
+            .reopen(
+                &req.session_id,
+                &req.cwd,
+                SessionSetup::read(
+                    &req.mcp_servers,
+                    req.system_prompt.as_ref(),
+                    req.meta.as_ref(),
+                )?,
+            )
             .await?;
         let (modes, options) =
             crate::config_options::session_surface(&session, self.features()).await;
@@ -2369,7 +2405,7 @@ impl SessionManager {
             response: ResumeSessionResponse::new()
                 .modes(modes)
                 .config_options(options),
-            follow_up: reopened_updates(&session).await,
+            follow_up: reopened_updates(&session, &self.commands).await,
         })
     }
 
@@ -2377,12 +2413,13 @@ impl SessionManager {
     /// `session/resume` share; see [`SessionManager::prepare_load`].
     ///
     /// It always builds a runtime, also for the session that is live. So this is how an open session
-    /// goes on with another list of MCP servers: the client resumes it with the new one.
+    /// goes on with another list of MCP servers, or other instructions: the client resumes it with the
+    /// new ones.
     async fn reopen(
         &self,
         id: &SessionId,
         cwd: &Path,
-        mcp_servers: &[McpServer],
+        setup: SessionSetup,
     ) -> Result<(Arc<AgentSession>, AbsCwd), AcpFailure> {
         // `ACP-211` — first statement. A relative cwd performs no filesystem
         // work at all, which is what the unit's verify asserts.
@@ -2402,7 +2439,7 @@ impl SessionManager {
                     id,
                     SessionTarget::Resume(file.path().to_path_buf()),
                     cwd.clone(),
-                    mcp_servers.to_vec(),
+                    setup,
                 )
             })
             .await?;
@@ -2504,28 +2541,73 @@ impl SessionManager {
         req: &CloseSessionRequest,
     ) -> Result<HandlerOutcome<CloseSessionResponse>, AcpFailure> {
         let _ = self.retire(&req.session_id).await;
-        self.remember_servers(&req.session_id, Vec::new());
+        self.remember_setup(&req.session_id, SessionSetup::default());
         Ok(HandlerOutcome::plain(CloseSessionResponse::new()))
     }
 
-    /// Note the MCP servers of `id`, for [`Self::remembered_servers`].
-    fn remember_servers(&self, id: &SessionId, servers: Vec<McpServer>) {
-        if let Ok(mut known) = self.servers.lock() {
-            if servers.is_empty() {
+    /// Note what `id` was given, for [`Self::remembered_setup`].
+    fn remember_setup(&self, id: &SessionId, setup: SessionSetup) {
+        if let Ok(mut known) = self.setups.lock() {
+            if setup == SessionSetup::default() {
                 known.remove(id);
             } else {
-                known.insert(id.clone(), servers);
+                known.insert(id.clone(), setup);
             }
         }
     }
 
-    /// The MCP servers that the client last gave `id`.
-    fn remembered_servers(&self, id: &SessionId) -> Vec<McpServer> {
-        self.servers
+    /// What the client last gave `id`.
+    fn remembered_setup(&self, id: &SessionId) -> SessionSetup {
+        self.setups
             .lock()
             .ok()
             .and_then(|known| known.get(id).cloned())
             .unwrap_or_default()
+    }
+
+    /// Serve one of [`crate::setup::EXTENSION_METHODS`]. `None` for any other method.
+    ///
+    /// Neither opens a session, as that would stop the live one.
+    pub async fn extension_request(
+        &self,
+        method: &str,
+        params: &Value,
+    ) -> Option<Result<Value, AcpFailure>> {
+        match method {
+            crate::setup::CONTEXT_METHOD => Some(self.context_of(params).await),
+            crate::setup::COMPACT_AT_METHOD => Some(self.set_compact_at(params).await),
+            _ => None,
+        }
+    }
+
+    /// What fills the context of a session, in estimated tokens
+    /// ([`cyrup_session_svc::ContextBreakdown`]).
+    async fn context_of(&self, params: &Value) -> Result<Value, AcpFailure> {
+        let id = crate::setup::session_id_of(params)?;
+        let Some(runtime) = self.get(&id).await else {
+            return Err(Self::unknown_session(&id));
+        };
+        let session = runtime.session().await;
+        serde_json::to_value(session.context_breakdown().await).map_err(|error| {
+            AcpFailure::Internal {
+                message: error.to_string(),
+            }
+        })
+    }
+
+    /// Set when a session is compacted. A run that is under way follows it too.
+    async fn set_compact_at(&self, params: &Value) -> Result<Value, AcpFailure> {
+        let id = crate::setup::session_id_of(params)?;
+        let at = crate::setup::compact_at_of(params)?;
+        match self.get(&id).await {
+            Some(runtime) => runtime.session().await.set_compact_at(at),
+            // One that this connection moved on from gets it when a prompt opens it again.
+            None => drop(self.locate(&id)?),
+        }
+        let mut setup = self.remembered_setup(&id);
+        setup.compact_at = at;
+        self.remember_setup(&id, setup);
+        Ok(serde_json::json!({}))
     }
 
     /// Take `id` out of the live slot, stop it, and return the path of its file. `None` when it is
@@ -2695,7 +2777,7 @@ impl SessionManager {
         // BEFORE anything touches the file. Its own `session_file()` is the authoritative path for
         // that case; `find_stored` is the fallback for a session that is merely on disk.
         let live_path = self.retire(&req.session_id).await;
-        self.remember_servers(&req.session_id, Vec::new());
+        self.remember_setup(&req.session_id, SessionSetup::default());
 
         let file = live_path
             .and_then(|path| SessionFile::resolve(&root, &path).ok())
@@ -2864,7 +2946,9 @@ impl SessionManager {
         };
 
         // 3.
-        if let Some((builtin, raw)) = crate::commands::intercept(&text, !images.is_empty()) {
+        if let Some((builtin, raw)) = crate::commands::intercept(&text, !images.is_empty())
+            && self.commands.wants(builtin.name())
+        {
             self.serve_builtin(&req.session_id, builtin, &raw, &runtime, responder)
                 .await;
             return;
@@ -2883,6 +2967,18 @@ impl SessionManager {
             let _ = responder.respond_with_error(Self::unknown_session(&req.session_id).into());
             return;
         };
+        // An extension's command that the editor turned off is text like any other. Prompt templates
+        // and skills are the user's, and still count.
+        let turned_off = match crate::commands::command_name(&text) {
+            Some(name) if !self.commands.wants(name) => runtime
+                .session()
+                .await
+                .ext_host()
+                .registry()
+                .has_command(name)
+                .unwrap_or(false),
+            _ => false,
+        };
         let input = UserInput {
             text,
             images,
@@ -2892,7 +2988,7 @@ impl SessionManager {
             // as, so the two agree.
             source: InputSource::Rpc,
             // cyrup expands templates server-side (`ACP-266`). This is the flag that makes it so.
-            expand_templates: true,
+            expand_templates: !turned_off,
         };
         if let Err(responder) = turn.prompt(req.session_id.clone(), input, responder) {
             // The actor is gone (the session was replaced under this request). Answer rather than

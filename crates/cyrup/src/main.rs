@@ -584,7 +584,10 @@ async fn run() -> anyhow::Result<i32> {
     // That predicate is `PI_OFFLINE` upstream and `--offline`/`CYRUP_OFFLINE` here,
     // already folded into `overrides.offline` above. It is the ONLY gate upstream has, so no
     // settings key or extra flag is invented for it.
-    config.install_missing_packages = !overrides.offline;
+    // [CYRUP-DELTA] `CYRUP_NO_PACKAGE_INSTALL` is that gate for the packages alone, for an editor
+    // that wants current model lists and nothing else from the network at start.
+    config.install_missing_packages =
+        !overrides.offline && !cyrup_config::env::package_install_disabled();
     // pi `modelNetworkEnabled` (`core/model-runtime.ts:161,182`): the same single gate for the
     // runtime catalog refresh of the providers extensions registered. The interactive startup
     // refresh and the post-`/login` refresh leave `allowNetwork` unsaid, so `--offline` /
@@ -929,9 +932,18 @@ async fn run() -> anyhow::Result<i32> {
         let sessions_root = cyrup_acp::SessionsRoot(dirs.session_dir.clone());
         timings::print_timings();
         let host: Arc<dyn cyrup_acp::AcpHost> = Arc::new(cyrup::acp_host::BinaryAcpHost::new(
-            Box::new(move |cwd, mcp| {
+            Box::new(move |cwd, mcp, instructions| {
                 let mut config = config.clone();
                 config.cwd = cwd.to_path_buf();
+                match instructions {
+                    Some(cyrup_acp::ClientInstructions::Append(text)) => {
+                        config.client_instructions = Some(text);
+                    }
+                    Some(cyrup_acp::ClientInstructions::Override(text)) => {
+                        config.system_prompt = Some(text);
+                    }
+                    None => {}
+                }
                 session_launch::build_factory_with_mcp_servers(
                     provider.clone(),
                     config,

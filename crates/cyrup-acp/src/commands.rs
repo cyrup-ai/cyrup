@@ -482,6 +482,44 @@ pub fn intercept(text: &str, has_image: bool) -> Option<(Builtin, String)> {
     Builtin::parse(name).map(|builtin| (builtin, args.to_string()))
 }
 
+/// The name in a prompt that the session would run as an extension's command: it starts with `/`, and
+/// the name ends at the first space.
+pub(crate) fn command_name(text: &str) -> Option<&str> {
+    let body = text.strip_prefix('/')?;
+    Some(body.split_once(' ').map_or(body, |(name, _)| name))
+}
+
+/// The variable that names the `/` commands an editor wants: names without the `/`, separated by
+/// commas. Unset is every command, and empty is none.
+pub const COMMANDS_ENV: &str = "CYRUP_ACP_COMMANDS";
+
+/// Which of cyrup's own `/` commands, and of its extensions' ones, the client gets. The user's prompt
+/// templates and skills are not among them. The default is all.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct CommandFilter(Option<Vec<String>>);
+
+impl CommandFilter {
+    /// What the value of [`COMMANDS_ENV`] says.
+    #[must_use]
+    pub fn parse(value: Option<&str>) -> Self {
+        Self(value.map(|names| {
+            names
+                .split(',')
+                .map(|name| name.trim().trim_start_matches('/').to_owned())
+                .filter(|name| !name.is_empty())
+                .collect()
+        }))
+    }
+
+    /// Whether the command `name` is among them.
+    #[must_use]
+    pub fn wants(&self, name: &str) -> bool {
+        self.0
+            .as_ref()
+            .is_none_or(|names| names.iter().any(|known| known == name))
+    }
+}
+
 /// Run a built-in.
 ///
 /// Port of the eight-command dispatcher at the head of pi-acp v0.0.33 `agent.ts`'s `prompt()`.
@@ -1478,10 +1516,13 @@ pub fn project_catalog(
 /// BUILTINS.len() - 1` total entries for one colliding user command, holds either way and is what
 /// `a_colliding_user_command_is_dropped_not_duplicated` asserts.
 #[must_use]
-pub fn merge_commands(user: Vec<AvailableCommand>) -> Vec<AvailableCommand> {
+pub fn merge_commands(
+    builtins: Vec<AvailableCommand>,
+    user: Vec<AvailableCommand>,
+) -> Vec<AvailableCommand> {
     let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-    let mut out = Vec::with_capacity(BUILTINS.len() + user.len());
-    for command in builtin_commands().into_iter().chain(user) {
+    let mut out = Vec::with_capacity(builtins.len() + user.len());
+    for command in builtins.into_iter().chain(user) {
         if seen.insert(command.name.clone()) {
             out.push(command);
         }
@@ -1499,16 +1540,23 @@ pub fn merge_commands(user: Vec<AvailableCommand>) -> Vec<AvailableCommand> {
 /// The skill gate is read off the session here, once — see [`project_catalog`] for why it must not
 /// be re-derived from the filesystem.
 #[must_use]
-pub fn available_commands(session: &AgentSession) -> Vec<AvailableCommand> {
+pub fn available_commands(
+    session: &AgentSession,
+    commands: &CommandFilter,
+) -> Vec<AvailableCommand> {
     let enable_skill_commands = session
         .services()
         .settings
         .effective()
         .enable_skill_commands();
-    merge_commands(project_catalog(
-        &session.slash_command_catalog(),
-        enable_skill_commands,
-    ))
+    let mut builtins = builtin_commands();
+    builtins.retain(|command| commands.wants(&command.name));
+    let mut catalog = session.slash_command_catalog();
+    catalog.retain(|row| {
+        let text = |key| row.get(key).and_then(serde_json::Value::as_str);
+        text("source") != Some("extension") || text("name").is_some_and(|name| commands.wants(name))
+    });
+    merge_commands(builtins, project_catalog(&catalog, enable_skill_commands))
 }
 
 /// [`available_commands`] as the `session/update` both handlers send **after** their response
@@ -1520,9 +1568,12 @@ pub fn available_commands(session: &AgentSession) -> Vec<AvailableCommand> {
 /// response has been delivered."* Returning the value rather than sending it is what keeps that
 /// true without a timer.
 #[must_use]
-pub fn available_commands_update(session: &AgentSession) -> SessionUpdate {
+pub fn available_commands_update(
+    session: &AgentSession,
+    commands: &CommandFilter,
+) -> SessionUpdate {
     SessionUpdate::AvailableCommandsUpdate(AvailableCommandsUpdate::new(available_commands(
-        session,
+        session, commands,
     )))
 }
 
@@ -1819,7 +1870,7 @@ mod tests {
             AvailableCommand::new("compact", "my own compact"),
             AvailableCommand::new("deploy", "ship it"),
         ];
-        let merged = merge_commands(user);
+        let merged = merge_commands(builtin_commands(), user);
         assert_eq!(
             merged.len(),
             BUILTINS.len() + 1,
@@ -1993,7 +2044,11 @@ mod tests {
         assert_eq!(out.len(), 1);
         assert_eq!(out[0].name, "deploy");
         // And it survives the merge, since no builtin is named `deploy`.
-        assert!(merge_commands(out).iter().any(|c| c.name == "deploy"));
+        assert!(
+            merge_commands(builtin_commands(), out)
+                .iter()
+                .any(|c| c.name == "deploy")
+        );
     }
 
     /// ACP-271 — `argumentHint` becomes `Unstructured(hint)`; a row without it projects to
@@ -2486,5 +2541,14 @@ mod tests {
         assert_eq!(BUILTIN_STOP_REASON, StopReason::EndTurn);
         let json = serde_json::to_value(BUILTIN_STOP_REASON).unwrap();
         assert_eq!(json, serde_json::json!("end_turn"));
+    }
+
+    #[test]
+    fn a_filter_names_the_commands_that_stay() {
+        assert!(CommandFilter::parse(None).wants("export"));
+        assert!(!CommandFilter::parse(Some("")).wants("compact"));
+        let some = CommandFilter::parse(Some("compact, /name"));
+        assert!(some.wants("compact") && some.wants("name"));
+        assert!(!some.wants("export"));
     }
 }

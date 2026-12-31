@@ -84,6 +84,34 @@ pub struct StatsContextUsage {
     pub percent: Option<f64>,
 }
 
+/// What fills the context, in estimated tokens ([`crate::AgentSession::context_breakdown`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ContextBreakdown {
+    /// The window of the model that answers now; 0 when it is not known.
+    pub context_window: u64,
+    /// Above this many tokens the session is compacted by itself; `null` when it never is.
+    pub compact_at: Option<u64>,
+    /// The system prompt, with skills, context files and the client's instructions.
+    pub instructions: u64,
+    /// The declarations of all tools that belong to no MCP server.
+    pub tools: u64,
+    /// The declarations of the tools of each MCP server, in the order of its first tool.
+    pub servers: Vec<ServerTokens>,
+    /// The conversation, or its summary and what came after it.
+    pub messages: u64,
+}
+
+/// One MCP server in a [`ContextBreakdown`].
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerTokens {
+    pub name: String,
+    pub tokens: u64,
+    /// How many tools it has in the request.
+    pub tools: usize,
+}
+
 impl SessionStats {
     /// Compute the stats from ALL session entries (Pi `getSessionStats`, agent-session.ts:3112-3161).
     ///

@@ -4262,6 +4262,8 @@ impl ConfigContext {
     ///
     /// The host's servers ([`McpDirs::with_host_servers`]) go on top of what the files say, and are
     /// no project servers: the host answers for them, not the checkout.
+    ///
+    /// Under [`McpDirs::direct_only`] every server declares its tools itself.
     #[must_use]
     pub fn load(&self) -> LoadedConfig {
         let mut loaded = if self.dirs.reads_files() {
@@ -4280,6 +4282,14 @@ impl ConfigContext {
                 .config
                 .mcp_servers
                 .insert(name.clone(), entry.clone());
+        }
+        if self.dirs.is_direct_only() {
+            for entry in loaded.config.mcp_servers.values_mut() {
+                // A list or a `false` of the server's own still says which of its tools count.
+                if matches!(entry.direct_tools, None | Some(DirectToolsSetting::Search)) {
+                    entry.direct_tools = Some(DirectToolsSetting::All(true));
+                }
+            }
         }
         loaded
     }
@@ -6738,6 +6748,39 @@ mod tests {
             ["both"]
         );
         assert!(loaded.project_servers.is_empty());
+    }
+
+    /// Direct only makes every server declare its tools, and leaves a server's own choice alone.
+    #[test]
+    fn direct_only_declares_the_tools_of_every_server() {
+        let fixture = Fixture::new();
+        fixture.write(
+            &fixture.project_path(),
+            r#"{"settings":{"directTools":"search"},"mcpServers":{
+                "plain":{"command":"a"},
+                "search":{"command":"b","directTools":"search"},
+                "some":{"command":"c","directTools":["one"]},
+                "off":{"command":"d","directTools":false}}}"#,
+        );
+        let mut ctx = fixture.context();
+        ctx.dirs = ctx.dirs.direct_only();
+        let loaded = ctx.load();
+        let direct = |name: &str| {
+            loaded
+                .config
+                .mcp_servers
+                .get(name)
+                .unwrap()
+                .direct_tools
+                .clone()
+        };
+        assert_eq!(direct("plain"), Some(DirectToolsSetting::All(true)));
+        assert_eq!(direct("search"), Some(DirectToolsSetting::All(true)));
+        assert_eq!(
+            direct("some"),
+            Some(DirectToolsSetting::Named(vec!["one".into()]))
+        );
+        assert_eq!(direct("off"), Some(DirectToolsSetting::All(false)));
     }
 
     #[test]
