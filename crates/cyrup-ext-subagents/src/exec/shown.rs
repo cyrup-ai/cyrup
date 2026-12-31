@@ -10,7 +10,7 @@
 //! and a run of several subagents at once hands them to the tasks that it starts ([`Shown::keep`]).
 //! A subagent in the background runs under a process of its own and is not reported, so a call that
 //! does not ask for the background does not get it here
-//! ([`crate::extension::tool::params::SubagentToolParams::is_background`]).
+//! (`SubagentToolParams::is_background`).
 
 use std::future::Future;
 use std::sync::Arc;
