@@ -1143,7 +1143,12 @@ mod tests {
         );
         assert_eq!(
             json["_meta"]["cyrup"]["methods"],
-            serde_json::json!(["_cyrup/session/context", "_cyrup/session/compact_at"])
+            serde_json::json!([
+                "_cyrup/session/context",
+                "_cyrup/session/compact_at",
+                "_cyrup/session/mcp_servers",
+                "_cyrup/session/mcp_sign_in",
+            ])
         );
         // Not advertised without an implementation.
         assert!(json["sessionCapabilities"]["additionalDirectories"].is_null());

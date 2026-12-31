@@ -905,6 +905,39 @@ impl ExtensionHost {
         }
     }
 
+    /// Ask the native extensions what [`NativeExtension::request`] is for, until one of them has the
+    /// method. `None` when none has it. Panics are contained as for a command.
+    pub async fn request_native(
+        &self,
+        method: &str,
+        params: &serde_json::Value,
+    ) -> Option<Result<serde_json::Value, ExtError>> {
+        use futures::FutureExt;
+        let all: Vec<_> = self
+            .native
+            .read()
+            .map(|known| known.values().cloned().collect())
+            .unwrap_or_default();
+        let ctx = HostCtx::command(
+            self.config.mode,
+            self.config.has_ui,
+            self.config.cwd.clone(),
+        );
+        let ctx = match self.ctx_source() {
+            Some(src) => ctx.with_rich(src.rich()),
+            None => ctx,
+        };
+        for ext in all {
+            let answer = std::panic::AssertUnwindSafe(ext.request(method, params, &ctx));
+            match answer.catch_unwind().await {
+                Ok(None) => {}
+                Ok(answer) => return answer,
+                Err(panic) => return Some(Err(ExtError::Panicked(native_panic_msg(panic)))),
+            }
+        }
+        None
+    }
+
     /// The ordered-awaited, notify-only subscriber handed to the agent (R-02-012/048).
     ///
     /// EXT-061: no cancel token is taken. pi passes the run's signal to each listener at the emit

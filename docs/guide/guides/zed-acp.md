@@ -167,6 +167,29 @@ For the authors of an editor:
     "_meta": { "cyrup": { "requestTimeoutMs": 3600000 } } }
   ```
 
+- **How a server is doing.** cyrup connects the servers by itself. `_cyrup/session/mcp_servers` with a
+  `sessionId` waits until it has tried, and answers with each server of the session, also those from
+  the user's files:
+
+  ```json
+  { "servers": [{ "name": "build", "status": "idle" },
+                { "name": "docs", "status": "failed", "error": "connection refused" }] }
+  ```
+
+  An `idle` server works. cyrup knows its tools, and connects it again when the model uses one. The
+  others are `connected`, `needsAuth` and `disabled`.
+- **Sign-ins.** `_cyrup/session/mcp_sign_in` with a `sessionId` and the `name` of a server opens the
+  service's page as `/mcp-auth` does, and answers as above for this server once the user is done, or
+  with an error. That can take minutes. When a service knows no client that it did not register by hand,
+  send yours with the server. The values are used as they are, and all but `clientId` are optional:
+
+  ```json
+  { "type": "http", "name": "docs", "url": "https://docs.example/mcp", "headers": [],
+    "_meta": { "cyrup": { "oauth": { "clientId": "…", "clientSecret": "…", "scope": "read",
+      "redirectUri": "http://127.0.0.1:4000/callback" } } } }
+  ```
+
+  `clientName` is the name that cyrup registers with, when it registers itself.
 - **Forms and pages.** Advertise `elicitation.form` and `elicitation.url` in `clientCapabilities`.
   cyrup then sends `elicitation/create` for a server's form, for a page that a server wants to show,
   and for a sign-in, and `elicitation/complete` when a page has done its work. The fields of a form
@@ -207,8 +230,13 @@ tokens. `compactAt` is `null` when the user turned automatic compaction off.
 
 ```json
 { "contextWindow": 200000, "compactAt": 160000, "instructions": 2100, "tools": 1800,
-  "servers": [{ "name": "build", "tokens": 950, "tools": 6 }], "messages": 41200 }
+  "servers": [{ "name": "build", "tokens": 950, "tools": 6 }], "messages": 41200,
+  "used": 47100, "total": { "input": 90200, "output": 5100, "cacheRead": 310000, "cacheWrite": 0,
+    "total": 405300 } }
 ```
+
+`used` is what the model counted at its last answer, and `null` when nobody knows it, as right after a
+compaction. `total` is everything since the chat began.
 
 `agentCapabilities._meta.cyrup.methods` lists the requests that this cyrup has beside the
 protocol's own.

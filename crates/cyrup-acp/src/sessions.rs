@@ -1537,7 +1537,22 @@ impl LiveSession {
 
 /// What a client is told after the response to `session/load` or `session/resume`: the title, the
 /// context window and the commands.
-async fn reopened_updates(session: &AgentSession, commands: &CommandFilter) -> Vec<SessionUpdate> {
+///
+/// Before them, that the model of the conversation is not there any more, if it is so: the next prompt
+/// would go to another one, maybe of another company. Only a client with notices hears that, because
+/// a message would look like a part of the conversation.
+async fn reopened_updates(
+    session: &AgentSession,
+    commands: &CommandFilter,
+    features: ClientFeatures,
+) -> Vec<SessionUpdate> {
+    let lost_model = crate::startup::startup_updates(
+        session
+            .model_fallback_message()
+            .filter(|_| features.notices),
+        &crate::startup::StartupInventory::default(),
+        features,
+    );
     // `ACP-217` — deliberately after the response, which is upstream's `setTimeout(fn, 0)`
     // and its stated reason: *"some clients (e.g. Zed) will ignore notifications for an
     // unknown sessionId"*. The command set itself is `crate::commands`' (`ACP-071`,
@@ -1554,10 +1569,12 @@ async fn reopened_updates(session: &AgentSession, commands: &CommandFilter) -> V
     // a client that renders the title from the replay's first frames sees it one response
     // later. `ACP-302`'s `usage_update` follows it, which IS upstream's order
     // (`agent.ts:1088-1093`, after the load and before the commands).
-    stored_title(session)
+    let title = stored_title(session)
         .await
-        .map(|title| crate::config_options::session_info_update(Some(title), None))
+        .map(|title| crate::config_options::session_info_update(Some(title), None));
+    lost_model
         .into_iter()
+        .chain(title)
         .chain(crate::turn::usage_of(session).await)
         .chain(std::iter::once(crate::commands::available_commands_update(
             session, commands,
@@ -2459,7 +2476,7 @@ impl SessionManager {
             response: LoadSessionResponse::new()
                 .modes(modes)
                 .config_options(options),
-            follow_up: reopened_updates(&session, &self.commands).await,
+            follow_up: reopened_updates(&session, &self.commands, self.features()).await,
         })
     }
 
@@ -2492,7 +2509,7 @@ impl SessionManager {
             response: ResumeSessionResponse::new()
                 .modes(modes)
                 .config_options(options),
-            follow_up: reopened_updates(&session, &self.commands).await,
+            follow_up: reopened_updates(&session, &self.commands, self.features()).await,
         })
     }
 
@@ -2551,7 +2568,7 @@ impl SessionManager {
         let id = SessionId::new(session.session_id().as_str());
         let (modes, options) =
             crate::config_options::session_surface(&session, self.features()).await;
-        let follow_up = reopened_updates(&session, &self.commands).await;
+        let follow_up = reopened_updates(&session, &self.commands, self.features()).await;
         drop(session);
 
         let is_working = match &source {
@@ -2775,6 +2792,8 @@ impl SessionManager {
         match method {
             crate::setup::CONTEXT_METHOD => Some(self.context_of(params).await),
             crate::setup::COMPACT_AT_METHOD => Some(self.set_compact_at(params).await),
+            crate::setup::SERVERS_METHOD => Some(self.ask_mcp("mcp/servers", params).await),
+            crate::setup::SIGN_IN_METHOD => Some(self.ask_mcp("mcp/sign_in", params).await),
             crate::setup::STEER_METHOD => Some(self.steer(params).await),
             _ => None,
         }
@@ -2788,11 +2807,36 @@ impl SessionManager {
             return Err(Self::unknown_session(&id));
         };
         let session = runtime.session().await;
-        serde_json::to_value(session.context_breakdown().await).map_err(|error| {
-            AcpFailure::Internal {
+        let stats = session.session_stats().await;
+        let context = serde_json::to_value(session.context_breakdown().await);
+        let mut answer = context.map_err(|error| AcpFailure::Internal {
+            message: error.to_string(),
+        })?;
+        if let Some(answer) = answer.as_object_mut() {
+            // What the model itself counted, and not an estimate.
+            let used = stats.context_usage.and_then(|usage| usage.tokens);
+            answer.insert("used".to_owned(), serde_json::json!(used));
+            answer.insert("total".to_owned(), serde_json::json!(stats.tokens));
+        }
+        Ok(answer)
+    }
+
+    /// Ask the extension that has the MCP servers of a session.
+    async fn ask_mcp(&self, method: &str, params: &Value) -> Result<Value, AcpFailure> {
+        let id = crate::setup::session_id_of(params)?;
+        let Some(runtime) = self.get(&id).await else {
+            return Err(Self::unknown_session(&id));
+        };
+        let host = Arc::clone(runtime.session().await.ext_host());
+        match host.request_native(method, params).await {
+            Some(Ok(answer)) => Ok(answer),
+            Some(Err(error)) => Err(AcpFailure::Internal {
                 message: error.to_string(),
-            }
-        })
+            }),
+            None => Err(AcpFailure::InvalidParams {
+                message: "This session has no MCP servers".to_owned(),
+            }),
+        }
     }
 
     /// Give a message to the run that is under way, or say that the client has to send it as a prompt.

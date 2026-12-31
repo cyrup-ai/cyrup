@@ -3261,6 +3261,15 @@ impl NativeExtension for McpExtension {
         )))
     }
 
+    async fn request(
+        &self,
+        method: &str,
+        params: &serde_json::Value,
+        ctx: &HostCtx,
+    ) -> Option<Result<serde_json::Value, ExtError>> {
+        crate::host_requests::answer(self, method, params, ctx).await
+    }
+
     /// `renderCall` for every name [`crate::registration::register_surface`] declared a renderer
     /// for — the gateway tool and each direct tool (MCP-237, MCP-241, MCP-243).
     ///

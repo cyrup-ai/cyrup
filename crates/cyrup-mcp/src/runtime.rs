@@ -700,12 +700,17 @@ pub async fn initialize_mcp(
             && let Some(entry) = crate::registration::valid_entry(Some(cache), name, definition)
         {
             crate::live::rehydrate_from_cache(&state, name, definition, entry, cache);
-        } else if cached_entry.is_some_and(|entry| {
-            entry.discovery_failed == Some(true)
-                && entry.config_hash.as_deref()
-                    == crate::registration::default_server_hasher(definition).as_deref()
-        }) {
+        } else if !dirs.is_direct_only()
+            && cached_entry.is_some_and(|entry| {
+                entry.discovery_failed == Some(true)
+                    && entry.config_hash.as_deref()
+                        == crate::registration::default_server_hasher(definition).as_deref()
+            })
+        {
             // "Startup tries a config once; a server that failed is tried again on first use."
+            //
+            // [CYRUP-DELTA] Without the `mcp` tool, there is no first use: the model does not know
+            // the tools of such a server. So each startup tries it again under `direct_only`.
             failed_discovery.insert(name.clone());
         } else if cached_entry.is_none_or(|entry| {
             entry.cache_scope.as_deref() != Some(crate::registration::CACHE_SCOPE_PRIVATE)
