@@ -50,7 +50,7 @@ Confirm it landed:
 cyrup --version
 ```
 
-It prints `0.0.0`. If the shell reports command not found, `~/.cargo/bin` is not on your `PATH`.
+It prints the version. If the shell reports command not found, `~/.cargo/bin` is not on your `PATH`.
 
 ## What installation writes
 

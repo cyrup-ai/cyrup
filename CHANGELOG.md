@@ -4,6 +4,37 @@ All notable changes to cyrup are recorded here. Each released version gets a `##
 the newest is first. `/changelog` renders this file inside the agent, and a new entry raises the
 "What's New" notice on the next start.
 
+## 0.2.0 - 2026-12-31
+
+The first version with programs to download, for macOS, Linux and Windows.
+
+### Editors
+
+- An editor that speaks the Agent Client Protocol gets cyrup's current protocol: thinking level and
+  model as options, a command's output in every client, the context window, and the chat's title.
+- cyrup uses the MCP servers that an editor sends with a session, and shows what they say while a
+  tool runs: progress, forms and sign-in pages. `CYRUP_NO_MCP_FILES=1` leaves out every other one.
+- A question for permission carries the tool call that it is about.
+- An error of a model provider is told as a sentence. A chat reopens on the model it was left on.
+
+### Windows
+
+- All tests run on Windows, and what failed there is fixed. The main ones: permission rules for paths
+  with a drive, subagents in a git worktree, programs such as `claude.cmd`, and links to files.
+- Stopping a command also stops what it started.
+
+### Subagents
+
+- Output survives when a subagent ends abnormally. A message that arrives during a run ends a wait
+  for background subagents, and such a wait names exactly the runs it was asked about.
+- The watchdog's reviewer sees the changes, keeps to its scope, and can ask the main session.
+
+### MCP, providers and extensions
+
+- Every wait for an MCP server is bounded by that server's own limit. Sign-in and shutdown finish.
+- An extension can add to a built-in provider, and can render a tool that it did not register.
+- `/login` and `/model` show more of what a provider offers.
+
 ## 0.1.0 - 2026-10-11
 
 The first versioned pre-release. Development began 2026-08-27; this entry covers 521 commits
