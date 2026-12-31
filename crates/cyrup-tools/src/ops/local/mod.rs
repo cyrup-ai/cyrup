@@ -39,6 +39,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 pub use command::detach_into_new_session;
 pub use fs::LocalFs;
+#[cfg(windows)]
+pub use job::Job;
 pub use proc::LocalProc;
 #[cfg(not(unix))]
 pub use signal::kill_child_tree;
