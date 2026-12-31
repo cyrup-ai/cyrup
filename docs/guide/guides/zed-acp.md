@@ -213,6 +213,17 @@ tokens. `compactAt` is `null` when the user turned automatic compaction off.
 `agentCapabilities._meta.cyrup.methods` lists the requests that this cyrup has beside the
 protocol's own.
 
+**A message while cyrup works.** ACP has no request for this yet, so cyrup has the one of OpenCode,
+and says so with `_meta.steering.supported` in its answer to `initialize`. `_session/steering` takes a
+`sessionId` and a `prompt`, as `session/prompt` does:
+
+- `{"outcome": "injected"}`: the run reads the message after the tools that it has started. The answer
+  comes in the turn that is open, which stays open until the message is answered. If
+  the turn is cancelled or fails before the message is read, the next prompt takes it along.
+- `{"outcome": "promptRequired", "reason": "noRunningTurn"}`: nothing is running, or the turn just
+  ended. cyrup did nothing with the message. Send it with `session/prompt`.
+- The same with the reason `command`: the message is a `/` command.
+
 **Subagents.** With `subagents` in `clientCapabilities`, each subagent that the `subagent` tool runs
 in the foreground is a session below the chat, as the protocol's
 [subagents](https://agentclientprotocol.com/protocol/v1/subagents) describe it:

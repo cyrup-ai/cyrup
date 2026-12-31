@@ -18,6 +18,14 @@ pub const CONTEXT_METHOD: &str = "_cyrup/session/context";
 /// The request that sets when an open session is compacted.
 pub const COMPACT_AT_METHOD: &str = "_cyrup/session/compact_at";
 
+/// The request that gives a message to the run that is under way.
+///
+/// The protocol has none yet. This is the one that OpenCode serves, so that a client needs only one:
+/// `{"sessionId", "prompt"}`, answered with `{"outcome": "injected"}`, or with `{"outcome":
+/// "promptRequired", "reason"}` when the client has to send it with `session/prompt`. It is advertised
+/// as `_meta.steering.supported` of the answer to `initialize`, and not as one of cyrup's own.
+pub const STEER_METHOD: &str = "_session/steering";
+
 /// The requests that cyrup serves besides the protocol's own, as `agentCapabilities._meta.cyrup.methods`
 /// lists them.
 pub const EXTENSION_METHODS: [&str; 2] = [CONTEXT_METHOD, COMPACT_AT_METHOD];

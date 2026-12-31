@@ -1440,9 +1440,25 @@ impl AgentSession {
     /// not observe the `rpc` source it is given upstream.
     async fn queue_user_input(
         &self,
-        mut ui: UserInput,
+        ui: UserInput,
         behavior: StreamingBehavior,
     ) -> Result<PromptAccepted, SessionServiceError> {
+        let Some(ui) = self.ready_to_queue(ui, behavior).await? else {
+            return Ok(PromptAccepted::Handled);
+        };
+        // 4. pi :1843-1847 — the private queue.
+        Ok(match behavior {
+            StreamingBehavior::Steer => self.queue_steer(ui).await,
+            StreamingBehavior::FollowUp => self.queue_follow_up(ui).await,
+        })
+    }
+
+    /// Steps 1 to 3 of [`Self::queue_user_input`]. `None` when an `input` handler took the message.
+    pub(super) async fn ready_to_queue(
+        &self,
+        mut ui: UserInput,
+        behavior: StreamingBehavior,
+    ) -> Result<Option<UserInput>, SessionServiceError> {
         // 1. pi :1829-1831 — the extension-command check is FIRST, ahead of the handlers.
         if ui.expand_templates {
             self.throw_if_extension_command(&ui.text)?;
@@ -1457,7 +1473,7 @@ impl AgentSession {
             self.emit_input_event(&mut ui, handler_behavior).await,
             InputDisposition::Handled
         ) {
-            return Ok(PromptAccepted::Handled);
+            return Ok(None);
         }
         // GAP-11, same reasoning as in [`Self::prepare`]: drain any control op an `on_input`
         // handler just queued at this store-free point, so a `setModel`/`setThinkingLevel` from a
@@ -1467,11 +1483,7 @@ impl AgentSession {
         if ui.expand_templates {
             ui.text = self.expand_input_text(&ui.text);
         }
-        // 4. pi :1843-1847 — the private queue.
-        Ok(match behavior {
-            StreamingBehavior::Steer => self.queue_steer(ui).await,
-            StreamingBehavior::FollowUp => self.queue_follow_up(ui).await,
-        })
+        Ok(Some(ui))
     }
 
     /// Pi's private `_queueSteer` (agent-session.ts:1879-1893 @v0.87.1): mirror the text into the
