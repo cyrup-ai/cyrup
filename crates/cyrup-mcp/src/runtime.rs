@@ -5061,7 +5061,7 @@ impl ConnectionBuilder {
         // `providerAuthUrlError(resolveServerUrl(definition) ?? "")` — the `?? ""` matters: a
         // definition whose URL cannot resolve is judged as the empty string, which is unparseable
         // and therefore refused, rather than skipping the check.
-        let resolved = crate::credentials::resolve_server_url(entry.url.as_deref(), &self.env)
+        let resolved = crate::credentials::resolve_server_url(entry, &self.env)
             .ok()
             .flatten()
             .unwrap_or_default();
@@ -5380,9 +5380,7 @@ impl ConnectionBuilder {
 
         // Step 1. `const serverUrl = resolveServerUrl(definition)!` — throws before any secret
         // command is spawned for a URL that cannot resolve.
-        let Some(server_url) =
-            crate::credentials::resolve_server_url(entry.url.as_deref(), &self.env)?
-        else {
+        let Some(server_url) = crate::credentials::resolve_server_url(entry, &self.env)? else {
             // `resolveServerUrl` returns `undefined` only for an absent `url`, and
             // `select_transport` has already established there is one. `!` upstream.
             return Err(McpError::Config(format!(

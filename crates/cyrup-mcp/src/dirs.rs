@@ -1263,8 +1263,12 @@ impl ResolvedIdentity {
                 .cwd
                 .as_deref()
                 .map(|raw| resolve_config_path(raw, env, home)),
-            url: crate::credentials::resolve_server_url(entry.url.as_deref(), env)?,
-            headers: interpolate_env_record(entry.headers.as_ref(), env)?,
+            url: crate::credentials::resolve_server_url(entry, env)?,
+            headers: if entry.literal {
+                entry.headers.as_deref().cloned()
+            } else {
+                interpolate_env_record(entry.headers.as_ref(), env)?
+            },
             bearer_token: crate::credentials::resolve_bearer_token(
                 entry.bearer_token.as_deref(),
                 entry.bearer_token_env.as_deref(),

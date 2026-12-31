@@ -1807,10 +1807,7 @@ impl ProxyEnv for RuntimeEnv {
     /// MCP-084 — delegate, never mint a second copy: the config digest and the connect path have to
     /// agree about what a server's URL IS.
     fn resolve_server_url(&self, definition: &ServerEntry) -> McpResult<Option<String>> {
-        crate::credentials::resolve_server_url(
-            definition.url.as_deref(),
-            &crate::credentials::process_env(),
-        )
+        crate::credentials::resolve_server_url(definition, &crate::credentials::process_env())
     }
 
     async fn authenticate(

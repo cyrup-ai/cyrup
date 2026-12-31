@@ -2591,7 +2591,7 @@ impl McpExtension {
         // `resolveServerUrl(definition)` is INSIDE upstream's `try`, so a missing `${VAR}` lands in
         // the catch as `Failed to authenticate …` rather than as the no-URL message.
         let server_url = match crate::credentials::resolve_server_url(
-            definition.url.as_deref(),
+            &definition,
             &crate::credentials::process_env(),
         ) {
             Err(error) => {
