@@ -266,6 +266,7 @@ impl SubagentsExtension {
         // (`extension/index.ts:333-334`), consumed by the `fleetStatus` construction at `:378-383`.
         let roots = config.roots.clone();
         let env_overrides = config.env_overrides.clone();
+        executor.set_client_agents(config.client_agents.clone());
         let fleet_view_enabled = config.fleet_view;
         let async_widget_enabled = config.async_widget_enabled();
         // SUBA-162 — pi `extension/index.ts:294-295` @ad11b7ab.

@@ -93,6 +93,10 @@ impl SubagentExecutor {
             // step resolving its command from the environment as before.
             cfg.spawn_command.clone(),
         )
+        .with_child_env(super::foreground::with_config_env(
+            cfg,
+            std::collections::HashMap::new(),
+        ))
         // SUBA-N05 (pi `controlConfig: input.controlConfig` on every per-step `runSync`,
         // `chain-execution.ts:322,491,733` @v0.34.0): the extension-level `subagents.control`
         // block folded with this call's own override, so a foreground chain/parallel step's child

@@ -977,6 +977,8 @@ impl SubagentExecutor {
         // computed above the capacity claim — never wider than what THIS process is bound by.
         let mut env_overlay =
             crate::background::parent_anchor::detached_runner_env_overlay_in(&cfg.roots);
+        // The runner's own subagents inherit it.
+        env_overlay.extend(cfg.child_env.clone());
         // SUBA-158 — the launching session's project trust, written onto the hop-1 runner's
         // environment so the hop-3 children it spawns inherit it (pi
         // `projectTrusted: sessionProjectTrust(input.ctx)` on the async launch,

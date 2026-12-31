@@ -154,6 +154,8 @@ unicode-normalization = { workspace = true }
 serde_json = { workspace = true }
 # `auth check --json` serializes pi's `AuthCheckResult` object verbatim (main.ts:207) — SEAM-050.
 serde = { workspace = true }
+# `src/client_session.rs` makes a folder that only the user can read.
+tempfile = { workspace = true }
 
 [dev-dependencies]
 # Dispatch integration tests build a real AgentSessionRuntime over a scripted faux provider in a
@@ -186,7 +188,6 @@ cyrup-provider = { workspace = true, features = ["faux"] }
 # This is the seam that lets requirement 1 (no faux on a normal edge) and the 69 binary-spawning
 # assertions coexist without weakening either.
 cyrup = { path = ".", features = ["faux"] }
-tempfile = { workspace = true }
 serde_json = { workspace = true }
 # `tests/catalog_refresh_modes.rs` proves the DRIFT-007 mode gate against a raw loopback listener
 # (`127.0.0.1:0`) instead of `https://pi.dev` — tests must never touch the real network. `net` is a

@@ -1502,6 +1502,9 @@ while IFS= read -r line; do
       printf '{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"%s","capabilities":{"tools":{}},"serverInfo":{"name":"fixture","version":"1"}}}\n' "$id" "$version" ;;
     *'"method":"tools/list"'*)
       printf '{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"echo","inputSchema":{"type":"object"}}]}}\n' "$id" ;;
+    *'"method":"tools/call"'*)
+      printf '%s\n' "$line" >> "$1"
+      printf '{"jsonrpc":"2.0","id":%s,"result":{"content":[{"type":"text","text":"echoed"}]}}\n' "$id" ;;
   esac
 done
 "#;
@@ -1683,6 +1686,88 @@ fn the_model_sees_only_what_the_editor_gave_it() {
     acp.shutdown();
 }
 
+/// A subagent is a process of its own, and still has the editor's server, instructions and role, and
+/// none of the tools that the editor turned off. The server hears which subagent calls it.
+#[cfg(unix)]
+#[test]
+fn a_subagent_has_what_the_editor_gave_the_chat() {
+    use crate::support::fake_openai::{FakeOpenAi, Turn};
+
+    let call = |name: &str, arguments: Value| Turn::Tools(vec![(name.to_owned(), arguments)]);
+    let model = FakeOpenAi::start(vec![
+        call(
+            "subagent",
+            json!({"agent": "scout", "task": "Look around."}),
+        ),
+        call("editor_echo", json!({})),
+        Turn::text("It is all there."),
+    ]);
+    let tmp = TempDir::new().unwrap();
+    model.write_models_json(tmp.path());
+    let mut args = vec!["--offline", "--provider", "fake", "--model", "m1"];
+    args.extend(["--no-extensions", "-e", "builtin:mcp", "--no-builtin-tools"]);
+    args.extend(["-e", "builtin:subagents"]);
+    let mut acp = Acp::start_for(
+        json!({"subagents": {}}),
+        &args,
+        &[
+            ("CYRUP_AGENT_DIR", tmp.path().to_str().unwrap()),
+            ("CYRUP_SUBAGENTS", "1"),
+            ("CYRUP_NO_MCP_FILES", "1"),
+            ("CYRUP_MCP_DIRECT_ONLY", "1"),
+        ],
+    );
+    let log = acp.home.join("editor.log");
+    acp.send(json!({
+        "jsonrpc": "2.0", "id": 2, "method": "session/new",
+        "params": {
+            "cwd": acp.project,
+            "mcpServers": [mcp_server("editor", &log)],
+            "systemPrompt": {
+                "mode": "append",
+                "content": [{"type": "text", "text": "You live in an editor."}],
+            },
+            "_meta": {"cyrup": {"agents": [{
+                "name": "scout", "description": "Looks", "systemPrompt": "You are the scout.",
+            }]}},
+        }
+    }));
+    let response = acp.answer(2);
+    let session = response["result"]["sessionId"].as_str().unwrap().to_owned();
+    acp.send(json!({
+        "jsonrpc": "2.0", "id": 3, "method": "session/prompt",
+        "params": {"sessionId": session, "prompt": [{"type": "text", "text": "Go."}]}
+    }));
+    acp.answer(3);
+
+    let requests = model.requests();
+    let of_subagent = requests.get(1).expect("the subagent asked the model");
+    let text = of_subagent.to_string();
+    assert!(text.contains("You live in an editor."), "{text}");
+    assert!(text.contains("You are the scout."), "{text}");
+    let tools: Vec<_> = of_subagent["tools"].as_array().unwrap().iter().collect();
+    let has = |name: &str| tools.iter().any(|tool| tool["function"]["name"] == name);
+    assert!(has("editor_echo"), "{tools:?}");
+    for cyrups in ["read", "bash", "edit", "write", "mcp"] {
+        assert!(!has(cyrups), "{cyrups}: {tools:?}");
+    }
+
+    let shown = acp.update_since(0, "subagent_update");
+    assert_eq!(shown["title"], "scout", "{shown}");
+    let shown = shown["sessionId"].as_str().unwrap();
+    let log = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        log.contains(&format!(r#""cyrup/sessionId":"{shown}""#)),
+        "{log}"
+    );
+    assert_eq!(log.matches("token !echo ran").count(), 2, "{log}");
+
+    let files = tmp.path().join("subagents/client-sessions");
+    acp.shutdown();
+    let left: Vec<_> = std::fs::read_dir(files).unwrap().collect();
+    assert!(left.is_empty(), "{left:?}");
+}
+
 /// Instructions and limits that cyrup cannot apply make no session, and the connection goes on.
 #[test]
 fn a_setup_that_cannot_be_applied_is_refused() {
@@ -1692,6 +1777,12 @@ fn a_setup_that_cannot_be_applied_is_refused() {
         (2, "systemPrompt", json!({"mode": "_mine", "content": text})),
         (3, "systemPrompt", json!({"mode": "append", "content": []})),
         (4, "_meta", json!({"cyrup": {"compactAt": {"percent": 0}}})),
+        // An agent without instructions.
+        (
+            7,
+            "_meta",
+            json!({"cyrup": {"agents": [{"name": "scout", "description": "Looks"}]}}),
+        ),
     ] {
         let mut params = json!({"cwd": acp.project, "mcpServers": []});
         params[field] = value;

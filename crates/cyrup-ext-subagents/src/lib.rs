@@ -99,6 +99,7 @@ pub use exec::{AGENT_NAME_ENV_VAR, PARENT_SESSION_ENV_VAR};
 // needs to call it are re-exported here so it never has to spell the module path.
 pub use discovery::runtime_registry::{
     RuntimeAgentDefinition, RuntimeAgentRegistration, RuntimeAgentRegistry, RuntimeThinking,
+    read_client_agents,
 };
 
 // SUBA-143 — pi `src/api/agents.ts:3-10` re-exports the EVENT bridge beside it: the constants, the

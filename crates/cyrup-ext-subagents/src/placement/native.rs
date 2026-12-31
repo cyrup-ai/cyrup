@@ -313,6 +313,8 @@ pub const NESTED_REFUSAL: &str =
     "Nested delegation from a pane-native remote cyrup is not supported.";
 /// `serializeHerdrPiLaunch` refusal: the contracts the remote cannot represent.
 pub const CONTRACT_REFUSAL: &str = "Pane-native remote cyrup cannot yet represent exclusions, permission rules, tool budgets, MCP direct tools, or required-tool/extension contracts; remove machine placement.";
+/// [CYRUP-DELTA] What an editor gave the chat ([`cyrup_config::env::CLIENT_SESSION_VAR`]).
+pub const CLIENT_REFUSAL: &str = "Pane-native remote cyrup cannot have the servers, tools and instructions that the editor gave this chat; remove machine placement.";
 
 /// How one child-environment key crosses to the machine.
 enum EnvCrossing {
@@ -368,6 +370,9 @@ fn env_crossing(key: &str, value: &str) -> EnvCrossing {
         {
             EnvCrossing::Refuse(CONTRACT_REFUSAL)
         }
+        // The editor's servers, tools and limits are on this machine.
+        cyrup_config::env::CLIENT_SESSION_VAR => EnvCrossing::Refuse(CLIENT_REFUSAL),
+        cyrup_config::env::CLIENT_SESSION_ID_VAR => EnvCrossing::Drop,
         "MCP_DIRECT_TOOLS" if value != "__none__" => EnvCrossing::Refuse(CONTRACT_REFUSAL),
         k if k == nested::PARENT_EVENT_SINK_ENV
             || k == nested::PARENT_CONTROL_INBOX_ENV

@@ -289,6 +289,7 @@ fn build_four_scope_fixture() -> FourScopeFixture {
         project_chain_dirs: Vec::new(),
         override_settings,
         runtime_agents: Vec::new(),
+        client_agents: Vec::new(),
     };
 
     FourScopeFixture { _root: root, cfg }

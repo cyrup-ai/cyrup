@@ -412,6 +412,17 @@ pub fn package_install_disabled() -> bool {
     is_on(NO_PACKAGE_INSTALL_VAR)
 }
 
+/// Names the file with what an editor gave the chat that a subagent works for. Set for the processes
+/// that run subagents, never by a user.
+pub const CLIENT_SESSION_VAR: &str = "CYRUP_SUBAGENT_CLIENT_SESSION";
+
+/// The names of the editor's MCP servers, separated by commas, for a subagent whose tools are to be
+/// theirs. Set with [`CLIENT_SESSION_VAR`].
+pub const CLIENT_SERVERS_VAR: &str = "CYRUP_SUBAGENT_CLIENT_SERVERS";
+
+/// The session id by which the editor knows a subagent.
+pub const CLIENT_SESSION_ID_VAR: &str = "CYRUP_SUBAGENT_CLIENT_SESSION_ID";
+
 fn is_on(var: &str) -> bool {
     std::env::var(var).is_ok_and(|value| truthy(&value))
 }

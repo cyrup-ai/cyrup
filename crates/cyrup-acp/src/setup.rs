@@ -1,8 +1,8 @@
-//! What the client gives one session: its MCP servers, its instructions and when to compact.
+//! What the client gives one session: its MCP servers, its instructions, its agents and when to compact.
 //!
-//! [CYRUP-DELTA] pi-acp has none of the three. The instructions are the protocol's own
+//! [CYRUP-DELTA] pi-acp has none of the four. The instructions are the protocol's own
 //! `systemPrompt`; the compaction limit is `_meta.cyrup.compactAt`, and [`COMPACT_AT_METHOD`]
-//! changes it while the session is open.
+//! changes it while the session is open. The agents are `_meta.cyrup.agents`.
 
 use agent_client_protocol::v1::schema::{
     ContentBlock, McpServer, Meta, SessionId, SystemPrompt, SystemPromptMode,
@@ -31,6 +31,9 @@ pub struct SessionSetup {
     pub instructions: Option<ClientInstructions>,
     /// When the session is compacted, if that is to be earlier than by cyrup's own limit.
     pub compact_at: CompactAt,
+    /// The agents that subagents can be, by name, in the place of all others. Empty leaves cyrup its
+    /// own. The subagents extension reads the definitions.
+    pub agents: Vec<(String, Value)>,
 }
 
 /// The client's instructions, and what they do to cyrup's.
@@ -55,13 +58,13 @@ impl SessionSetup {
         system_prompt: Option<&SystemPrompt>,
         meta: Option<&Meta>,
     ) -> Result<Self, AcpFailure> {
-        let compact_at = meta
-            .and_then(|meta| meta.get("cyrup"))
-            .and_then(|cyrup| cyrup.get("compactAt"));
+        let own = meta.and_then(|meta| meta.get("cyrup"));
+        let part = |name: &str| own.and_then(|own| own.get(name));
         Ok(Self {
             mcp_servers: mcp_servers.to_vec(),
             instructions: system_prompt.map(instructions).transpose()?,
-            compact_at: read_compact_at(compact_at)?,
+            compact_at: read_compact_at(part("compactAt"))?,
+            agents: read_agents(part("agents"))?,
         })
     }
 }
@@ -119,6 +122,32 @@ fn read_compact_at(value: Option<&Value>) -> Result<CompactAt, AcpFailure> {
         percent: part("percent", 100)?.and_then(|percent| u8::try_from(percent).ok()),
         tokens: part("tokens", u64::MAX)?,
     })
+}
+
+/// `[{"name": …, "description": …, "systemPrompt": …}]`, with more fields that are optional. Nothing,
+/// `null` or an empty list leaves cyrup its own agents.
+fn read_agents(value: Option<&Value>) -> Result<Vec<(String, Value)>, AcpFailure> {
+    let Some(value) = value.filter(|value| !value.is_null()) else {
+        return Ok(Vec::new());
+    };
+    let agents = value
+        .as_array()
+        .ok_or_else(|| invalid("agents must be a list"))?;
+    let mut read: Vec<(String, Value)> = Vec::with_capacity(agents.len());
+    for agent in agents {
+        let mut definition = agent
+            .as_object()
+            .cloned()
+            .ok_or_else(|| invalid("each of the agents must be an object"))?;
+        let Some(Value::String(name)) = definition.remove("name") else {
+            return Err(invalid("each of the agents needs a name"));
+        };
+        if read.iter().any(|(other, _)| *other == name) {
+            return Err(invalid(format!("agents has {name} twice")));
+        }
+        read.push((name, Value::Object(definition)));
+    }
+    Ok(read)
 }
 
 /// The `sessionId` of an extension request.
@@ -200,6 +229,27 @@ mod tests {
                 ),
                 "{prompt}"
             );
+        }
+    }
+
+    #[test]
+    fn agents_are_read_and_wrong_ones_refused() {
+        let agents = |value: Value| read(Value::Null, json!({"cyrup": {"agents": value}}));
+        let scout = json!({"name": "scout", "description": "Looks", "systemPrompt": "Look."});
+        assert_eq!(
+            agents(json!([scout])).unwrap().agents,
+            [(
+                "scout".to_string(),
+                json!({"description": "Looks", "systemPrompt": "Look."})
+            )]
+        );
+        for wrong in [
+            json!({}),
+            json!(["scout"]),
+            json!([{"description": "Looks"}]),
+            json!([scout, scout]),
+        ] {
+            assert!(agents(wrong.clone()).is_err(), "{wrong}");
         }
     }
 

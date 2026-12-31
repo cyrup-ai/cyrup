@@ -73,6 +73,7 @@ fn cfg_with_registry(base: &Path, registry: &RuntimeAgentRegistry) -> AgentDisco
         project_root: Some(base.join("project")),
         global_dir: base.join("global"),
         runtime_agents: registry.list(),
+        client_agents: Vec::new(),
         ..AgentDiscoveryConfig::default()
     }
 }
@@ -95,6 +96,32 @@ fn list_request<'a>(scope: Option<&'a str>) -> ManagementRequest<'a> {
 // -------------------------------------------------------------------------------------------
 // 1. Reaches discovery without writing any config (`:81-104`)
 // -------------------------------------------------------------------------------------------
+
+/// [CYRUP-DELTA] The agents of an editor are the only ones, also with a name of cyrup's own.
+#[test]
+fn an_editors_agents_take_the_place_of_all_others() {
+    let base = tempfile::tempdir().expect("tempdir");
+    let registry = registry();
+    let _runtime = registry
+        .register("runtime-scout", &RuntimeAgentDefinition::new("A", "B"))
+        .expect("registers");
+    let named = |name: &str| {
+        let definition = serde_json::json!({"description": "Mine", "systemPrompt": "Do it."});
+        (name.to_string(), definition)
+    };
+    let mut cfg = cfg_with_registry(base.path(), &registry);
+    cfg.client_agents = crate::read_client_agents(&[named("worker"), named("planner-2")]).unwrap();
+    let names: Vec<_> = discover_agents(&cfg, None)
+        .expect("discovers")
+        .agents
+        .into_iter()
+        .map(|agent| (agent.name, agent.description))
+        .collect();
+    let mine = |name: &str| (name.to_string(), "Mine".to_string());
+    assert_eq!(names, [mine("worker"), mine("planner-2")]);
+
+    assert!(crate::read_client_agents(&[named("a"), named("a")]).is_err());
+}
 
 #[test]
 fn runtime_agent_reaches_discovery_without_writing_config() {

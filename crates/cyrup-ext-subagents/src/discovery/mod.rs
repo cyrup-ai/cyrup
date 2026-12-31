@@ -824,6 +824,9 @@ pub struct AgentDiscoveryConfig {
     /// `slash/slash-commands.ts:120-130`, `agents/agent-management.ts:132-141`). Empty (the
     /// default) means no runtime agents and no extra work.
     pub runtime_agents: Vec<AgentDefinition>,
+    /// The agents of an editor, in the place of all others
+    /// ([`crate::registration::SubagentExtensionConfig::client_agents`]).
+    pub client_agents: Vec<AgentDefinition>,
     /// SUBA-123a — the resolved `subagents.agentExcludeDirs` roots from BOTH settings scopes (pi
     /// `agentExclusionRoots`, `agents.ts:2416-2422`), each paired with its canonicalised form.
     ///
@@ -2178,7 +2181,10 @@ fn run_discovery(
     // merged, sorted result (`runtime-agent-registry.ts:428`), never ranked into it. Upstream's
     // `maxThinking` re-stamp (`:540-545`) has no counterpart here: cyrup carries the ceiling on
     // the RESULT (`max_thinking` below, SUBA-078), not on each agent.
-    if !cfg.runtime_agents.is_empty() {
+    if !cfg.client_agents.is_empty() {
+        agents.clone_from(&cfg.client_agents);
+        merge::apply_runtime_agent_settings(&mut agents, &cfg.override_settings);
+    } else if !cfg.runtime_agents.is_empty() {
         // The collision snapshot's own diagnostics are NOT surfaced: they duplicate the scoped
         // scan's (or belong to a tier the requested scope excludes), exactly as upstream's
         // `discoverAgentsForRuntime` re-snapshot feeds only `configuredAgents`.

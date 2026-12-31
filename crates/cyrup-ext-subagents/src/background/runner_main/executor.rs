@@ -417,7 +417,7 @@ impl ExecSingleStepExecutor {
             runner_launcher: None,
             depth,
             spawn_command,
-            // A foreground executor's child env comes from its own `RunOptions`, not from here.
+            // See [`Self::with_child_env`].
             child_env: std::collections::HashMap::new(),
             names_child_sessions: false,
             interrupted: Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -497,6 +497,16 @@ impl ExecSingleStepExecutor {
         aliases: Option<crate::exec::model_verification::ModelResponseAliases>,
     ) -> Self {
         self.model_response_aliases = aliases;
+        self
+    }
+
+    /// More of the environment of each step's process.
+    #[must_use]
+    pub(crate) fn with_child_env(
+        mut self,
+        child_env: std::collections::HashMap<String, String>,
+    ) -> Self {
+        self.child_env = child_env;
         self
     }
 

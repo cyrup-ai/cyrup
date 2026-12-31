@@ -11,9 +11,9 @@
 //! gains `SessionFactory::build`'s typed errors instead, which is what
 //! `cyrup_acp::AcpFailure::classify` is written against.
 
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use cyrup_acp::{
     AcpError, AcpHost, AgentSessionRuntime, BoxFuture, COMMANDS_ENV, ClientInstructions,
@@ -24,7 +24,8 @@ use cyrup_mcp::config::{ServerEntry, StringRecord};
 use cyrup_sdk::core::CancelToken;
 use cyrup_session_svc::SessionFactory;
 
-use crate::session_launch::{HostMcp, McpServers};
+use crate::client_session::ClientSessionFiles;
+use crate::session_launch::{HandingOn, HostMcp, McpServers};
 
 /// Builds the factory of one session, for its directory and what the client gave it for MCP and as
 /// instructions.
@@ -108,6 +109,9 @@ fn mcp_servers(servers: &[McpServer]) -> McpServers {
 /// root the CLI > env > settings ladder resolved, and the cancel token the signal watcher fires.
 pub struct BinaryAcpHost {
     factory: BuildFactory,
+    agent_dir: PathBuf,
+    /// What the subagents read of their chat, from the first session on.
+    files: Mutex<Option<Arc<ClientSessionFiles>>>,
     sessions_root: SessionsRoot,
     cancel: CancelToken,
     /// What the ONE shutdown watcher tears down, re-pointed by each [`AcpHost::runtime_ready`].
@@ -138,14 +142,32 @@ impl BinaryAcpHost {
     /// Build the host. `main` creates no session — that is the whole point of `ACP-003`'s lazy
     /// build, and it is why its ACP arm does not call [`crate::session_launch::launch`].
     #[must_use]
-    pub fn new(factory: BuildFactory, sessions_root: SessionsRoot, cancel: CancelToken) -> Self {
+    pub fn new(
+        factory: BuildFactory,
+        agent_dir: PathBuf,
+        sessions_root: SessionsRoot,
+        cancel: CancelToken,
+    ) -> Self {
         Self {
             factory,
+            agent_dir,
+            files: Mutex::new(None),
             sessions_root,
             cancel,
             watcher_target: crate::signals::RuntimeSlot::new(),
             watcher_armed: AtomicBool::new(false),
         }
+    }
+
+    fn files(&self) -> Result<Arc<ClientSessionFiles>, AcpError> {
+        let mut files = self.files.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(files) = files.as_ref() {
+            return Ok(Arc::clone(files));
+        }
+        let new = ClientSessionFiles::new(&self.agent_dir).map_err(|error| {
+            AcpError::Host(format!("cannot make a folder for the subagents: {error}"))
+        })?;
+        Ok(Arc::clone(files.insert(Arc::new(new))))
     }
 }
 
@@ -171,9 +193,16 @@ impl AcpHost for BinaryAcpHost {
             // The factory is this session's own, because the built-in extensions are made with it
             // and keep the directory, and the MCP servers, that they are made with. With one factory
             // for the connection a second project had the first one's permission policy and servers.
+            cyrup_ext_subagents::read_client_agents(&req.setup.agents)
+                .map_err(|error| AcpError::Setup(error.to_string()))?;
             let mcp = HostMcp {
                 servers: mcp_servers(&req.setup.mcp_servers),
                 opens_links: req.opens_links,
+                agents: req.setup.agents.clone(),
+                handing_on: Some(HandingOn {
+                    files: self.files()?,
+                    instructions: req.setup.instructions.clone(),
+                }),
             };
             let factory = (self.factory)(req.cwd.as_path(), mcp, req.setup.instructions.clone())
                 .map_err(|error| AcpError::Host(format!("{error:#}")))?;

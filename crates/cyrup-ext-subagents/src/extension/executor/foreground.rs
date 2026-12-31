@@ -272,6 +272,16 @@ impl ForegroundRunHistory {
     }
 }
 
+/// `own` on top of what the configuration adds to the environment of every subagent.
+pub(super) fn with_config_env(
+    cfg: &crate::registration::SubagentExtensionConfig,
+    own: std::collections::HashMap<String, String>,
+) -> std::collections::HashMap<String, String> {
+    let mut env: std::collections::HashMap<_, _> = cfg.child_env.clone().into_iter().collect();
+    env.extend(own);
+    env
+}
+
 impl SubagentExecutor {
     // ---------------------------------------------------------------------------------------
     // Foreground single-run dispatch (the tool's synchronous shape; exec::run_sync end to end)
@@ -532,6 +542,7 @@ impl SubagentExecutor {
             // The extension's env seam, so the spawn preflight reads the inherited capability
             // ceiling through `env_overrides` exactly as this extension's async launches do.
             parent_env_overrides: cfg.env_overrides.clone(),
+            child_env: with_config_env(&cfg, run_options.child_env.clone()),
             ..run_options
         };
 

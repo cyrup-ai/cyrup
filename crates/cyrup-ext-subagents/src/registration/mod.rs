@@ -291,6 +291,17 @@ pub struct SubagentExtensionConfig {
     #[serde(skip)]
     pub env_overrides: std::collections::BTreeMap<String, Option<String>>,
 
+    /// More of the environment of every process that runs a subagent, in the foreground and in the
+    /// background. For what an editor gives a chat, which its subagents get too. Never read from a
+    /// file, for the reason [`Self::env_overrides`] is not.
+    #[serde(skip)]
+    pub child_env: std::collections::BTreeMap<String, String>,
+
+    /// The agents of an editor. When there are any, they are the only ones: it names the roles that
+    /// go with its own tools.
+    #[serde(skip)]
+    pub client_agents: Vec<crate::discovery::types::AgentDefinition>,
+
     /// Base directory single-run (non-chain, non-parallel) output artifacts are written under,
     /// when no more specific output path is resolved.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -781,6 +792,8 @@ impl Default for SubagentExtensionConfig {
             spawn_command: None,
             roots: crate::paths::Roots::from_env(),
             env_overrides: std::collections::BTreeMap::new(),
+            child_env: std::collections::BTreeMap::new(),
+            client_agents: Vec::new(),
             single_run_output_base_dir: None,
             max_subagent_depth: 2,
             worktree_base_dir: None,
