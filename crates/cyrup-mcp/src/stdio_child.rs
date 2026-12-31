@@ -32,17 +32,53 @@ pub struct StdioChild {
 
 /// `ChildWithCleanup` (`child_process.rs:41-57`): a child nobody closed is killed — `kill`, not
 /// `start_kill`, so it is also reaped.
-struct KillOnDrop(Option<Child>);
+struct KillOnDrop {
+    child: Option<Child>,
+    /// Holds what the child starts, from the spawn on.
+    #[cfg(windows)]
+    job: Option<cyrup_tools::ops::Job>,
+}
+
+impl KillOnDrop {
+    fn new(child: Child) -> Self {
+        Self {
+            #[cfg(windows)]
+            job: cyrup_tools::ops::Job::holding(&child),
+            child: Some(child),
+        }
+    }
+
+    /// `Child::start_kill`, and on Windows also everything that the child started.
+    ///
+    /// [CYRUP-DELTA] A server is often started through another program, such as `npx` or a shell. On
+    /// Windows, ending only that program leaves the server running. The server then also keeps the
+    /// output pipe open, and the runtime waits for the blocking read of that pipe when it shuts
+    /// down. `taskkill` finds only processes whose parent still runs, and a shell from Git for
+    /// Windows starts programs through one that does not stay. The job holds those too.
+    #[cfg_attr(not(windows), allow(clippy::unused_self))]
+    fn start_kill(&self, child: &mut Child) -> std::io::Result<()> {
+        #[cfg(windows)]
+        {
+            cyrup_tools::ops::kill_child_tree(child);
+            if let Some(job) = &self.job {
+                job.terminate();
+            }
+            Ok(())
+        }
+        #[cfg(not(windows))]
+        child.start_kill()
+    }
+}
 
 impl Drop for KillOnDrop {
     fn drop(&mut self) {
-        let Some(mut child) = self.0.take() else {
+        let Some(mut child) = self.child.take() else {
             return;
         };
         // [CYRUP-DELTA] The kill goes out here and only the wait is left to the task: a runtime that
         // is shutting down drops the task before it runs, and on Windows then waits for the blocking
         // read of the output of a child that nobody ended.
-        if let Err(error) = child.start_kill() {
+        if let Err(error) = self.start_kill(&mut child) {
             tracing::warn!("Error killing child process: {error}");
         }
         // rmcp's `tokio::spawn` panics without a runtime; there is then nothing to wait on.
@@ -85,7 +121,7 @@ impl StdioChild {
         let stderr = child.stderr.take();
         Ok((
             Self {
-                child: KillOnDrop(Some(child)),
+                child: KillOnDrop::new(child),
                 transport: AsyncRwTransport::new(DepthGuard::new(stdout), stdin),
             },
             stderr,
@@ -95,7 +131,7 @@ impl StdioChild {
     /// The child's process id, until it is closed.
     #[must_use]
     pub fn id(&self) -> Option<u32> {
-        self.child.0.as_ref()?.id()
+        self.child.child.as_ref()?.id()
     }
 
     /// `graceful_shutdown` (`child_process.rs:81-107`): close the transport, which closes the
@@ -105,13 +141,17 @@ impl StdioChild {
     ///
     /// The kill's or the wait's error.
     pub async fn graceful_shutdown(&mut self) -> std::io::Result<()> {
-        let Some(mut child) = self.child.0.take() else {
+        let Some(mut child) = self.child.child.take() else {
             return Ok(());
         };
         self.transport.close().await?;
         tokio::select! {
             () = tokio::time::sleep(MAX_WAIT_ON_DROP) => {
-                if let Err(error) = child.kill().await {
+                let killed = match self.child.start_kill(&mut child) {
+                    Ok(()) => child.wait().await.map(drop),
+                    Err(error) => Err(error),
+                };
+                if let Err(error) = killed {
                     tracing::warn!("Error killing child: {error}");
                     return Err(error);
                 }
@@ -146,5 +186,36 @@ impl Transport<RoleClient> for StdioChild {
 
     fn close(&mut self) -> impl Future<Output = Result<(), Self::Error>> + Send {
         self.graceful_shutdown()
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    #![allow(clippy::unwrap_used)]
+
+    use super::*;
+
+    /// The shell stays, and the `sleep` below it holds the output pipe. If only the shell is ended,
+    /// the runtime waits for the `sleep`.
+    #[test]
+    fn dropping_a_server_ends_what_it_started_and_the_runtime_can_shut_down() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        runtime.block_on(async {
+            let mut command = tokio::process::Command::new("sh");
+            command.args(["-c", "sleep 90; true"]);
+            let (mut server, _stderr) = StdioChild::spawn(command, true).unwrap();
+            let read = tokio::time::timeout(Duration::from_secs(3), server.receive()).await;
+            assert!(read.is_err(), "the server says nothing and stays");
+        });
+        let started = std::time::Instant::now();
+        drop(runtime);
+        let took = started.elapsed();
+        assert!(
+            took < Duration::from_secs(30),
+            "the runtime waited {took:?} for a process that the server had started"
+        );
     }
 }

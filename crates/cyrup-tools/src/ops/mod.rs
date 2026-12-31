@@ -18,6 +18,8 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::time::Duration;
 
+#[cfg(windows)]
+pub use local::Job;
 #[cfg(not(unix))]
 pub use local::kill_child_tree;
 pub use local::{

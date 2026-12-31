@@ -16,17 +16,18 @@ use windows_sys::Win32::System::JobObjects::{
 
 /// A job without limits. Closing it ends nothing, so a command that the shell left in the
 /// background outlives a call that finished normally, as in pi.
-pub(super) struct Job(OwnedHandle);
+#[derive(Debug)]
+pub struct Job(OwnedHandle);
 
 impl Job {
     /// Put `child` in a new job. `None` when Windows refuses or the child has already been reaped;
     /// the caller then relies on `taskkill` alone.
     ///
     /// A process that the child starts before this call is not in the job. Stable Rust cannot start
-    /// a process inside a job, which is why [`super::signal::send_sigkill_tree`] runs `taskkill`
-    /// too.
+    /// a process inside a job, so a caller that ends the job runs `taskkill` too.
     #[allow(unsafe_code)]
-    pub(super) fn holding(child: &tokio::process::Child) -> Option<Self> {
+    #[must_use]
+    pub fn holding(child: &tokio::process::Child) -> Option<Self> {
         let process = child.raw_handle()?;
         // SAFETY: both pointers may be null (default security, no name). The result is checked
         // before it is used.
@@ -43,7 +44,7 @@ impl Job {
 
     /// End every process in the job. Harmless when none is left.
     #[allow(unsafe_code)]
-    pub(super) fn terminate(&self) {
+    pub fn terminate(&self) {
         // SAFETY: the handle is open for as long as `self` lives.
         unsafe {
             TerminateJobObject(self.0.as_raw_handle(), 1);

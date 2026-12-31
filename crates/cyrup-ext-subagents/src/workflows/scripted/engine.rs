@@ -2656,6 +2656,16 @@ fn compile_check(script: &str) -> Option<super::types::WorkflowScriptValidationE
     // were closed, because even a bare `execute_script` mutates process-global V8 state that a
     // concurrent `Isolate::New`/`Dispose` on another thread is also touching.
     let _isolate_whole_life = v8_isolate_init_lock();
+    // V8 may post a task for later at any time, and `deno_core` ends the whole process when the
+    // isolate was created outside of a tokio runtime. A caller without one gets one here.
+    let own_runtime = match tokio::runtime::Handle::try_current() {
+        Ok(_) => None,
+        Err(_) => tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .ok(),
+    };
+    let _in_runtime = own_runtime.as_ref().map(tokio::runtime::Runtime::enter);
     let mut runtime = deno_core::JsRuntime::new(deno_core::RuntimeOptions::default());
     // Compiling `(async function () { <body> })` parses the body without executing a statement of
     // it, which is exactly the check upstream gets from acorn.
