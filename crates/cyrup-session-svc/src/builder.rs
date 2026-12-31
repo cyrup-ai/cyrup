@@ -161,6 +161,9 @@ pub struct SessionConfig {
     /// to `["mcp"]`: "Disable built-in MCP support: no servers connect and no MCP tools"). Unlike
     /// `--no-extensions` this removes the named built-in whatever tier it is in.
     pub disabled_builtin_extensions: Vec<String>,
+    /// [CYRUP-DELTA] Ids of native extensions that `no_extensions` does not drop. pi names the package
+    /// with `-e <path>` for this; `-e builtin:permission-system` is how a compiled-in one is named.
+    pub kept_extensions: Vec<String>,
     /// Explicit `--extension <path>` resources to load as pre-trust *configured* extensions (Pi
     /// `resourceLoaderOptions.additionalExtensionPaths`, main.ts:660). Each may be a single extension
     /// dir or a directory of extensions. Threaded into [`extension_discovery_roots`] regardless of
@@ -264,6 +267,7 @@ impl SessionConfig {
             no_themes: false,
             no_extensions: false,
             disabled_builtin_extensions: Vec::new(),
+            kept_extensions: Vec::new(),
             extra_extension_paths: Vec::new(),
             extra_skill_paths: Vec::new(),
             extra_prompt_paths: Vec::new(),
@@ -1618,6 +1622,7 @@ impl SessionBuilder {
         for ext in natives_to_load(
             native_extensions,
             cfg.no_extensions,
+            &cfg.kept_extensions,
             is_subagent_child,
             keeps_codemode,
         ) {
@@ -3615,6 +3620,7 @@ async fn pre_trust_extension_verdict(
     let is_subagent_child = std::env::var_os(SUBAGENT_CHILD_ENV).is_some();
     let voters = natives.iter().filter(|e| {
         !cfg.no_extensions
+            || kept_by_name(e, &cfg.kept_extensions)
             || native_survives_no_extensions(e, is_subagent_child, child_keeps_codemode(cfg))
     });
     for ext in voters.filter(|e| e.decides_project_trust()) {
@@ -3816,12 +3822,18 @@ fn without_disabled_builtins(
         .collect()
 }
 
+/// Whether [`SessionConfig::kept_extensions`] names `ext`.
+fn kept_by_name(ext: &Arc<dyn NativeExtension>, kept: &[String]) -> bool {
+    kept.iter().any(|id| id == ext.id().as_str())
+}
+
 /// The native built-ins this session actually loads (SEAM-071). Pure, so the flag's meaning is
 /// testable without standing up a session: before this existed the build loop iterated
 /// `self.native_extensions` unconditionally and `--no-extensions` reached only the disk roots.
 fn natives_to_load(
     natives: Vec<Arc<dyn NativeExtension>>,
     no_extensions: bool,
+    kept: &[String],
     is_subagent_child: bool,
     keeps_codemode: bool,
 ) -> Vec<Arc<dyn NativeExtension>> {
@@ -3831,7 +3843,8 @@ fn natives_to_load(
     natives
         .into_iter()
         .filter(|e| {
-            let keep = native_survives_no_extensions(e, is_subagent_child, keeps_codemode);
+            let keep = kept_by_name(e, kept)
+                || native_survives_no_extensions(e, is_subagent_child, keeps_codemode);
             if !keep {
                 tracing::debug!(extension = %e.id(), "native built-in skipped: --no-extensions");
             }
@@ -4494,11 +4507,11 @@ mod tests {
     #[test]
     fn every_native_loads_without_no_extensions() {
         assert_eq!(
-            ids(&super::natives_to_load(stubs(), false, false, false)).len(),
+            ids(&super::natives_to_load(stubs(), false, &[], false, false)).len(),
             5
         );
         assert_eq!(
-            ids(&super::natives_to_load(stubs(), false, true, false)).len(),
+            ids(&super::natives_to_load(stubs(), false, &[], true, false)).len(),
             5
         );
     }
@@ -4530,7 +4543,7 @@ mod tests {
     /// installed packages living in exactly that tier upstream.
     #[test]
     fn no_extensions_drops_every_ambient_native_in_a_root_session() {
-        let kept = ids(&super::natives_to_load(stubs(), true, false, false));
+        let kept = ids(&super::natives_to_load(stubs(), true, &[], false, false));
         assert_eq!(
             kept,
             vec!["an-embedders-own-extension".to_string()],
@@ -4548,7 +4561,7 @@ mod tests {
     fn an_extension_the_embedder_passed_by_hand_survives_no_extensions() {
         for child in [false, true] {
             assert!(
-                ids(&super::natives_to_load(stubs(), true, child, false))
+                ids(&super::natives_to_load(stubs(), true, &[], child, false))
                     .contains(&"an-embedders-own-extension".to_string()),
                 "inline tier survives (is_subagent_child={child})"
             );
@@ -4592,7 +4605,7 @@ mod tests {
     /// the permission system here would be a permission gate failing OPEN.
     #[test]
     fn a_subagent_child_keeps_exactly_the_natives_pi_re_injects() {
-        let kept = ids(&super::natives_to_load(stubs(), true, true, false));
+        let kept = ids(&super::natives_to_load(stubs(), true, &[], true, false));
         assert_eq!(
             kept,
             vec![
@@ -4650,6 +4663,7 @@ mod tests {
         let kept = ids(&super::natives_to_load(
             stubs_with_codemode(),
             true,
+            &[],
             true,
             true,
         ));
@@ -4657,6 +4671,7 @@ mod tests {
         let dropped = ids(&super::natives_to_load(
             stubs_with_codemode(),
             true,
+            &[],
             true,
             false,
         ));
@@ -4667,6 +4682,7 @@ mod tests {
         let root = ids(&super::natives_to_load(
             stubs_with_codemode(),
             true,
+            &[],
             false,
             true,
         ));

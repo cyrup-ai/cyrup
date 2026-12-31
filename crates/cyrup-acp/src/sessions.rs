@@ -112,7 +112,7 @@ use crate::connection::ClientView;
 use crate::error::{AcpError, AcpFailure};
 use crate::ids::{AbsCwd, AcpSessionId, SessionFile};
 use crate::ledger::{Announce, FileSnapshot, ToolCallLedger, ToolClass, ToolStatus, UpdatePatch};
-use crate::permission::{DialogCaps, DialogClient, PermissionBridge};
+use crate::permission::{CallFiles, DialogCaps, DialogClient, PermissionBridge};
 use crate::setup::SessionSetup;
 use crate::status::{ClientFeatures, CompactionPhase, Status};
 use crate::translate::bash_exit_code;
@@ -1720,7 +1720,17 @@ impl SessionManager {
         let wire = self.wire();
 
         // --- the dialog bridge (`ACP-144`…`ACP-150`) ------------------------------------------
-        let bridge = PermissionBridge::new();
+        let runtime = Arc::downgrade(&live.runtime);
+        let bridge = PermissionBridge::new().with_files(CallFiles {
+            cwd: live.cwd.clone(),
+            read: Arc::new(move |path, named| {
+                let runtime = runtime.clone();
+                Box::pin(async move {
+                    let agent = RuntimeAgent::new(runtime.upgrade()?);
+                    Some(agent.snapshot(path, named).await)
+                })
+            }),
+        });
         let sinks = SessionSinks {
             ui: bridge.sink(),
             effect: bridge.effect_sink(),

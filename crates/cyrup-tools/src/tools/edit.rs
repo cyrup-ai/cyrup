@@ -297,31 +297,13 @@ impl Tool for EditTool {
 
         let bytes = self.fs.read(&abs).await?;
         let raw = String::from_utf8_lossy(&bytes).into_owned();
-        let (had_bom, body) = edit_diff::strip_bom(&raw);
-        let ending = edit_diff::detect_line_ending(body);
-        let norm = edit_diff::normalize_to_lf(body);
-
-        // Exact-then-fuzzy multi-edit core (R-03-017, edit-diff.ts:304-366).
-        let pairs: Vec<(String, String)> = input
-            .edits
-            .iter()
-            .map(|e| (e.old_text.clone(), e.new_text.clone()))
-            .collect();
-        let outcome = edit_diff::apply_edits_to_normalized_content(&norm, &pairs, &input.path)
-            .map_err(|e| error::invalid(e.0))?;
+        let (outcome, final_text) = edited(&raw, &input).map_err(|e| error::invalid(e.0))?;
         let new_body = outcome.new_content;
 
         if cancel.is_cancelled() {
             return Err(error::aborted());
         }
 
-        // Restore line endings + BOM (R-03-018).
-        let restored = edit_diff::restore_line_endings(&new_body, ending);
-        let final_text = if had_bom {
-            format!("\u{feff}{restored}")
-        } else {
-            restored
-        };
         self.fs.write_in_place(&abs, final_text.as_bytes()).await?;
         // Pi's `throwIfAborted()` immediately AFTER `ops.writeFile` (edit.ts:352, the sibling of
         // write.ts:224), before the diff is generated and the success value is built. The write is
@@ -364,6 +346,38 @@ impl Tool for EditTool {
             ..Default::default()
         })
     }
+}
+
+/// What `input` does to the file text `raw`, and the text to write: the exact-then-fuzzy multi-edit
+/// core (R-03-017, edit-diff.ts:304-366), with line endings and BOM restored (R-03-018).
+fn edited(
+    raw: &str,
+    input: &EditInput,
+) -> Result<(edit_diff::AppliedEdits, String), edit_diff::EditError> {
+    let (had_bom, body) = edit_diff::strip_bom(raw);
+    let ending = edit_diff::detect_line_ending(body);
+    let norm = edit_diff::normalize_to_lf(body);
+    let pairs: Vec<(String, String)> = input
+        .edits
+        .iter()
+        .map(|e| (e.old_text.clone(), e.new_text.clone()))
+        .collect();
+    let outcome = edit_diff::apply_edits_to_normalized_content(&norm, &pairs, &input.path)?;
+    let restored = edit_diff::restore_line_endings(&outcome.new_content, ending);
+    let text = if had_bom {
+        format!("\u{feff}{restored}")
+    } else {
+        restored
+    };
+    Ok((outcome, text))
+}
+
+/// The text that an `edit` call with `args` would leave in a file that holds `raw` now, for a front
+/// end that shows the change before the user allows it. `None` when the call would change nothing.
+#[must_use]
+pub fn preview_edit(raw: &str, args: serde_json::Value) -> Option<String> {
+    let input: EditInput = serde_json::from_value(normalize_args(args)).ok()?;
+    Some(edited(raw, &input).ok()?.1)
 }
 
 /// The tool-result text for a batch that applied some edits and not others: every failure, then

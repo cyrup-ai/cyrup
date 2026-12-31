@@ -128,6 +128,9 @@ extension you are working on:
 cyrup --no-extensions -e ./target/wasm32-wasip2/debug/my_ext.wasm
 ```
 
+`-e builtin:permission-system` and `-e builtin:subagents` keep these two of the native extensions, if
+they are turned on. If the one you name is not, cyrup says so and stops.
+
 One further carve-out applies only inside a [subagent](subagents.md) child process: a child run with
 `--no-extensions` keeps the permission system, the subagents runtime and its prompt runtime, because
 its parent re-injects those deliberately. Turning the permission gate off in a parent therefore does

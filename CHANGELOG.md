@@ -14,6 +14,9 @@ the newest is first. `/changelog` renders this file inside the agent, and a new 
   `CYRUP_ACP_COMMANDS` names the `/` commands that an editor gets.
 - An editor's chat looks for new model lists at start, as the terminal does.
   `CYRUP_NO_PACKAGE_INSTALL=1` turns off the download of missing packages alone.
+- A question for permission says what kind of tool it is about, and shows the change that an `edit` or
+  `write` would make.
+- `-e builtin:permission-system` and `-e builtin:subagents` keep these two under `--no-extensions`.
 
 ### Fixed
 

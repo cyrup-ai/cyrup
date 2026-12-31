@@ -273,6 +273,10 @@ fn attach_native_extensions(
     };
     if let Some(ext) = subagent_ext {
         builder = builder.with_native_extension(ext);
+    } else if subagent_gate.is_none()
+        && builtins.keeps(cyrup_ext_subagents::extension::EXTENSION_ID)
+    {
+        builder = not_turned_on(builder, "subagents", "CYRUP_SUBAGENTS=1");
     }
     // CFG-080: the prompt runtime REFUSES to build when the tool budget the parent shipped in
     // `CYRUP_SUBAGENT_TOOL_BUDGET` does not decode — pi's `decodeToolBudgetEnv` throws out of
@@ -318,6 +322,8 @@ fn attach_native_extensions(
         cyrup_permission_system::permission_extension_for_env(agent_dir.to_path_buf(), session_cwd)
     {
         builder = builder.with_native_extension(ext);
+    } else if builtins.keeps(cyrup_permission_system::EXTENSION_ID) {
+        builder = not_turned_on(builder, "permission-system", "CYRUP_PERMISSION_SYSTEM=1");
     }
     if let Some(ext) = cyrup_flux::flux_extension_for_env(agent_dir) {
         builder = builder.with_native_extension(ext);
@@ -370,6 +376,21 @@ fn quarantine(
         reason,
         tier,
     )) as Arc<dyn cyrup_ext::NativeExtension>)
+}
+
+/// Refuse the launch because `-e builtin:<name>` asks for one of the [`OPT_IN_EXTENSIONS`] that is not
+/// on. Going on without it would leave out the permission questions that the caller counts on.
+fn not_turned_on(builder: SessionFactory, name: &str, variable: &str) -> SessionFactory {
+    let path = format!("{BUILTIN_PATH_PREFIX}{name}");
+    quarantine(
+        builder,
+        &path,
+        cyrup_ext::QuarantinedTier::Inline,
+        &format!(
+            "{path} is not turned on. Set {variable}, and check that its config.json does not turn \
+             it off"
+        ),
+    )
 }
 
 /// What this process attaches for the SubAgents built-in — the three outcomes upstream's
@@ -509,6 +530,15 @@ pub const BUILTIN_EXTENSIONS: [&str; 4] = [
     cyrup_mcp::EXTENSION_ID,
 ];
 
+/// [CYRUP-DELTA] The compiled-in extensions that are off until a variable or a file turns them on,
+/// as `(name, extension id)`. In pi each is an installed package, so `-e <its path>` keeps one under
+/// `--no-extensions`. cyrup's have no path; `-e builtin:<name>` keeps one instead. It does not turn
+/// one on: a subagent runs in a process of its own, which goes by the same variable or file.
+const OPT_IN_EXTENSIONS: [(&str, &str); 2] = [
+    ("permission-system", cyrup_permission_system::EXTENSION_ID),
+    ("subagents", cyrup_ext_subagents::extension::EXTENSION_ID),
+];
+
 /// Which built-in extensions this launch attaches (EXT-094).
 ///
 /// pi resolves each built-in as an extension resource (`DefaultPackageManager.resolve` and
@@ -531,6 +561,8 @@ struct BuiltinSelection {
     unknown: Vec<String>,
     /// Built-ins the user `extensions` setting disables.
     disabled: Vec<&'static str>,
+    /// The ids of the [`OPT_IN_EXTENSIONS`] that `-e builtin:<name>` named.
+    kept: Vec<String>,
 }
 
 impl BuiltinSelection {
@@ -549,16 +581,20 @@ impl BuiltinSelection {
             else {
                 return true;
             };
-            let bucket = if BUILTIN_EXTENSIONS.contains(&name) {
-                &mut selection.explicit
+            let opt_in = OPT_IN_EXTENSIONS.iter().find(|(n, _)| *n == name);
+            let (bucket, name) = if let Some((_, id)) = opt_in {
+                (&mut selection.kept, *id)
+            } else if BUILTIN_EXTENSIONS.contains(&name) {
+                (&mut selection.explicit, name)
             } else {
-                &mut selection.unknown
+                (&mut selection.unknown, name)
             };
             if !bucket.iter().any(|n| n == name) {
                 bucket.push(name.to_string());
             }
             false
         });
+        config.kept_extensions.clone_from(&selection.kept);
         let user = SettingsManager::load(Arc::clone(settings_store), false)
             .global()
             .extension_paths();
@@ -580,6 +616,11 @@ impl BuiltinSelection {
     /// Whether the built-in `name` is attached: named by `-e`, or not disabled by the setting.
     fn attaches(&self, name: &str) -> bool {
         self.is_explicit(name) || !self.disabled.contains(&name)
+    }
+
+    /// Whether `-e builtin:<name>` named the one of the [`OPT_IN_EXTENSIONS`] with this id.
+    fn keeps(&self, id: &str) -> bool {
+        self.kept.iter().any(|kept| kept == id)
     }
 
     /// Whether `-e builtin:<name>` named it, which keeps it under `--no-extensions`.
@@ -2684,6 +2725,16 @@ mod tests {
         no_extensions: bool,
         extensions: &[&str],
     ) -> BuiltinLaunch {
+        launch_with_agent_files(&[], settings, no_extensions, extensions).await
+    }
+
+    /// [`launch_with_builtins`], with `files` under the agent directory first.
+    async fn launch_with_agent_files(
+        files: &[(&str, &str)],
+        settings: Option<&str>,
+        no_extensions: bool,
+        extensions: &[&str],
+    ) -> BuiltinLaunch {
         let tmp = tempfile::tempdir().unwrap();
         let cwd = tmp.path().join("project");
         let agent_dir = tmp.path().join("agent");
@@ -2691,6 +2742,11 @@ mod tests {
         std::fs::create_dir_all(&agent_dir).unwrap();
         if let Some(json) = settings {
             std::fs::write(agent_dir.join("settings.json"), json).unwrap();
+        }
+        for (path, text) in files {
+            let path = agent_dir.join(path);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
         }
         let (factory, target) = factory_with(
             Arc::new(FauxProvider::new()),
@@ -2796,6 +2852,41 @@ mod tests {
                 run.diagnostics,
                 run.issues
             );
+        }
+    }
+
+    /// The permission system and subagents, which a file or a variable turns on: `-ne` drops both, and
+    /// `-e builtin:<name>` keeps the one it names. One that is not on is an error, so that nobody goes
+    /// on without the questions they count on.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn an_explicit_opt_in_extension_survives_no_extensions_only_when_it_is_on() {
+        let on = [
+            ("cyrup-permissions.jsonc", "{}"),
+            ("subagents/config.json", "{}"),
+        ];
+        let bare = launch_with_agent_files(&on, None, true, &[]).await.loaded;
+        for (name, id) in super::OPT_IN_EXTENSIONS {
+            assert!(!bare.iter().any(|i| i == id), "-ne drops {id}: {bare:?}");
+            let path = format!("builtin:{name}");
+
+            let run = launch_with_agent_files(&on, None, true, &[&path]).await;
+            assert!(
+                run.loaded.iter().any(|i| i == id),
+                "-ne -e {path} keeps {id}: {:?}",
+                run.loaded
+            );
+            assert_eq!(without(&run.loaded, id), bare, "{path}");
+            assert!(run.diagnostics.is_empty(), "{path}: {:?}", run.diagnostics);
+
+            for no_extensions in [false, true] {
+                let run = launch_with_builtins(None, no_extensions, &[&path]).await;
+                assert!(
+                    run.diagnostics.iter().any(|d| d.severity == "error"
+                        && d.message.contains(&format!("{path} is not turned on"))),
+                    "{path}, -ne={no_extensions}: {:?}",
+                    run.diagnostics
+                );
+            }
         }
     }
 

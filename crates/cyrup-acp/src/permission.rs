@@ -62,6 +62,7 @@
 //! an edge from `cyrup-acp` to `cyrup-modes` that neither crate has today; see the report's
 //! `interface_changes_needed`.
 
+use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -82,7 +83,10 @@ use cyrup_session_svc::{
 use serde_json::Value;
 
 use crate::connection::ClientView;
+use crate::ids::AbsCwd;
+use crate::ledger::{FileSnapshot, ToolClass, diff_content};
 use crate::status::{Severity, Status};
+use crate::translate::tool_path;
 use crate::turn::TurnSink;
 
 // ---------------------------------------------------------------------------------------------
@@ -609,8 +613,8 @@ impl DialogRequest {
 /// **What differs.** When the dialog names the call it gates ([`DialogRequest::tool_call`]), the
 /// client gets that call: its own id and input, and its name as the name, the title and in
 /// `_meta.cyrup.toolName`, which clients read before the protocol had a name for it. The question
-/// goes into `content`. A client can then show the command or
-/// the diff, and tell which of its rows the question belongs to. pi-acp cannot do this, because over
+/// goes into `content`, and the change that an `edit` or `write` would make follows it as a diff
+/// ([`PermissionBridge::with_files`]). A client can then show the command or the change, and tell which of its rows the question belongs to. pi-acp cannot do this, because over
 /// RPC a dialog does not say what it is about.
 ///
 /// **What it costs.** The question is no longer the title of such a request. It is not put there
@@ -626,6 +630,7 @@ pub fn ui_tool_call(seq: u64, request: &DialogRequest) -> ToolCallUpdate {
         return ToolCallUpdate::new(
             call.id.clone(),
             ToolCallUpdateFields::new()
+                .kind(ToolClass::of(&call.name).acp_kind())
                 .status(ToolCallStatus::Pending)
                 .name(call.name.clone())
                 .title(call.name.clone())
@@ -737,6 +742,42 @@ pub fn notify_status(effect: &UiEffect) -> Option<Status> {
 // The bridge
 // ---------------------------------------------------------------------------------------------
 
+/// Reads a file as it is now through the session's own file access: `(absolute, as the tool named it)`.
+/// `None` when the session is gone.
+///
+/// The bridge must not hold the session: it runs until the session's senders are dropped.
+pub type ReadFile =
+    Arc<dyn Fn(PathBuf, PathBuf) -> BoxFuture<'static, Option<FileSnapshot>> + Send + Sync>;
+
+/// How to show what a gated call would do to a file.
+#[derive(Clone)]
+pub struct CallFiles {
+    pub cwd: AbsCwd,
+    pub read: ReadFile,
+}
+
+impl CallFiles {
+    /// The change that `call` would make, or `None` when it changes no file, would fail, or the file
+    /// is not text. Made like the diff of a finished call, so both look the same.
+    async fn diff(&self, call: &DialogToolCall) -> Option<ToolCallContent> {
+        if ToolClass::of(&call.name) != ToolClass::Mutation {
+            return None;
+        }
+        let named = tool_path(&call.input)?;
+        let path = self.cwd.resolve(&named);
+        let now = (self.read)(path.clone(), named).await?;
+        if !now.is_diffable() {
+            return None;
+        }
+        let before = now.before.as_deref();
+        let after = match call.input.get("content").and_then(Value::as_str) {
+            Some(content) => content.to_string(),
+            None => cyrup_tools::tools::preview_edit(before?, call.input.clone())?,
+        };
+        (before != Some(after.as_str())).then(|| diff_content(&path, before, &after))
+    }
+}
+
 /// The `UiSink` half installed on the session, plus the receivers the dialog task drains.
 ///
 /// `cyrup_session_svc::UiSink` is `UnboundedSender<UiRequest>` and `UiEffectSink` is
@@ -756,6 +797,7 @@ pub struct PermissionBridge {
     effect_rx: tokio::sync::mpsc::UnboundedReceiver<UiEffect>,
     elicit_sink: ElicitSink,
     elicit_rx: tokio::sync::mpsc::UnboundedReceiver<ElicitEvent>,
+    files: Option<CallFiles>,
 }
 
 impl PermissionBridge {
@@ -774,7 +816,15 @@ impl PermissionBridge {
             effect_rx,
             elicit_sink,
             elicit_rx,
+            files: None,
         }
+    }
+
+    /// Show the change that a gated `edit` or `write` would make.
+    #[must_use]
+    pub fn with_files(mut self, files: CallFiles) -> Self {
+        self.files = Some(files);
+        self
     }
 
     /// The dialog sender to install on the session's host services.
@@ -833,6 +883,7 @@ impl PermissionBridge {
                     let client = Arc::clone(&client);
                     let session_id = session_id.clone();
                     let seq = seq.fetch_add(1, Ordering::Relaxed);
+                    let files = self.files.clone();
                     // `ACP-155`, upstream's `void this.handleExtensionUiRequest(ev)`: one task per
                     // dialog, so a human sitting on one prompt blocks neither this drain nor
                     // another guest's dialog. Detached rather than joined — each task is bounded by
@@ -840,7 +891,7 @@ impl PermissionBridge {
                     // nothing to leak, and aborting one at shutdown would drop its reply sender
                     // unanswered, which is the exact hang `ACP-144` is about.
                     tokio::spawn(async move {
-                        serve_dialog(&*client, &session_id, caps, seq, request).await;
+                        serve_dialog(&*client, &session_id, caps, seq, request, files.as_ref()).await;
                     });
                 }
                 Some(effect) = self.effect_rx.recv() => {
@@ -901,6 +952,7 @@ async fn serve_dialog<C: DialogClient + ?Sized>(
     caps: DialogCaps,
     seq: u64,
     request: UiRequest,
+    files: Option<&CallFiles>,
 ) {
     let (request, mut reply) = DialogRequest::split(request);
     let kind = request.kind;
@@ -916,11 +968,11 @@ async fn serve_dialog<C: DialogClient + ?Sized>(
                     // no options is un-answerable, so asking would strand the client too.
                     return deny_default(kind);
                 }
-                ask_permission(client, session_id, seq, &request, &table).await
+                ask_permission(client, session_id, seq, &request, &table, files).await
             }
             UiKind::Confirm => {
                 let table = DialogOptionTable::confirm();
-                ask_permission(client, session_id, seq, &request, &table).await
+                ask_permission(client, session_id, seq, &request, &table, files).await
             }
             UiKind::Input | UiKind::Editor => {
                 ask_elicitation(client, session_id, caps, &request).await
@@ -972,12 +1024,16 @@ async fn ask_permission<C: DialogClient + ?Sized>(
     seq: u64,
     request: &DialogRequest,
     table: &DialogOptionTable,
+    files: Option<&CallFiles>,
 ) -> UiReply {
-    let payload = RequestPermissionRequest::new(
-        session_id.clone(),
-        ui_tool_call(seq, request),
-        table.advertised().to_vec(),
-    );
+    let mut call = ui_tool_call(seq, request);
+    if let (Some(files), Some(gated)) = (files, &request.tool_call)
+        && let Some(diff) = files.diff(gated).await
+    {
+        call.fields.content.get_or_insert_default().push(diff);
+    }
+    let payload =
+        RequestPermissionRequest::new(session_id.clone(), call, table.advertised().to_vec());
     match client.request_permission(payload).await {
         Ok(response) => reply_for(request.kind, table, &response.outcome),
         Err(err) => {
@@ -1590,6 +1646,7 @@ mod tests {
             DialogCaps::default(),
             0,
             req,
+            None,
         )
         .await;
         assert_eq!(rx.await.unwrap(), UiReply::Text(None));
@@ -1617,6 +1674,7 @@ mod tests {
             DialogCaps::default(),
             7,
             req,
+            None,
         )
         .await;
         assert_eq!(
@@ -1647,6 +1705,7 @@ mod tests {
             DialogCaps::default(),
             0,
             req,
+            None,
         )
         .await;
         assert_eq!(rx.await.unwrap(), UiReply::Confirm(false));
@@ -1666,6 +1725,7 @@ mod tests {
             },
             0,
             req,
+            None,
         )
         .await;
         assert_eq!(rx.await.unwrap(), UiReply::Text(None));
@@ -1784,6 +1844,7 @@ mod tests {
                 DialogCaps::default(),
                 0,
                 req,
+                None,
             ),
         )
         .await
@@ -1807,6 +1868,7 @@ mod tests {
                 DialogCaps::default(),
                 0,
                 req,
+                None,
             )
             .await;
             assert_eq!(rx.await.unwrap(), UiReply::Text(None));
@@ -1862,6 +1924,7 @@ mod tests {
             },
             0,
             req,
+            None,
         )
         .await;
         assert_eq!(rx.await.unwrap(), UiReply::Text(Some("Ada".to_string())));
@@ -1905,6 +1968,7 @@ mod tests {
             },
             0,
             req,
+            None,
         )
         .await;
         assert_eq!(
@@ -2153,6 +2217,7 @@ mod tests {
                 DialogCaps::default(),
                 1,
                 req,
+                None,
             )
             .await;
             let _ = rx.await;
@@ -2163,6 +2228,7 @@ mod tests {
         assert_eq!(call["toolCallId"], "call-7");
         assert_eq!(call["rawInput"], input);
         assert_eq!(call["title"], "edit");
+        assert_eq!(call["kind"], "edit");
         assert_eq!(call["_meta"]["cyrup"]["toolName"], "edit");
         assert_eq!(call["content"][0]["content"]["text"], "Allow this edit?");
         let options = |n: usize| serde_json::to_value(&asked[n].options).unwrap();
@@ -2171,6 +2237,92 @@ mod tests {
         let other = serde_json::to_value(&asked[1].tool_call).unwrap();
         assert_eq!(other["toolCallId"], "cyrup-ui-1");
         assert_eq!(other["title"], "Allow this edit?");
+    }
+
+    /// A question about `edit` or `write` shows the change as the finished call would, and one about a
+    /// call that would fail, change nothing or touch a file that is not text shows none.
+    #[tokio::test]
+    async fn a_permission_question_shows_the_change() {
+        let files = CallFiles {
+            cwd: AbsCwd::parse(std::env::temp_dir()).unwrap(),
+            read: Arc::new(|_, named| {
+                Box::pin(async move {
+                    Some(match named.to_str().unwrap() {
+                        "a.txt" => FileSnapshot::read(named, "one\r\ntwo\r\n".to_string()),
+                        "image" => FileSnapshot::unreadable(named),
+                        _ => FileSnapshot::absent(named),
+                    })
+                })
+            }),
+        };
+        let edits = |old: &str| json!([{"oldText": old, "newText": "1"}]);
+        for (name, input, change) in [
+            (
+                "edit",
+                json!({"path": "a.txt", "edits": edits("one")}),
+                Some((json!("one\r\ntwo\r\n"), "1\r\ntwo\r\n")),
+            ),
+            (
+                "write",
+                json!({"path": "a.txt", "content": "x"}),
+                Some((json!("one\r\ntwo\r\n"), "x")),
+            ),
+            (
+                "write",
+                json!({"path": "new.txt", "content": "x"}),
+                Some((Value::Null, "x")),
+            ),
+            (
+                "edit",
+                json!({"path": "a.txt", "edits": edits("three")}),
+                None,
+            ),
+            (
+                "edit",
+                json!({"path": "new.txt", "edits": edits("one")}),
+                None,
+            ),
+            (
+                "write",
+                json!({"path": "a.txt", "content": "one\r\ntwo\r\n"}),
+                None,
+            ),
+            ("write", json!({"path": "image", "content": "x"}), None),
+            ("bash", json!({"command": "ls"}), None),
+        ] {
+            let client = Arc::new(FakeClient::new());
+            let (mut req, _rx) = request(UiKind::Select, "Allow?", json!(permission_options()));
+            req.opts.tool_call = Some(DialogToolCall {
+                id: "call-7".to_string(),
+                name: name.to_string(),
+                input: input.clone(),
+            });
+            serve_dialog(
+                &*client,
+                &SessionId::new("s1"),
+                DialogCaps::default(),
+                1,
+                req,
+                Some(&files),
+            )
+            .await;
+
+            let call = serde_json::to_value(&client.asked()[0].tool_call).unwrap();
+            let content = call["content"].as_array().unwrap();
+            assert_eq!(content[0]["content"]["text"], "Allow?");
+            assert_eq!(
+                content.len(),
+                1 + usize::from(change.is_some()),
+                "{name} {input}"
+            );
+            if let Some((before, after)) = change {
+                assert_eq!(content[1]["type"], "diff");
+                assert_eq!(content[1]["oldText"], before);
+                assert_eq!(content[1]["newText"], after);
+                let path = std::env::temp_dir().join(input["path"].as_str().unwrap());
+                assert_eq!(content[1]["path"], path.to_str().unwrap());
+            }
+        }
     }
 
     /// ACP-149 — the tool call ids a bridge mints are distinct, so two live dialogs cannot collide
@@ -2186,6 +2338,7 @@ mod tests {
                 DialogCaps::default(),
                 seq,
                 req,
+                None,
             )
             .await;
             let _ = rx.await;

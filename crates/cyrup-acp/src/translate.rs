@@ -780,7 +780,7 @@ fn text_content(text: &str) -> ToolCallContent {
 /// Upstream probes `path` then `file_path`. cyrup's own tools declare `path`
 /// (`crates/cyrup-tools/src/tools/{edit,write,read}.rs`); `file_path` is kept because an MCP or
 /// extension tool may use it and the probe costs nothing.
-fn tool_path(args: &Value) -> Option<PathBuf> {
+pub(crate) fn tool_path(args: &Value) -> Option<PathBuf> {
     for key in ["path", "file_path"] {
         if let Some(p) = args.get(key).and_then(Value::as_str) {
             return Some(PathBuf::from(p));
