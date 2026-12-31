@@ -497,7 +497,8 @@ mermaid-text         = { version = "0.57.0" }
 # usually better behaviour (config files and MCP payloads keep the order they were written in), and
 # any site that depended on the sort is a site that was relying on an unstated invariant. This is
 # `ACP-Q1`, decided: accept the flip.
-agent-client-protocol = { version = "5.10", features = ["stdio"] }
+# `session/fork` and its cursors are unstable in the protocol: a new version may change them.
+agent-client-protocol = { version = "5.10", features = ["stdio", "unstable_session_cursors", "unstable_session_fork"] }
 # `default-features = false` drops the `chafa-dyn` feature (a C `libchafa` pkg-config dep used only
 # for higher-quality sixel encoding); sixel still works via the pure-Rust `icy_sixel`, so the
 # workspace stays all-Rust with no system library. `crossterm` matches ratatui's backend.

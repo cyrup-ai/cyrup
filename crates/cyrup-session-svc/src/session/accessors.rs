@@ -376,6 +376,8 @@ impl AgentSession {
             }
             let id = entry.id();
             for message in cyrup_session::context::raw_context_messages(entry) {
+                let is_answer = matches!(&message, AgentMessage::Core(Message::Assistant(a))
+                    if super::forking::is_answer(a));
                 // Resolved BEFORE the message moves into the stream; emitted after it, which is pi's
                 // order at both sites.
                 let notice = match &message {
@@ -394,6 +396,9 @@ impl AgentSession {
                     _ => None,
                 };
                 out.push(ReplayItem::Message(Box::new(message)));
+                if is_answer {
+                    out.push(ReplayItem::Answer(id.clone()));
+                }
                 if let Some(notice) = notice {
                     out.push(notice);
                 }

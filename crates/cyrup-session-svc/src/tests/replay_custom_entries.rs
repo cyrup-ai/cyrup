@@ -140,6 +140,7 @@ async fn a_custom_entry_replays_between_the_messages_that_surround_it() {
         .map(|i| match i {
             ReplayItem::Message(_) => "message",
             ReplayItem::CustomEntry(_) => "custom-entry",
+            ReplayItem::Answer(_) => "answer",
             ReplayItem::CacheMiss(_) => "cache-miss",
             ReplayItem::CompactionCost { .. } => "compaction-cost",
             ReplayItem::UsageEntry(_) => "usage-entry",
@@ -300,6 +301,7 @@ async fn a_cache_warm_usage_entry_replays_between_the_messages_that_surround_it(
         .map(|i| match i {
             ReplayItem::Message(_) => "message",
             ReplayItem::CustomEntry(_) => "custom-entry",
+            ReplayItem::Answer(_) => "answer",
             ReplayItem::CacheMiss(_) => "cache-miss",
             ReplayItem::CompactionCost { .. } => "compaction-cost",
             ReplayItem::UsageEntry(_) => "usage-entry",

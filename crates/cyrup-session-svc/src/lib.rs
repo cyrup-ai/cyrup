@@ -107,9 +107,9 @@ pub use runtime::{
 };
 pub use services::{AgentSessionServices, ExtensionLoadDiagnostic, StartupDiagnostics};
 pub use session::{
-    AgentSession, BindOptions, CompactAt, CompactionCostKind, DeleteMethod, ForkAnchor,
+    AgentSession, BindOptions, CompactAt, CompactionCostKind, CopyPoint, DeleteMethod, ForkAnchor,
     ForkOutcome, ForkPosition, ModelCycleResult, NavigateTreeOptions, NavigateTreeOutcome,
-    ReplayItem, ScopedModel, SessionDagKind, SessionDagNode, Steer, Steered,
+    ReplayItem, ScopedModel, SessionDagKind, SessionDagNode, Steer, Steered, copy_session_file,
     delete_session_file_at, rename_session_file_at,
 };
 pub use state::{

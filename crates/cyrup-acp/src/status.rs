@@ -45,6 +45,8 @@ pub struct ClientFeatures {
     pub terminal_output: bool,
     /// `clientCapabilities.subagents`: the client shows each subagent ([`crate::subagents`]).
     pub subagents: bool,
+    /// `clientCapabilities.session.cursors`: the client offers to branch a chat ([`crate::cursors`]).
+    pub cursors: bool,
 }
 
 /// How serious a [`Status::Note`] is.
@@ -205,6 +207,7 @@ mod tests {
         config_options: false,
         terminal_output: false,
         subagents: false,
+        cursors: false,
     };
 
     fn wire(status: &Status, features: ClientFeatures) -> serde_json::Value {
@@ -243,6 +246,7 @@ mod tests {
             config_options: false,
             terminal_output: false,
             subagents: false,
+            cursors: false,
         };
         let only_notices = ClientFeatures {
             notices: true,
@@ -250,6 +254,7 @@ mod tests {
             config_options: false,
             terminal_output: false,
             subagents: false,
+            cursors: false,
         };
         assert_eq!(
             wire(&Status::note(Severity::Info, "Retrying"), only_compaction),

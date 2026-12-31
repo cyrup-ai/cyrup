@@ -86,10 +86,11 @@ use agent_client_protocol::v1::schema::{
     AgentAuthCapabilities, AgentCapabilities, AuthMethod, AuthMethodTerminal, McpCapabilities,
     Meta, PromptCapabilities, SessionCloseCapabilities, SessionConfigOption,
     SessionConfigOptionCategory, SessionConfigOptionValue, SessionConfigSelectOption,
-    SessionDeleteCapabilities, SessionInfoUpdate, SessionListCapabilities, SessionMode,
-    SessionModeId, SessionModeState, SessionResumeCapabilities, SessionSystemPromptCapabilities,
-    SessionSystemPromptModeCapabilities, SessionSystemPromptOverrideCapabilities, SessionUpdate,
-    SetSessionConfigOptionResponse, SetSessionModeResponse,
+    SessionDeleteCapabilities, SessionForkCapabilities, SessionInfoUpdate, SessionListCapabilities,
+    SessionMode, SessionModeId, SessionModeState, SessionResumeCapabilities,
+    SessionSystemPromptCapabilities, SessionSystemPromptModeCapabilities,
+    SessionSystemPromptOverrideCapabilities, SessionUpdate, SetSessionConfigOptionResponse,
+    SetSessionModeResponse,
 };
 use cyrup_core::ModelThinkingLevel;
 use cyrup_session_svc::AgentSession;
@@ -206,6 +207,7 @@ pub fn agent_capabilities(embedded_context: bool) -> AgentCapabilities {
                 .delete(SessionDeleteCapabilities::new())
                 .resume(SessionResumeCapabilities::new())
                 .close(SessionCloseCapabilities::new())
+                .fork(SessionForkCapabilities::new())
                 // [CYRUP-DELTA] pi-acp takes no instructions from the client.
                 .system_prompt(
                     SessionSystemPromptCapabilities::new().mode(

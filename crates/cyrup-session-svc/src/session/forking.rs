@@ -4,10 +4,10 @@
 //! new session file at an entry, the optional branch summary generated on the way, and the
 //! `/tree` navigation that re-roots the live manager.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use cyrup_agent::AgentMessage;
-use cyrup_core::{CancelToken, EntryId, SessionId, Usage};
+use cyrup_core::{AssistantMessage, CancelToken, Content, EntryId, Message, SessionId, Usage};
 use cyrup_ext::{HostEvent, TreeReduction};
 use cyrup_provider::Model;
 use cyrup_session::compaction::{BranchSummaryOutput, Compactor, NoHooks};
@@ -20,10 +20,123 @@ use crate::event::{SummarizationRetrySource, raw_message_to_agent};
 use super::AgentSession;
 use super::transcript::{custom_message_text, user_message_text};
 use super::types::{
-    ForkAnchor, ForkOutcome, ForkPosition, NavigateTreeOptions, NavigateTreeOutcome,
+    CopyPoint, ForkAnchor, ForkOutcome, ForkPosition, NavigateTreeOptions, NavigateTreeOutcome,
 };
 
+/// Whether a conversation can go on after this message: it says something, and no tool call in it
+/// waits for a result.
+pub(super) fn is_answer(message: &AssistantMessage) -> bool {
+    let says =
+        |content: &Content| matches!(content, Content::Text { text, .. } if !text.is_empty());
+    message.content.iter().any(says)
+        && !message
+            .content
+            .iter()
+            .any(|c| matches!(c, Content::ToolCall(_)))
+}
+
+/// The message of `entry`, when it is an answer.
+fn answer_of(entry: &cyrup_session::Entry) -> Option<&AssistantMessage> {
+    use cyrup_session::agent_message::AgentMessage as Stored;
+    use cyrup_session::{Entry, KnownEntry};
+    match entry {
+        Entry::Known(KnownEntry::Message {
+            message: Stored::Core(Message::Assistant(message)),
+            ..
+        }) if is_answer(message) => Some(message),
+        _ => None,
+    }
+}
+
+/// Copy the stored conversation at `source`, up to `point`, to a new session for `cwd`. The new file is
+/// beside the source, which stays as it is. `None`, and no file, when there is nothing to copy yet.
+///
+/// # Errors
+///
+/// [`SessionServiceError::InvalidForkEntry`] when the conversation, as it is now, has no such answer,
+/// and what reading or writing the files fails with.
+pub fn copy_session_file(
+    source: &Path,
+    point: &CopyPoint,
+    cwd: &Path,
+) -> Result<Option<(SessionId, PathBuf)>, SessionServiceError> {
+    let leaf = match point {
+        CopyPoint::Answer(_) if !source.exists() => return Err(no_such_answer(point)),
+        CopyPoint::Latest if !source.exists() => return Ok(None),
+        _ => {
+            let mut manager = SessionManager::open_with_cwd(source, Some(cwd))?;
+            let leaf = match point {
+                CopyPoint::Latest => manager.leaf_id().cloned(),
+                CopyPoint::Answer(id) => {
+                    let branch = manager.branch_path(None);
+                    let is_there = branch
+                        .iter()
+                        .any(|entry| entry.id() == *id && answer_of(entry).is_some());
+                    is_there.then(|| id.clone())
+                }
+            };
+            leaf.map(|leaf| {
+                let layout = branch_layout(&manager);
+                let file = manager.create_branched_session(&leaf, &layout)?;
+                Ok::<_, SessionServiceError>((manager.session_id().clone(), file))
+            })
+            .transpose()?
+        }
+    };
+    match leaf {
+        // Without a message in it, no file was written.
+        Some((id, Some(file))) if file.exists() => Ok(Some((id, file))),
+        None if *point != CopyPoint::Latest => Err(no_such_answer(point)),
+        _ => Ok(None),
+    }
+}
+
+fn no_such_answer(point: &CopyPoint) -> SessionServiceError {
+    SessionServiceError::InvalidForkEntry(match point {
+        CopyPoint::Answer(id) => id.to_string(),
+        CopyPoint::Latest => String::new(),
+    })
+}
+
 impl AgentSession {
+    /// [`copy_session_file`] for this session, which can go on with its run meanwhile.
+    ///
+    /// # Errors
+    ///
+    /// As [`copy_session_file`].
+    pub async fn copy_to_new_file(
+        &self,
+        point: &CopyPoint,
+        cwd: &Path,
+    ) -> Result<Option<(SessionId, PathBuf)>, SessionServiceError> {
+        // Held to the end, so that no entry is half written in the file.
+        let manager = self.manager.lock().await;
+        let mut point = point.clone();
+        if point == CopyPoint::Latest && self.is_run_active() {
+            let branch = manager.branch_path(None);
+            let answer = branch.iter().rev().find(|e| answer_of(e).is_some());
+            match answer {
+                Some(entry) => point = CopyPoint::Answer(entry.id()),
+                None => return Ok(None),
+            }
+        }
+        match manager.session_file() {
+            Some(file) => copy_session_file(file, &point, cwd),
+            None if point == CopyPoint::Latest => Ok(None),
+            None => Err(no_such_answer(&point)),
+        }
+    }
+
+    /// The entry of `message`, if it is an answer of this conversation.
+    pub async fn answer_entry(&self, message: &AssistantMessage) -> Option<EntryId> {
+        let manager = self.manager.lock().await;
+        let branch = manager.branch_path(None);
+        let mut answers = branch.iter().rev();
+        answers
+            .find(|entry| answer_of(entry).is_some_and(|a| a.content == message.content))
+            .map(|entry| entry.id())
+    }
+
     /// Navigate the session leaf to `entry` (no file mutation; R-04-023).
     pub async fn branch(&self, entry: EntryId) -> Result<(), SessionServiceError> {
         self.manager.lock().await.branch(&entry)?;

@@ -224,6 +224,17 @@ and says so with `_meta.steering.supported` in its answer to `initialize`. `_ses
   ended. cyrup did nothing with the message. Send it with `session/prompt`.
 - The same with the reason `command`: the message is a `/` command.
 
+**Branches of a chat.** `session/fork` makes a new session with the conversation of another one, which
+stays as it is. The new one gets its own servers and instructions, as with `session/new`, and is then
+the open one. But if the other one is at work, that one goes on, and the new one opens with its first
+prompt or with `session/load`. The answer does not repeat the conversation; `session/load` does.
+
+With `session.cursors` in `clientCapabilities`, you also get the places where a chat can be branched: a
+`cursor_update` after each answer that waits for no tool, while cyrup works and again with
+`session/load`. Send its `cursorId`, and the new session knows nothing that came after that answer.
+Without one it has the whole conversation, or, while cyrup works, all up to the latest answer. Both
+are still unstable in the protocol and can change with it.
+
 **Subagents.** With `subagents` in `clientCapabilities`, each subagent that the `subagent` tool runs
 in the foreground is a session below the chat, as the protocol's
 [subagents](https://agentclientprotocol.com/protocol/v1/subagents) describe it:

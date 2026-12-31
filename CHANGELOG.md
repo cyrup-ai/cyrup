@@ -23,6 +23,8 @@ the newest is first. `/changelog` renders this file inside the agent, and a new 
   that the editor turned off. An editor can send its own agents, in the place of all others.
 - An editor can send a message while cyrup works. The model reads it after the tools that it has
   started, and answers it in the same turn.
+- An editor can branch a chat after any of its answers. The new chat knows nothing that came later, and
+  the old one stays as it is.
 - `-e builtin:permission-system` and `-e builtin:subagents` keep these two under `--no-extensions`.
 
 ### Fixed

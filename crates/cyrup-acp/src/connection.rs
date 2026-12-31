@@ -20,8 +20,8 @@
 //! **A request that is sent before `initialize` is answered** never gets this far: the SDK refuses it
 //! with `-32600`, as the protocol asks the client to wait. SDK 2.1.0 let it through.
 //!
-//! The schema declares 16 ungated agent methods (`AGENT_METHOD_NAMES`, `agent-client-protocol-schema`
-//! 1.26.1 `src/v1/agent.rs`; [`schema_agent_methods`]); this port serves twelve, `session/cancel`
+//! The schema declares 17 agent methods, `session/fork` with an unstable feature (`AGENT_METHOD_NAMES`, `agent-client-protocol-schema`
+//! 1.26.1 `src/v1/agent.rs`; [`schema_agent_methods`]); this port serves thirteen, `session/cancel`
 //! among them a notification, and declines [`DECLINED_METHODS`]. pi-acp v0.0.33 serves none of the
 //! four either, and its SDK (`@agentclientprotocol/sdk` 0.26.0, `AgentSideConnection`'s request
 //! switch) answers each — and any method it does not know, pi-acp defining no `extMethod` — with
@@ -50,8 +50,8 @@ use std::sync::{Arc, OnceLock};
 use agent_client_protocol::schema::ProtocolVersion;
 use agent_client_protocol::v1::schema::{
     AuthenticateRequest, AuthenticateResponse, CancelNotification, CloseSessionRequest,
-    DeleteSessionRequest, Implementation, InitializeRequest, InitializeResponse,
-    ListSessionsRequest, LoadSessionRequest, NewSessionRequest, PromptRequest,
+    DeleteSessionRequest, ForkSessionRequest, Implementation, InitializeRequest,
+    InitializeResponse, ListSessionsRequest, LoadSessionRequest, NewSessionRequest, PromptRequest,
     ResumeSessionRequest, SetSessionConfigOptionRequest, SetSessionModeRequest,
 };
 use agent_client_protocol::v1::{ConnectionTo, Responder};
@@ -249,6 +249,7 @@ impl ClientView {
                 config_options: session.is_some_and(|s| s.config_options.is_some()),
                 terminal_output: meta_flag("terminal_output"),
                 subagents: caps.subagents.is_some(),
+                cursors: session.is_some_and(|s| s.cursors.is_some()),
             },
         }
     }
@@ -362,6 +363,7 @@ pub async fn serve(
     let new_session = conn.clone();
     let load_session = conn.clone();
     let resume_session = conn.clone();
+    let fork_session = conn.clone();
     let close_session = conn.clone();
     let list_sessions = conn.clone();
     let delete_session = conn.clone();
@@ -457,6 +459,15 @@ pub async fn serve(
                 let sessions = Arc::clone(resume_session.sessions());
                 sessions.attach(&cx);
                 sessions.handle_resume(req, responder, cx)
+            },
+            agent_client_protocol::on_receive_request!(),
+        )
+        // ---- session/fork -------------------------------------------------------------------
+        .on_receive_request(
+            async move |req: ForkSessionRequest, responder, cx: ConnectionTo<Client>| {
+                let sessions = Arc::clone(fork_session.sessions());
+                sessions.attach(&cx);
+                sessions.handle_fork(req, responder, cx)
             },
             agent_client_protocol::on_receive_request!(),
         )

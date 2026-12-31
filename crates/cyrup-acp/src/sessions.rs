@@ -85,12 +85,12 @@ use std::time::SystemTime;
 
 use agent_client_protocol::v1::schema::{
     CloseSessionRequest, CloseSessionResponse, ContentBlock, ContentChunk, DeleteSessionRequest,
-    DeleteSessionResponse, ListSessionsRequest, ListSessionsResponse, LoadSessionRequest,
-    LoadSessionResponse, Meta, NewSessionRequest, NewSessionResponse, PromptRequest,
-    PromptResponse, ResumeSessionRequest, ResumeSessionResponse, SessionId,
-    SessionInfo as AcpSessionInfo, SessionUpdate, SetSessionConfigOptionRequest,
-    SetSessionConfigOptionResponse, SetSessionModeRequest, SetSessionModeResponse,
-    ToolCallId as AcpToolCallId, UsageUpdate,
+    DeleteSessionResponse, ForkSessionRequest, ForkSessionResponse, ListSessionsRequest,
+    ListSessionsResponse, LoadSessionRequest, LoadSessionResponse, MessageId, Meta,
+    NewSessionRequest, NewSessionResponse, PromptRequest, PromptResponse, ResumeSessionRequest,
+    ResumeSessionResponse, SessionId, SessionInfo as AcpSessionInfo, SessionUpdate,
+    SetSessionConfigOptionRequest, SetSessionConfigOptionResponse, SetSessionModeRequest,
+    SetSessionModeResponse, ToolCallId as AcpToolCallId, UsageUpdate,
 };
 use agent_client_protocol::v1::{ConnectionTo, Responder};
 use agent_client_protocol::{BoxFuture, Client, JsonRpcResponse};
@@ -850,8 +850,17 @@ pub fn replay_updates(
     let mut ledger = ToolCallLedger::new(cwd.clone()).with_terminals(features.terminal_output);
     let mut out = Vec::new();
     for item in items {
-        let ReplayItem::Message(message) = item else {
-            continue;
+        let message = match item {
+            ReplayItem::Message(message) => message,
+            ReplayItem::Answer(entry) if features.cursors => {
+                if let Some(SessionUpdate::AgentMessageChunk(chunk)) = out.last_mut() {
+                    let id = MessageId::new(entry.as_str());
+                    chunk.message_id = Some(id.clone());
+                    out.push(crate::cursors::after(entry, id));
+                }
+                continue;
+            }
+            _ => continue,
         };
         match message.as_ref() {
             AgentMessage::Core(Message::User { content, .. }) => {
@@ -1216,6 +1225,13 @@ impl TurnAgent for AcpTurnAgent {
         steered: Vec<cyrup_session_svc::Steered>,
     ) -> BoxFuture<'a, Vec<UserInput>> {
         self.inner.take_back(steered)
+    }
+
+    fn answer_entry<'a>(
+        &'a self,
+        message: Arc<cyrup_core::AssistantMessage>,
+    ) -> BoxFuture<'a, Option<cyrup_core::EntryId>> {
+        self.inner.answer_entry(message)
     }
 
     fn abort<'a>(&'a self) -> BoxFuture<'a, ()> {
@@ -2480,6 +2496,98 @@ impl SessionManager {
         })
     }
 
+    /// `session/fork`: a new session with the conversation of another one, up to a cursor or all of it.
+    /// The other one stays as it is.
+    ///
+    /// The new session is the open one afterwards, as with `session/new`. But if the other one is at
+    /// work, that one stays open and goes on, and the new one opens with its first prompt.
+    ///
+    /// # Errors
+    ///
+    /// [`AcpFailure::InvalidParams`] for a relative cwd, an unknown session, and a cursor that this
+    /// conversation does not have, and whatever the build failure classifies as.
+    pub async fn fork_session(
+        &self,
+        req: &ForkSessionRequest,
+    ) -> Result<LoadOutcome<ForkSessionResponse>, AcpFailure> {
+        let cwd = AbsCwd::parse(req.cwd.clone())?;
+        let setup = SessionSetup::read(
+            &req.mcp_servers,
+            req.system_prompt.as_ref(),
+            req.meta.as_ref(),
+        )?;
+        let point = crate::cursors::copy_point(req.cursor_id.as_ref());
+        let source = self.get(&req.session_id).await;
+        let copied = match &source {
+            Some(runtime) => {
+                let session = runtime.session().await;
+                session.copy_to_new_file(&point, cwd.as_path()).await
+            }
+            None => {
+                let file = self.locate(&req.session_id)?.file;
+                cyrup_session_svc::copy_session_file(file.path(), &point, cwd.as_path())
+            }
+        };
+        let copied = copied.map_err(|error| match error {
+            SessionServiceError::InvalidForkEntry(cursor) => AcpFailure::InvalidParams {
+                message: format!("Unknown cursorId: {cursor}"),
+            },
+            error => AcpFailure::classify(&error),
+        })?;
+        let is_empty = copied.is_none();
+        let target = copied.map_or(SessionTarget::New, |(_, file)| SessionTarget::Resume(file));
+        let runtime = self
+            .host
+            .build_runtime(&RuntimeRequest {
+                cwd: cwd.clone(),
+                target,
+                setup: setup.clone(),
+                opens_links: self.opens_links(),
+            })
+            .await
+            .map_err(AcpFailure::from)?;
+        let session = runtime.session().await;
+        session.set_compact_at(setup.compact_at);
+        let id = SessionId::new(session.session_id().as_str());
+        let (modes, options) =
+            crate::config_options::session_surface(&session, self.features()).await;
+        let follow_up = reopened_updates(&session, &self.commands).await;
+        drop(session);
+
+        let is_working = match &source {
+            Some(source) => source.session().await.is_run_active(),
+            None => false,
+        };
+        if is_working {
+            runtime.dispose().await;
+            if is_empty {
+                // An empty session has no file to open it from later.
+                return Err(AcpFailure::InvalidParams {
+                    message: "This session has no answer to branch from yet".to_owned(),
+                });
+            }
+            self.remember_setup(&id, setup);
+        } else {
+            self.remember_setup(&id, setup);
+            self.install(LiveSession {
+                id: id.clone(),
+                runtime,
+                cwd: cwd.clone(),
+                title_pending: false,
+            })
+            .await;
+        }
+        self.set_last_cwd(cwd).await;
+        Ok(LoadOutcome {
+            session_id: id.clone(),
+            replay: Vec::new(),
+            response: ForkSessionResponse::new(id)
+                .modes(modes)
+                .config_options(options),
+            follow_up,
+        })
+    }
+
     /// Put the stored session `id` in the live slot, at `cwd`. The half that `session/load` and
     /// `session/resume` share; see [`SessionManager::prepare_load`].
     ///
@@ -2592,6 +2700,26 @@ impl SessionManager {
         let out = cx.clone();
         cx.spawn(async move {
             answer_reopened(this.prepare_resume(&req).await, responder, &out);
+            Ok(())
+        })?;
+        Ok(())
+    }
+
+    /// Drive `session/fork` as [`SessionManager::handle_resume`] does its request.
+    ///
+    /// # Errors
+    ///
+    /// As [`SessionManager::handle_load`].
+    pub fn handle_fork(
+        self: &Arc<Self>,
+        req: ForkSessionRequest,
+        responder: Responder<ForkSessionResponse>,
+        cx: ConnectionTo<Client>,
+    ) -> Result<(), agent_client_protocol::Error> {
+        let this = Arc::clone(self);
+        let out = cx.clone();
+        cx.spawn(async move {
+            answer_reopened(this.fork_session(&req).await, responder, &out);
             Ok(())
         })?;
         Ok(())

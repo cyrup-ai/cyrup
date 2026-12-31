@@ -33,7 +33,11 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use cyrup_acp::{AcpError, AcpHost, AgentSessionRuntime, BoxFuture, RuntimeRequest, SessionsRoot};
-use cyrup_core::AssistantMessage;
+use cyrup_core::{
+    AssistantMessage, CancelToken, Content, ExtensionId, Tool, ToolCallId, ToolError, ToolResult,
+    ToolUpdateSink,
+};
+use cyrup_ext::{EventKind, ExtError, HookOutcome, HostCtx, HostEvent, InitApi, NativeExtension};
 use cyrup_provider::Provider;
 use cyrup_provider::faux::FauxProvider;
 use cyrup_session::layout::encode_cwd;
@@ -41,6 +45,7 @@ use cyrup_session_svc::{AgentSessionEvent, SessionConfig, SessionFactory};
 use futures::channel::mpsc;
 use futures::{SinkExt as _, StreamExt as _};
 use serde_json::{Value, json};
+use tokio::sync::Notify;
 
 /// A host that builds one fresh runtime per request, counts the builds, and records the lifecycle
 /// of every runtime it has built.
@@ -487,4 +492,56 @@ pub fn seed_session(root: &SessionsRoot, cwd: &Path, id: &str, pairs: usize) -> 
     let path = dir.join(format!("2026-01-01T00-00-00-000Z_{id}.jsonl"));
     std::fs::write(&path, lines.join("\n") + "\n").unwrap();
     path
+}
+
+/// Has a tool that works until the test lets it go, and can hold the end of a run as well.
+pub struct Waiting {
+    pub release: Arc<Notify>,
+    /// Told when a run has read its queue for the last time. It then waits for the other one.
+    pub at_end: Option<Arc<Notify>>,
+}
+
+#[async_trait::async_trait]
+impl NativeExtension for Waiting {
+    fn id(&self) -> ExtensionId {
+        ExtensionId::from("waiting")
+    }
+    async fn init(&self, api: &mut InitApi) -> Result<(), ExtError> {
+        api.subscribe(&[EventKind::AgentEnd]);
+        let parameters = json!({"type": "object"});
+        api.register_tool(Arc::new(Wait(Arc::clone(&self.release), parameters)));
+        Ok(())
+    }
+    async fn on_event(&self, _event: &HostEvent, _ctx: &HostCtx) -> HookOutcome {
+        if let Some(at_end) = &self.at_end {
+            at_end.notify_one();
+            self.release.notified().await;
+        }
+        HookOutcome::Noop
+    }
+}
+
+struct Wait(Arc<Notify>, Value);
+
+#[async_trait::async_trait]
+impl Tool for Wait {
+    fn name(&self) -> &str {
+        "wait"
+    }
+    fn parameters(&self) -> &Value {
+        &self.1
+    }
+    async fn execute(
+        &self,
+        _call_id: ToolCallId,
+        _params: Value,
+        _cancel: CancelToken,
+        _on_update: ToolUpdateSink,
+    ) -> Result<ToolResult, ToolError> {
+        self.0.notified().await;
+        Ok(ToolResult {
+            content: vec![Content::text("waited")],
+            ..ToolResult::default()
+        })
+    }
 }
