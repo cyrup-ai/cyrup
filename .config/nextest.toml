@@ -94,3 +94,11 @@ test-group = 'broker'
 # semantics stay — it still terminates, just after real-compile headroom (120s × 5 = 10 min).
 filter      = 'binary(ext) and test(build_tier1)'
 slow-timeout = { period = "120s", terminate-after = 5 }
+
+[[profile.default.overrides]]
+# This one asserts a TIME: the p95 of opening a store has to stay under 200 ms. Beside other tests it
+# measures how busy the machine is. A macOS runner had a p50 of 44 ms and a p95 of 237 ms, so a few
+# opens had to wait for a processor. It gets all threads for the few seconds that it takes. The limit
+# is as it was.
+filter           = 'binary(storage_benchmark)'
+threads-required = "num-test-threads"
