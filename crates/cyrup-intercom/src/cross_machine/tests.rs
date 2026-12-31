@@ -707,6 +707,12 @@ async fn a_timed_out_child_that_ignores_sigterm_is_killed_and_reaped_promptly() 
         )
         .await
         .unwrap();
+    // `sh` on Windows complains when it is ended while it starts a process.
+    #[cfg(windows)]
+    let result = CommandResult {
+        stderr: String::new(),
+        ..result
+    };
     assert_eq!(
         result,
         CommandResult {

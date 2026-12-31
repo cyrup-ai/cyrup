@@ -147,7 +147,7 @@ fn changelog_block_mirrors_the_hotkeys_envelope() {
     // coverage of `Entry::Block`'s stack, so the envelope stays and the body now reads reality.
     assert!(
         rows[top + 4].starts_with(' ') && rows[top + 4].contains("0.1.0"),
-        "body inset by Markdown's paddingX 1, carrying the newest entry:\n{text}"
+        "body inset by Markdown's paddingX 1, the oldest entry first and the newest last:\n{text}"
     );
     // The body is MULTI-LINE now that a real changelog is rendered, so the tail is located rather
     // than assumed at a fixed offset — which is what the one-line stub allowed.
