@@ -4,7 +4,7 @@ All notable changes to cyrup are recorded here. Each released version gets a `##
 the newest is first. `/changelog` renders this file inside the agent, and a new entry raises the
 "What's New" notice on the next start.
 
-## Unreleased
+## 0.3.0 - 2026-12-31
 
 ### Editors
 
