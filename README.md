@@ -51,6 +51,20 @@ and four that each gained more than 40,000 lines:
 - **Providers and MCP.** `cyrup-provider` (+43,207) and `cyrup-mcp` (+13,409).
 - **Subagent delegation** continued to be the largest crate, at +50,470.
 
+## Cyrup in 3D
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/cyrup-3d/preview-dark.webp">
+  <img src="docs/cyrup-3d/preview-light.webp" alt="A tower of wooden crates, one for each Rust crate in cyrup. A drop of syrup follows one prompt from the agent, through the extension host, to the permission system. A panel beside it explains the step.">
+</picture>
+
+An interactive introduction for people who are new to this codebase, or to Rust. Turn the tower to see
+which crate uses which, follow one prompt through the code, and learn the Rust it is written in from
+eight small demos beside real excerpts.
+
+GitHub shows the source of a page and does not run it. Clone the repository and open
+[`docs/cyrup-3d/index.html`](docs/cyrup-3d/index.html) in a browser. It loads three.js and its fonts
+from the network. To bring it up to date with the code, run `python3 docs/cyrup-3d/build.py`.
 
 ## Install
 

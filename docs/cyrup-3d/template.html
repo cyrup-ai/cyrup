@@ -1,0 +1,366 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Cyrup in 3D</title>
+<meta name="claude:search" content="An interactive 3D explainer of the Cyrup coding agent for people new to Rust. Turn a tower of wooden crates to see which part uses which, follow one prompt through the code as a drop of syrup, and play with eight small Rust demos beside real excerpts. Maple gold page with blue, red, teal and white boxes. Also: codebase map, architecture diagram, dependency graph, Rust tutorial.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fredoka:wght@500;600&family=Figtree:wght@400;500;700&family=JetBrains+Mono:wght@400;600&display=swap">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#f7b733,#3a170b);--ink:light-dark(#2b1206,#ffeccb);--panel:light-dark(#ffffff,#260e06);--line:light-dark(#e6d3b0,#5e301b);--soft:light-dark(#6b4a33,#d9b58f);
+--hit:light-dark(#b3201a,#ff9c80);--use:light-dark(#17489a,#8fc0ff);--code:light-dark(#fff5df,#1a0903);--plate:light-dark(#ffffff,#ffd9a0);--drop:light-dark(#6e2200,#ffc13d);
+--front:light-dark(#c62a22,#e2503f);--hub:light-dark(#7a3a14,#c27a3e);--engine:light-dark(#fff3d6,#ffe9bd);--ext:light-dark(#0e7470,#2ba39c);--out:light-dark(#b98a4a,#7d5a3c)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.55 Figtree,system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:Fredoka,Figtree,sans-serif;font-weight:600;line-height:1.1;margin:0;text-wrap:balance}
+h1{font-size:clamp(32px,4vw,46px)}h2{font-size:28px}h3{font-size:18px;margin-top:22px}
+p{margin:10px 0 0;max-width:68ch}
+button{font:500 15px/1.2 Figtree,system-ui,sans-serif;color:inherit;background:none;border:1.5px solid currentColor;border-radius:10px;min-height:44px;padding:8px 14px;cursor:pointer}
+button:hover{background:color-mix(in srgb,currentColor 10%,transparent)}
+button[aria-pressed=true],button[aria-selected=true],button.go{background:var(--ink);color:var(--panel);border-color:var(--ink)}
+:focus-visible{outline:3px solid var(--use);outline-offset:2px}
+button:disabled{opacity:.4;cursor:default}
+a{color:var(--use)}
+code,pre,#tags .code{font-variant-ligatures:none}code,pre{font-family:"JetBrains Mono",ui-monospace,monospace;font-size:14px}code{overflow-wrap:anywhere}
+header{display:flex;flex-wrap:wrap;gap:14px 32px;align-items:end;justify-content:space-between;padding:22px max(3vw,16px) 16px}
+header p{margin-top:6px}
+.tabs{display:flex;flex-wrap:wrap;gap:8px}
+main{display:grid;grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);align-items:start}
+#stage{position:sticky;top:0;height:clamp(440px,calc(100vh - 145px),900px);overflow:hidden}
+#view{position:absolute;inset:0;touch-action:pan-y;cursor:grab}#view:active{cursor:grabbing}
+#view canvas{display:block}
+#tags{position:absolute;inset:0;pointer-events:none;overflow:hidden}
+#tags span{position:absolute;left:0;top:0;white-space:nowrap;font:500 13px/1.25 Figtree,sans-serif;padding:2px 8px;border-radius:7px;background:var(--panel);color:var(--ink);will-change:transform}
+#tags .big{font-size:15px;font-weight:700}#tags .code{font-family:"JetBrains Mono",monospace}#tags .bad{background:var(--hit);color:var(--panel)}
+#cam{position:absolute;right:16px;top:12px;display:flex;gap:6px}#cam button{background:var(--panel);padding:8px;min-width:44px}
+#cam[hidden]{display:none}#play{position:absolute;left:16px;right:16px;bottom:16px;display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:center}
+#play button{background:var(--panel)}#play button.go{background:var(--ink)}
+#play output{flex-basis:100%;text-align:center;font-weight:500;background:var(--panel);border-radius:10px;padding:8px 14px}#play output:empty{display:none}
+#panel{background:var(--panel);padding:26px max(3vw,16px) 36px 32px;min-height:min(100vh,900px)}
+.lead{font-size:18px}.soft{color:var(--soft)}
+.nums{display:flex;flex-wrap:wrap;gap:6px 30px;margin-top:14px}.nums b{display:block;font:600 28px/1.1 Fredoka,sans-serif}
+.chips{display:flex;flex-wrap:wrap;gap:7px;margin-top:9px}.chips button{border:1.5px solid var(--line);font-size:14px;padding:6px 11px;display:inline-flex;gap:7px;align-items:center}
+.chips i{width:13px;height:13px;border-radius:3px;border:1px solid var(--ink);flex:none}
+.chips button[aria-pressed=true]{border-color:var(--ink)}
+h3.use{color:var(--use)}h3.by{color:var(--hit)}
+pre{margin:8px 0 0;background:var(--code);border-radius:10px;padding:14px;overflow-x:auto;line-height:1.5;font-size:13.5px}
+pre .k{color:var(--hit);font-weight:600}pre .t{color:var(--use)}pre .s{color:light-dark(#0b5e5a,#6fd3cb)}pre .g{color:var(--soft)}
+.src{font-size:14px;margin-top:16px}
+dl{margin:12px 0 0;display:grid;gap:10px}dt code{background:var(--code);padding:2px 6px;border-radius:5px;font-weight:600}dd{margin:3px 0 0}
+ol.log{list-style:none;padding:0;margin:10px 0 0;display:grid;gap:7px}.log li{background:var(--code);border-radius:10px;padding:8px 13px}.log b{font-family:"JetBrains Mono",monospace;font-size:13.5px;color:var(--use)}.log li.new{outline:2px solid var(--hit)}
+.pick{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:22px}.pick button{padding:8px 12px;font-size:14px}
+.say{border-top:1.5px solid var(--line);margin-top:22px;padding-top:2px}
+#more{padding:clamp(28px,4vw,56px) max(3vw,16px);background:var(--bg)}
+#more .cols{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:12px 40px;max-width:1240px;margin-top:18px}
+#more .cols>div{display:grid;grid-template-columns:118px 1fr;gap:12px;border-top:1.5px solid color-mix(in srgb,var(--ink) 30%,transparent);padding-top:10px;align-content:start}
+#more .cols code{font-weight:600}
+#more .read>div{grid-template-columns:1fr;gap:3px}
+#more h2+p{margin-bottom:0}#more h2:not(:first-child){margin-top:44px}
+@media(max-width:860px){main{grid-template-columns:minmax(0,1fr)}#stage{position:relative;height:min(72vh,600px)}#panel{padding:24px max(4vw,16px) 32px;min-height:0}header .tabs{width:100%}.tabs button{flex:1 1 auto}}
+</style>
+</head>
+<body>
+<header>
+  <div><h1>Cyrup in 3D</h1><p>A coding agent built from 33 Rust crates. Turn the tower, follow a prompt through it, then learn the Rust it is written in.</p></div>
+  <div class="tabs" role="tablist" aria-label="Views">
+    <button role="tab" id="tab-map" aria-controls="panel">The crates</button>
+    <button role="tab" id="tab-prompt" aria-controls="panel">Follow a prompt</button>
+    <button role="tab" id="tab-rust" aria-controls="panel">Learn the Rust</button>
+  </div>
+</header>
+<main>
+  <section id="stage" aria-label="3D view">
+    <div id="view" tabindex="0" role="img" aria-label="3D scene. Arrow keys turn it, plus and minus zoom."></div>
+    <div id="tags" aria-hidden="true"></div>
+    <div id="cam"><button id="zin" aria-label="Zoom in">+</button><button id="zout" aria-label="Zoom out">&minus;</button><button id="home">Reset</button></div>
+    <div id="play"></div>
+  </section>
+  <section id="panel" role="tabpanel"></section>
+</main>
+<section id="more">
+  <h2>Reading Rust punctuation</h2>
+  <p>Most of what looks strange in this codebase is one of these.</p>
+  <div class="cols" id="signs"></div>
+  <h2>Where to start reading</h2>
+  <p>Short files first. Each one uses ideas from the one before.</p>
+  <div class="cols read" id="read"></div>
+</section>
+<script type="application/json" id="data">/*DATA*/</script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.149.0/build/three.min.js"></script>
+<script>
+{
+const $ = s => document.querySelector(s), D = JSON.parse($('#data').textContent), still = matchMedia('(prefers-reduced-motion: reduce)');
+const el = (tag, props = {}, ...kids) => { const e = Object.assign(document.createElement(tag), props); e.append(...kids.filter(k => k != null)); return e };
+const short = n => n === 'cyrup' ? 'cyrup' : n.replace('cyrup-', ''), num = n => n.toLocaleString('en-US');
+const link = (f, l) => el('a', { href: `https://github.com/cyrup-ai/cyrup/blob/${D.sha}/${f}#L${l}`, target: '_blank', rel: 'noopener' }, el('code', {}, `${f.replace('crates/', '')}:${l}`));
+// `text with code` becomes real <code>, always through textContent
+const rich = s => s.split('`').map((t, i) => i % 2 ? el('code', {}, t) : t);
+const P = (s, c = '') => el('p', { className: c }, ...rich(s));
+
+/* ---------- what each crate is: group, x, z, plain words ---------- */
+const GROUPS = { front: 'Front ends', hub: 'Session and settings', engine: 'Agent, models, tools', ext: 'Extensions', out: 'Not in the shipped program' };
+const INFO = {
+  'cyrup': ['front', 0, 0, 'The program you run. It reads the command line, picks a mode, and wires everything else together.'],
+  'cyrup-tui': ['front', -3.3, 1.6, 'The terminal interface: transcript, editor, status line, pickers. It draws; it does not decide.'],
+  'cyrup-modes': ['front', .3, 2.9, 'The ways to run without the full interface: print, json and rpc, for scripts and other programs.'],
+  'cyrup-acp': ['front', -3, -2.4, 'Lets a code editor such as Zed drive cyrup, over the Agent Client Protocol.'],
+  'cyrup-sdk': ['front', -.9, .6, 'A small public doorway for Rust programs that want to embed cyrup.'],
+  'cyrup-session-svc': ['hub', -1.1, -.3, 'The junction. `AgentSession` joins provider, agent, tools, session, settings and extensions, and every front end talks to it.'],
+  'cyrup-session': ['hub', -1.4, 1.4, 'The conversation on disk: a tree of JSON lines you can fork. It also does compaction and builds the system prompt.'],
+  'cyrup-config': ['hub', -3.6, -2.2, 'Layered settings, which projects are trusted, saved logins, and which model a name means.'],
+  'cyrup-resources': ['hub', -3.5, 1.5, 'Finds skills, prompt templates, themes and packages.'],
+  'cyrup-agent': ['engine', -.3, .2, 'The loop at the heart of it: ask the model, run the tools it wants, repeat until it is done.'],
+  'cyrup-provider': ['engine', -2.8, 0, 'Talks to language models. 40 providers sit behind one shared interface.'],
+  'cyrup-tools': ['engine', 3, 2.6, 'The built-in tools: `read`, `bash`, `powershell`, `edit`, `write`, `grep`, `find`, `ls`.'],
+  'cyrup-core': ['engine', 0, 0, 'Shared vocabulary: messages, event streams, cancellation and the `Tool` trait. It uses no other cyrup crate.'],
+  'cyrup-ext': ['ext', 1.7, -.2, 'The extension host. It runs WebAssembly extensions in a sandbox and also carries the built-in ones.'],
+  'cyrup-ext-subagents': ['ext', 4.6, 1.3, 'Hands work to other agents running as separate processes. By far the largest crate.'],
+  'cyrup-permission-system': ['ext', 3.7, -2.5, 'An allow, ask or deny gate in front of every tool call. Off until you switch it on or add its config file.'],
+  'cyrup-intercom': ['ext', 1.3, -3, 'Messages between a supervising agent and its subagents. Off by default.'],
+  'cyrup-mcp': ['ext', 2, -.6, 'Connects to MCP servers, so their tools work like built-in ones.'],
+  'cyrup-flux': ['ext', .2, 3.1, 'A structured development pipeline whose state lives in files.'],
+  'cyrup-llama': ['ext', -3.4, -1.6, 'Support for local models through llama.cpp.'],
+  'cyrup-herdr': ['ext', 4.6, 1.3, 'The client for herdr, a separate tool whose sidebar shows which pane is waiting for you.'],
+  'cyrup-codemode': ['ext', 3.3, -2, 'The engine-free half of codemode: script format, type declarations, tool ranking.'],
+  'cyrup-codemode-runtime': ['ext', 1.6, -3.2, 'Lets the model write one JavaScript script that calls many tools, inside a V8 sandbox. Off by default.'],
+  'cyrup-tool-search': ['ext', -.7, -2.9, 'A tool for finding other tools, so they need not all be loaded at once.'],
+  'cyrup-workflow-runtime': ['ext', 4.9, -2.4, 'JavaScript support code for subagent workflows, kept apart so a build script can use it.'],
+  'cyrup-pico': ['out', -9, 1.6, 'The session line and transactions of Pico5, a crash-safe storage kernel. No shipped crate uses it yet.'],
+  'cyrup-pico-doc': ['out', -8.2, 0, 'Pico5’s pure logic: a document value, and the operations applied to it.'],
+  'cyrup-pico-store': ['out', -9.3, -.6, 'Pico5’s storage contract and its ID types.'],
+  'cyrup-pico-store-jsonl': ['out', -7.6, -.6, 'Pico5’s storage backend on JSON lines: locking and recovery.'],
+  'cyrup-ext-sdk': ['out', -7, 2, 'What an extension author uses. It compiles to WebAssembly and runs inside `cyrup-ext`, not as part of the program.'],
+  'cyrup-llama-cpp-wire': ['out', -9.8, 2.7, 'Test only: one definition of how a llama.cpp server talks.'],
+  'cyrup-test-support': ['out', -8.3, -.4, 'Test only: a scripted fake model and other shared helpers.'],
+  'cyrup-it': ['out', -8.3, 3.6, 'The integration tests. It reaches the other crates as test-only dependencies, which are not drawn here.'],
+  'xtask': ['out', -10.2, .9, 'Project chores written in Rust. The one member that is not among the 33 under `crates/`.'] };
+const names = Object.keys(INFO), usedBy = n => names.filter(k => D.crates[k].uses.includes(n));
+const GAP = 1.75, size = n => 3 * Math.cbrt(D.crates[n].lines / D.crates['cyrup-ext-subagents'].lines);
+
+/* ---------- a prompt's journey ---------- */
+const tui = 'cyrup-tui', svc = 'cyrup-session-svc', agent = 'cyrup-agent', prov = 'cyrup-provider', tools = 'cyrup-tools', ses = 'cyrup-session', extn = 'cyrup-ext', perm = 'cyrup-permission-system';
+const LOG = [['User', 'What is in src, and what does the README say?'], ['Assistant', 'asks for two tools: ls("src") and read("README.md")'], ['ToolResult', 'ls: main.rs, lib.rs'], ['ToolResult', 'read: the README text'], ['Assistant', 'src holds main.rs and lib.rs. The README says…']];
+const STEPS = [
+  { t: 'You press Enter', go: [[tui, svc]], n: 0, r: D.links.accept, p: 'The terminal interface passes your text to `AgentSession`. Print, json, rpc and editor modes meet at the same place, so they all get the same agent.' },
+  { t: 'The run starts', go: [[svc, agent]], n: 1, r: D.links.loop, p: '`AgentSession` hands the message to the agent, and `run_loop` begins. From here on, everything that happens is announced as an `AgentEvent`, which is how the screen stays up to date.' },
+  { t: 'Ask the model', go: [[agent, prov]], n: 1, r: D.links.ask, p: 'The agent sends the system prompt, the messages so far and the list of tools. It never names Anthropic or OpenAI: it calls whatever sits behind its `StreamFn` trait.' },
+  { t: 'The answer streams back', go: [[prov, agent]], n: 2, r: D.links.consume, p: 'Pieces arrive one at a time, and each becomes a `MessageUpdate` event. This reply stops with `ToolUse`: the model wants two tools run before it can answer.' },
+  { t: 'Check each tool call', go: [[agent, extn, perm]], n: 2, r: D.links.before, p: 'Before a tool runs, the agent calls its `before_tool_call` hook, and extensions may block the call. The permission gate plugs in here, but only if you turned it on. Calls are checked one by one, in order.' },
+  { t: 'Run the tools together', go: [[agent, tools], [agent, tools]], n: 2, r: D.links.parallel, p: 'Once every call is checked, `ls` and `read` run at the same time as separate tasks. If any tool in the batch must run alone, the whole batch runs in sequence instead.' },
+  { t: 'Record the results', go: [[tools, agent, svc, ses]], n: 4, r: D.links.save, p: 'Results join the message list in the order they were requested. Each message is saved to the session file when it finishes, not at the end of the run, so a crash costs little.' },
+  { t: 'Go round again', go: [[agent, prov, agent]], n: 5, r: D.links.again, p: 'The model now sees both results. This time it replies with plain text and asks for no tools, so the loop has nothing left to do. A bigger task may go round dozens of times.' },
+  { t: 'Done', go: [[agent, svc, tui]], n: 5, r: D.links.end, p: '`AgentEnd` goes out, the interface stops its spinner, and cyrup waits for you.' } ];
+
+/* ---------- three.js ---------- */
+let ok = true, renderer, scene, cam, sun, tower, arcs, demo;
+const view = $('#view'), tagBox = $('#tags'), T = window.THREE, css = n => { const s = getComputedStyle(probe); probe.style.color = `var(--${n})`; return s.color };
+const probe = el('i', { hidden: true }); document.body.append(probe);
+try {
+  T.ColorManagement.legacyMode = false;
+  renderer = new T.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.outputEncoding = T.sRGBEncoding; renderer.shadowMap.enabled = true; renderer.shadowMap.type = T.PCFSoftShadowMap;
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2)); view.append(renderer.domElement);
+} catch (e) { ok = false; view.append(el('p', { style: 'padding:80px 24px' }, 'The 3D view could not start in this browser. Everything in the text beside it still works.')) }
+const col = n => new T.Color().setStyle(css(n)), mats = {}, meshes = {}, tags = [], tweens = [];
+let tick = null, last = 0;
+function tag(obj, text, cls = '', dy = 0, pri = 1) { const e = el('span', { className: cls }, text); tagBox.append(e); const t = { obj, e, dy, pri, on: true }; tags.push(t); return t }
+const untag = t => { t.e.remove(); tags.splice(tags.indexOf(t), 1) };
+function move(obj, to, ms = 600, then) { const from = obj.position.clone(), b = new T.Vector3(...to); tweens.push({ ms: still.matches ? 1 : ms, t: 0, f: k => obj.position.lerpVectors(from, b, k), then }) }
+function wait(ms, then) { tweens.push({ ms: still.matches ? 1 : ms, t: 0, f() {}, then }) }
+function wood() { // plank texture shared by every crate
+  const c = el('canvas', { width: 256, height: 256 }), g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, 256, 256);
+  for (let i = 0; i < 5; i++) { g.fillStyle = i % 2 ? '#ececec' : '#fafafa'; g.fillRect(0, i * 51.2, 256, 51); g.fillStyle = '#9a9a9a'; g.fillRect(0, i * 51.2, 256, 2.5) }
+  g.strokeStyle = '#d2d2d2'; g.lineWidth = 34; g.strokeRect(17, 17, 222, 222); g.beginPath(); g.moveTo(30, 226); g.lineTo(226, 30); g.stroke();
+  g.strokeStyle = '#8c8c8c'; g.lineWidth = 3; g.strokeRect(1, 1, 254, 254); g.strokeRect(34, 34, 188, 188);
+  const t = new T.CanvasTexture(c); t.encoding = T.sRGBEncoding; t.anisotropy = 4; return t }
+const mat = (c, o = {}) => new T.MeshStandardMaterial({ color: col(c), roughness: .75, ...o });
+const mesh = (geo, m, p = [0, 0, 0], parent = demo) => { const x = new T.Mesh(geo, m); x.position.set(...p); x.castShadow = x.receiveShadow = true; parent.add(x); return x };
+const box = (w, h, d, c, p, o) => mesh(new T.BoxGeometry(w, h, d), mat(c, o), p);
+const ball = (r, c, p, o) => mesh(new T.SphereGeometry(r, 32, 20), mat(c, { roughness: .25, ...o }), p);
+function bar(a, b, r, c, parent = demo) { const A = new T.Vector3(...a), B = new T.Vector3(...b), m = mesh(new T.CylinderGeometry(r, r, 1, 10), mat(c), [0, 0, 0], parent); m.userData.set = (p, q) => { m.position.copy(p).add(q).multiplyScalar(.5); m.scale.y = Math.max(.01, p.distanceTo(q)); m.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), q.clone().sub(p).normalize()) }; m.userData.set(A, B); return m }
+function empty(g) { g.traverse(o => { o.geometry?.dispose(); o.material?.dispose?.() }); g.clear() }
+let tex;
+if (ok) {
+  scene = new T.Scene(); cam = new T.PerspectiveCamera(32, 1, .1, 200); tex = wood();
+  scene.add(new T.HemisphereLight(0xffffff, 0xd9a066, .75)); sun = new T.DirectionalLight(0xfff4e0, 1.25); sun.position.set(-9, 26, 15); sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048); Object.assign(sun.shadow.camera, { left: -14, right: 14, top: 18, bottom: -18, near: 1, far: 60 }); sun.shadow.bias = -.0008; sun.target.position.set(0, 8, 0); scene.add(sun, sun.target);
+  tower = new T.Group(); arcs = new T.Group(); demo = new T.Group(); scene.add(tower, arcs, demo);
+  for (let i = 0; i <= 10; i++) { const p = mesh(new T.CylinderGeometry(6.4, 6.4, .07, 72), new T.MeshStandardMaterial({ color: col('plate'), transparent: true, opacity: .11, depthWrite: false }), [.4, i * GAP - .04, 0], tower); p.castShadow = false; p.userData.plate = 1 }
+  for (const [x, y, r] of [[-8.6, 0, 3.1], [-8.6, 8, 1.3]]) { const p = mesh(new T.CylinderGeometry(r, r, .07, 64), new T.MeshStandardMaterial({ color: col('plate'), transparent: true, opacity: .2, depthWrite: false }), [x, y * GAP - .04, y ? -.4 : 1.2], tower); p.castShadow = false; p.userData.plate = 1; p.userData.n = 'plate'; if (!y) tag(p, 'Not in the shipped program', '', -.5, 15) }
+  for (const n of names) {
+    const [g, x, z] = INFO[n], s = Math.max(.42, size(n)), m = mesh(new T.BoxGeometry(s, s, s), mat(g, { map: tex, transparent: true }), [x, D.crates[n].level * GAP + s / 2, z], tower);
+    m.userData = { n, s, g }; meshes[n] = m; m.userData.tag = tag(m, short(n), '', s / 2 + .12, s) } }
+const mid = n => meshes[n].position.clone();
+
+/* camera: orbit by drag, arrows or buttons; page scroll is left alone */
+const VIEWS = { map: { at: [-1.2, 9.4, 0], w: 17.5, h: 21, th: .5, ph: 1.3 }, rust: { at: [0, 1.5, 0], w: 9.6, h: 7, th: .3, ph: 1.2 } };
+let V = { ...VIEWS.map, zoom: 1 }, W = 1, H = 1;
+function place() {
+  const f = T.MathUtils.degToRad(cam.fov / 2), d = Math.max(V.h / 2 / Math.tan(f), V.w / 2 / Math.tan(f) / cam.aspect) * 1.08 / V.zoom, t = new T.Vector3(...V.at);
+  cam.position.set(t.x + d * Math.sin(V.ph) * Math.sin(V.th), t.y + d * Math.cos(V.ph), t.z + d * Math.sin(V.ph) * Math.cos(V.th)); cam.lookAt(t);
+  cam.setViewOffset(W, H, 0, mode === 'map' ? 0 : H * .07, W, H) }
+const turn = (a, b) => { V.th += a; V.ph = Math.min(1.53, Math.max(.35, V.ph + b)) }, zoom = k => V.zoom = Math.min(4, Math.max(.6, V.zoom * k));
+function aim(k) { V = { ...VIEWS[k], zoom: 1 } }
+if (ok) {
+  let down = null; const ray = new T.Raycaster();
+  const hit = e => { const r = view.getBoundingClientRect(); ray.setFromCamera(new T.Vector2((e.clientX - r.left) / r.width * 2 - 1, 1 - (e.clientY - r.top) / r.height * 2), cam); return mode === 'map' ? ray.intersectObjects(Object.values(meshes))[0]?.object.userData.n : null };
+  view.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY, far: 0 }; view.setPointerCapture(e.pointerId) });
+  view.addEventListener('pointermove', e => { if (!down) { view.style.cursor = hit(e) ? 'pointer' : ''; return } const dx = e.clientX - down.x, dy = e.clientY - down.y; down.far += Math.abs(dx) + Math.abs(dy); if (down.far > 5) turn(-dx * .007, -dy * .005); down.x = e.clientX; down.y = e.clientY });
+  view.addEventListener('pointerup', e => { if (down && down.far <= 5) { const n = hit(e); if (n) choose(n) } down = null });
+  view.addEventListener('pointercancel', () => down = null);
+  view.addEventListener('keydown', e => { const k = { ArrowLeft: () => turn(-.15, 0), ArrowRight: () => turn(.15, 0), ArrowUp: () => turn(0, -.1), ArrowDown: () => turn(0, .1), '+': () => zoom(1.2), '=': () => zoom(1.2), '-': () => zoom(1 / 1.2) }[e.key]; if (k) { k(); e.preventDefault() } });
+  $('#zin').onclick = () => zoom(1.25); $('#zout').onclick = () => zoom(.8); $('#home').onclick = () => aim(onTower() ? 'map' : 'rust') } else $('#cam').hidden = true;
+
+/* arrows between crates */
+let sel = 'cyrup-agent', runners = [];
+const curve = (a, b, off = 0) => { const p = mid(a), q = mid(b), c = p.clone().add(q).multiplyScalar(.5), d = new T.Vector3(c.x + .8, 0, c.z + .8); if (d.length() < .6) d.set(1, 0, 1); c.add(d.normalize().multiplyScalar(1.6 + p.distanceTo(q) * .14)); c.x += off; c.z -= off * .6; return new T.QuadraticBezierCurve3(p, c, q) };
+function edge(a, b, c) { // solid pipe with an arrowhead: a uses b
+  const k = curve(a, b), m = new T.MeshBasicMaterial({ color: col(c) }), L = k.getLength(), e = Math.max(.5, 1 - (meshes[b].userData.s * .72) / L), end = k.getPoint(e);
+  arcs.add(new T.Mesh(new T.TubeGeometry(k, 32, .05, 8), m)); const h = new T.Mesh(new T.ConeGeometry(.17, .42, 14), m); h.position.copy(end); h.quaternion.setFromUnitVectors(new T.Vector3(0, 1, 0), k.getTangent(e)); arcs.add(h) }
+function dim(keep) { for (const n of names) { const m = meshes[n], on = !keep || keep.has(n); m.material.opacity = on ? 1 : .2; m.material.depthWrite = on; m.castShadow = on; const t = m.userData.tag; t.on = on; t.pri = (on && keep ? 20 : 0) + m.userData.s + (n === sel && mode !== 'prompt' ? 50 : 0); t.e.className = n === sel && mode !== 'prompt' ? 'big' : '' } }
+function light(n) { if (!ok) return; empty(arcs); runners = []; D.crates[n].uses.forEach(u => edge(n, u, 'use')); usedBy(n).forEach(u => edge(u, n, 'hit')); dim(new Set([n, ...D.crates[n].uses, ...usedBy(n)])) }
+function journey(s) { // dotted path with a drop of syrup on it
+  if (!ok) return; empty(arcs); runners = []; dim(new Set(s.go.flat()));
+  s.go.forEach((path, i) => { const cs = path.slice(1).map((b, j) => curve(path[j], b, s.go.length > 1 ? i * 1.6 - .8 : path[j - 1] === b ? 1.6 : 0)), dot = new T.MeshBasicMaterial({ color: col('ink') });
+    cs.forEach(k => { const n = Math.round(k.getLength() / .36); for (let j = 1; j < n; j++) { const b = new T.Mesh(new T.SphereGeometry(.055, 8, 6), dot); b.position.copy(k.getPointAt(j / n)); arcs.add(b) } });
+    const pts = []; for (let a = 0; a <= 20; a++) { const u = a / 20 * Math.PI; pts.push(new T.Vector2(.36 * Math.sin(u) * Math.pow(Math.sin(u / 2), 1.1), .42 * Math.cos(u) + (u < .5 ? .12 : 0))) }
+    const d = mesh(new T.LatheGeometry(pts, 28), new T.MeshStandardMaterial({ color: col('drop'), roughness: .12, metalness: .15, side: T.DoubleSide }), [0, 0, 0], arcs); d.scale.setScalar(1.25); runners.push({ d, cs, t: 0 }) }) }
+const onTower = () => mode !== 'rust' || lesson === 0;
+
+function frame(now) {
+  requestAnimationFrame(frame); const dt = Math.min(50, now - last); last = now; if (document.hidden || !W) return;
+  for (const w of [...tweens]) { w.t += dt; const k = Math.min(1, w.t / w.ms); w.f(k * k * (3 - 2 * k)); if (k === 1) { const i = tweens.indexOf(w); if (i >= 0) { tweens.splice(i, 1); w.then?.() } } }
+  for (const r of runners) { r.t = still.matches ? .999 : (r.t + dt / (1500 * r.cs.length)) % 1.12; const u = Math.min(.999, r.t) * r.cs.length, i = Math.floor(u), k = u - i; r.d.position.copy(r.cs[i].getPointAt(k * k * (3 - 2 * k))) }
+  tick?.(dt, now); place(); renderer.render(scene, cam); layTags() }
+const v3 = ok && new T.Vector3();
+function layTags() { const kept = [];
+  for (const t of [...tags].sort((a, b) => b.pri - a.pri)) {
+    let show = t.on; if (show) for (let o = t.obj; o; o = o.parent) if (!o.visible) show = false;
+    if (show) { t.obj.getWorldPosition(v3); v3.y += t.dy; v3.project(cam); t.w ||= t.e.offsetWidth; t.h ||= t.e.offsetHeight;
+      const x = (v3.x + 1) / 2 * W - t.w / 2, y = (1 - v3.y) / 2 * H - t.h, r = [x, y, x + t.w, y + t.h]; show = x > 2 && x + t.w < W - 2 && y > 0 && y < H - 20 && !kept.some(k => r[0] < k[2] + 2 && r[2] > k[0] - 2 && r[1] < k[3] + 1 && r[3] > k[1] - 1);
+      if (show) { kept.push(r); t.e.style.transform = `translate(${x.toFixed(1)}px,${y.toFixed(1)}px)` } }
+    t.e.style.visibility = show ? '' : 'hidden'; if (!show && !t.e.offsetWidth) t.w = 0 } }
+
+/* ---------- Rust lessons. demo(say) builds a little scene and returns its buttons ---------- */
+const say = (s, bad) => { const o = $('#play output'); if (o) { o.replaceChildren(...rich(s)); o.style.color = bad ? 'var(--hit)' : '' } };
+const LESSONS = [
+  { id: 'crates', t: 'Crates', lead: 'A crate is a package of Rust code that compiles as one unit. Cyrup is a workspace: many crates in one repository, built together.',
+    p: ['A crate lists what it needs in `Cargo.toml`. Cargo refuses circular dependencies, so the arrows can only ever point down. That is why the tower has a bottom: `cyrup-core` uses no other cyrup crate, and a change there can affect nearly everything above it.'],
+    notes: [['[dependencies]', 'The crates this one may use. Anything not listed is out of reach.'], ['workspace = true', 'Take the version from the top-level `Cargo.toml`, so all crates agree.']],
+    demo() { const pick = n => { sel = n; light(n); say(`\`${n}\` uses ${D.crates[n].uses.length} cyrup crates directly, and ${usedBy(n).length} use it.`) }; pick('cyrup-core'); return ['cyrup-core', 'cyrup-agent', 'cyrup'].map(n => [n, () => pick(n)]) } },
+  { id: 'move', t: 'Ownership', lead: 'Every value has exactly one owner. Giving it to someone else moves it, and the old name stops working.',
+    p: ['There is no garbage collector. When the owner goes away, the value is freed on the spot. In JavaScript or Python, two names can quietly point at one list; Rust makes you say whether you mean to hand it over, lend it, or copy it.', 'Here the agent takes `context` apart and takes over its pieces. It wants two separate message lists, so it asks for a copy with `.clone()`, then moves the original into the run’s state.'],
+    notes: [['= context;', 'Takes the struct apart and moves the fields out.'], ['.clone()', 'An explicit copy. Costs are visible in the code.'], ['&x', 'Not shown, but everywhere else: lend `x` to be read without giving it away. `&mut x` lends it for changing, to one borrower at a time.']],
+    demo() { const A = [-2.9, .6, 0], B = [2.9, .6, 0], pad = (p, n) => { const b = box(2.5, .25, 2.5, 'plate', [p[0], -.02, 0]); return tag(b, n, 'code', -.75, 9) }; pad(A, 'context'); pad(B, 'state'); let v, c, at, ct;
+      const reset = () => { [v, c].forEach(x => x && demo.remove(x)); if (ct) untag(ct); c = ct = null; v = box(1.25, 1.25, 1.25, 'front', [A[0], .75, 0], { map: tex }); at = A; say('`context` owns the messages.') }; reset();
+      return [['Move it', () => { if (at === B) return say('Already moved. Press Start over.', 1); at = B; move(v, [0, 2.6, 0], 350, () => move(v, [B[0], .75, 0], 350)); say('Now `state` owns the messages. Nothing was copied.') }],
+        ['Clone it', () => { if (at === B) return say('error: use of moved value: `messages`', 1); if (c) return say('There is already a copy.'); c = box(1.25, 1.25, 1.25, 'use', [A[0], .75, 0], { map: tex }); ct = tag(c, 'working_messages', 'code', .75, 9); move(c, [0, .75, 1.6], 600); say('`working_messages` is a second, separate list. Changing one leaves the other alone.') }],
+        ['Use the old name', () => at === B ? say('error: use of moved value: `messages`. The program will not compile.', 1) : say('Fine. `context` still owns it.')], ['Start over', reset]] } },
+  { id: 'arc', t: 'Sharing with Arc', lead: 'When several parts need the same value, `Arc` gives each one a handle and counts them.',
+    p: ['`Arc::clone` copies the handle, not the value. When the last handle is dropped, the value is freed. You will see `Arc<…>` all over cyrup, because tasks running at once need the same messages, tools and settings.', 'An `Arc` alone is read-only. To change what is inside, cyrup wraps it again: `Arc<Mutex<T>>` means shared, and locked by one user at a time.'],
+    notes: [['Arc::new(…)', 'Put the value on the heap with a count of 1.'], ['Arc::clone(&asst_msg)', 'Another handle to the same message. Cheap, however long the message.'], ['push(asst_msg)', 'The last use moves the original handle, with no clone needed.']],
+    demo() { const core = ball(.95, 'front', [0, 1.9, 0]), count = tag(core, 'count 1', 'big', 1.15, 9), hs = []; let n = 0;
+      const show = () => { count.e.textContent = 'count ' + hs.length; count.w = 0; hs.forEach((h, i) => { const a = i / hs.length * Math.PI * 2 + .6; move(h.b, [Math.cos(a) * 3.1, .45, Math.sin(a) * 2], 400) }) };
+      const add = () => { const b = box(.8, .8, .8, 'plate', [0, 1.9, 0]), r = bar([0, 1, 0], [0, 2, 0], .06, 'ink'); hs.push({ b, r, t: tag(b, ['messages', 'new_messages'][n++] || 'handle ' + n, 'code', -.75, 8) }); show() };
+      tick = () => { core.visible = hs.length > 0; hs.forEach(h => h.r.userData.set(h.b.position, core.position)) }; add(); add(); say('Two handles, one message.');
+      return [['Arc::clone', () => { if (hs.length > 5) return say('Six is plenty for one picture.'); if (!hs.length) n = 0; add(); say(hs.length === 1 ? 'A new message, with one handle.' : `${hs.length} handles, still one message in memory.`) }], ['Drop a handle', () => { const h = hs.pop(); if (!h) return say('Nothing left to drop.'); untag(h.t); demo.remove(h.b, h.r); n = hs.length; show(); say(hs.length ? `${hs.length} left. The message stays.` : 'Count reached 0, so the message was freed immediately.') }]] } },
+  { id: 'enum', t: 'Enums and match', lead: 'An enum says a value is exactly one of these shapes. `match` handles each, and the compiler checks you missed none.',
+    p: ['Rust enums carry data: `Start` holds a message, `Ignore` holds nothing. As the model’s reply streams in, each piece becomes one `Step`, and the agent acts on which one it is.', 'This is a big part of why changing cyrup is safe. Add a fifth kind of `Step`, and every `match` that lists the kinds fails to compile until you decide what to do with it.'],
+    notes: [['Step::Start(partial) =>', 'If it is a `Start`, name its contents `partial` and run what follows.'], ['=> {}', 'Do nothing, said on purpose.'], ['Option<T>', 'The enum you will meet most: `Some(value)` or `None`. Rust has no null.']],
+    demo() { const K = [['Start', 'use'], ['Update', 'ext'], ['Terminal', 'front'], ['Ignore', 'out']], X = [-3.3, -1.1, 1.1, 3.3], D3 = ['Start showing a reply.', 'Add the new piece to the screen.', 'The reply is complete. Leave the loop.', 'Nothing to do.'];
+      K.forEach(([n, c], i) => { for (const s of [-1, 1]) box(.12, 1.3, 1.6, c, [X[i] + s * .8, .6, 0]); box(1.7, .12, 1.6, c, [X[i], 0, 0]); tag(box(1.7, 1.3, .1, c, [X[i], .6, -.8]), n, 'code', -1.15, 9) });
+      say('Send a step and see which arm catches it.'); let old; const geo = [() => new T.SphereGeometry(.5, 28, 18), () => new T.BoxGeometry(.85, .85, .85), () => new T.ConeGeometry(.55, 1, 28), () => new T.TorusGeometry(.4, .16, 14, 28)];
+      return K.map(([n, c], i) => [n, () => { if (old) demo.remove(old); const b = old = mesh(geo[i](), mat(c, { roughness: .3 }), [0, 4.3, 0]); move(b, [X[i], 3, 0], 400, () => move(b, [X[i], .6, 0], 350)); say(D3[i]) }]) } },
+  { id: 'result', t: 'Errors and ?', lead: 'Rust has no exceptions. A function that can fail returns a `Result`: either `Ok(value)` or `Err(error)`.',
+    p: ['The `?` at the end of a line means: if this is `Ok`, unwrap it and carry on; if it is `Err`, return that error from the function now. So each place that can fail is visible.', 'The shortcut that crashes instead, `.unwrap()`, is banned here. Cyrup’s lint rules deny `unwrap`, `expect`, `panic!` and indexing like `a[i]`, which crashes when out of range, because a crash mid-turn would lose your session.'],
+    notes: [['return Err(…)', 'Stop here and report a failure.'], ['.map_err(|e| …)', 'Turn one kind of error into another. `|e| …` is a small inline function.'], ['?', 'Carry on with the value, or return the error.'], ['unwrap_or(".")', 'Allowed: it supplies a default and cannot crash.']],
+    demo() { const X = [-3.4, -1.1, 1.2, 3.5], N = ['params', 'from_value ?', 'resolve path', 'Ok(listing)']; box(8.6, .15, 1, 'plate', [0, 0, 0]); N.forEach((n, i) => tag(box(.9, .3, 1.3, i === 3 ? 'ext' : 'hub', [X[i], .05, 0]), n, 'code', -.8, 9));
+      bar([X[1], .2, 0], [X[1], 3.3, 0], .07, 'hit'); tag(box(1.5, .3, 1.2, 'front', [X[1], 3.4, 0]), 'Err(ToolError)', 'code bad', .3, 9); let b; say('Call the `ls` tool with good or bad input.');
+      const run = good => { if (b) demo.remove(b); b = ball(.42, good ? 'ext' : 'front', [X[0], .7, 0]); const me = b; say('Parsing the input…'); move(b, [X[1], .7, 0], 600, () => good ? move(me, [X[3], .7, 0], 1000, () => say('`Ok`: each `?` let the value through.')) : move(me, [X[1], 4, 0], 600, () => say('`Err`: the function returned early. The model sees the error and can try again.'))) };
+      return [['Good input', () => run(true)], ['Bad input', () => run(false)]] } },
+  { id: 'trait', t: 'Traits', lead: 'A trait is a list of methods a type promises to have, like an interface. Anything that keeps the promise can be plugged in.',
+    p: ['The agent loop has no idea what `ls` is. It holds a list of `Arc<dyn Tool>`, meaning shared handles to something that implements `Tool`, and calls `execute`. Built-in tools, MCP tools and extension tools all fit the same socket.', 'This also explains the dotted paths in Follow a prompt. `cyrup-agent` does not depend on `cyrup-tools` at all. Both know the `Tool` trait in `cyrup-core`, and the session crate introduces them.'],
+    notes: [['#[async_trait…]', 'A macro that lets a trait with async methods be used as `dyn`. Skip over it for now.'], ['pub trait Tool', 'Defines the promise.'], ['impl Tool for LsTool', 'This type keeps it, and here is how.'], ['&self', 'The method borrows the value it is called on.'], ['Send + Sync', 'Safe to hand to, and share between, threads. The compiler checks.'], ['dyn Tool', 'Some type that implements `Tool`, decided while the program runs.']],
+    demo() { box(3.4, 1.7, 2, 'hub', [-2.4, .85, 0]); tag(box(.1, .1, .1, 'hub', [-2.4, 1.7, 0]), 'agent loop', 'big', .15, 9); const s = box(.3, 1.2, 1.5, 'ink', [-.6, .85, 0]); tag(s, 'dyn Tool', 'code', .75, 9);
+      const K = [['ls', 'ext', 'src/ has main.rs and lib.rs'], ['read', 'use', 'the text of README.md'], ['bash', 'front', 'the output of cargo check'], ['MCP tool', 'out', 'whatever that server returns']], ms = K.map(([n, c], i) => { const g = new T.Group(); demo.add(g); const home = [3, .5 + i * 1, -1]; g.position.set(...home); mesh(new T.BoxGeometry(1.7, .88, 1.2), mat(c), [0, 0, 0], g); mesh(new T.BoxGeometry(.5, .7, .9), mat('plate'), [-1, 0, 0], g); return { g, home, t: tag(g, n, 'code', -.1, 8) } });
+      say('Plug in a tool. The agent loop never changes.');
+      return K.map(([n, , out], i) => [n, () => { ms.forEach((m, j) => j === i ? move(m.g, [.85, .85, 0], 600) : move(m.g, m.home, 400)); say(`Called \`tool.execute(…)\`. Result: ${out}.`) }]) } },
+  { id: 'async', t: 'Async and cancel', lead: 'An `async` function can pause while it waits, so one program can stream a reply, redraw the screen and listen for Esc at once.',
+    p: ['`.await` marks each place it may pause. A library called Tokio runs the paused tasks across your processor’s cores. `tokio::select!` waits on several things and takes whichever is ready first.', 'Here it is a race between you cancelling and the next piece of the reply. `biased;` means check in the order written, so if both are ready, cancel wins.'],
+    notes: [['loop { … }', 'Repeat until `break`. The `\'consume` label names this loop.'], ['cancel_tok.cancelled()', 'Finishes when you press Esc.'], ['ev = stream.next()', 'Finishes when another piece arrives.'], ['let Some(e) = ev else { … }', 'If there was nothing left, take the exit.']],
+    demo() { box(7, .12, 1, 'plate', [-.4, .4, .9]); box(7, .12, 1, 'plate', [-.4, .4, -1.5]); tag(box(.5, .5, 1, 'ext', [-3.9, .5, .9]), 'stream.next()', 'code', -.75, 9); const esc = box(1, .5, 1, 'front', [-3.9, .5, -1.5]); tag(esc, 'cancelled()', 'code', .4, 9);
+      const gate = mesh(new T.TorusGeometry(1.75, .17, 14, 48), mat('ink'), [3, 1.1, -.3]); gate.rotation.y = Math.PI / 2; tag(gate, 'select!', 'code', 2, 9); let bits = [], t = 0, on = true, got = 0;
+      tick = dt => { if (!on) return; t += dt; if (t > 620 && !still.matches) { t = 0; bits.push(ball(.22, 'ext', [-3.6, .75, .9])) } bits = bits.filter(b => { b.position.x += dt * .0028; if (b.position.x > 3) { demo.remove(b); got++; say(`Streaming. ${got} ${got === 1 ? 'piece' : 'pieces'} received.`); return false } return true }) };
+      say('The reply is streaming in.');
+      return [['Press Esc', () => { if (!on) return; on = false; const b = ball(.36, 'front', [-3.6, .9, -1.5]); move(b, [3, 1.1, -.5], 500, () => { demo.remove(b); bits.forEach(x => demo.remove(x)); bits = []; gate.material.color.copy(col('front')); say(`Cancelled after ${got} ${got === 1 ? 'piece' : 'pieces'}. The loop ended and the stream was dropped.`) }) }], ['Stream again', () => { on = true; got = 0; t = 600; gate.material.color.copy(col('ink')); say('The reply is streaming in.'); if (still.matches) { got = 8; say('Streaming. 8 pieces received.') } }]] } },
+  { id: 'drop', t: 'Cleanup with Drop', lead: 'When a value goes out of scope, Rust runs its `drop` code. No matter how you leave, cleanup happens.',
+    p: ['A `bash` command may start other programs. If you press Esc or it times out, cyrup kills the whole group directly. But the task running it can also be thrown away before that code gets a turn, for example in a crash or at shutdown. So cyrup keeps a small guard value beside the command, and the guard’s `drop` kills the group.', 'In JavaScript you would write `finally`. Rust ties cleanup to the value instead, which matters because an async task can be abandoned at any `.await`, skipping all the code after it.'],
+    notes: [['impl Drop for …', 'Code to run when this value dies.'], ['if let Some(pgid)', 'Only if there is still a process group. On a normal finish the guard is disarmed first, leaving `None`.'], ['unsafe { … }', 'The compiler cannot check this call into the operating system, so a person vouches for it. Most cyrup crates forbid `unsafe` entirely.'], ['self', 'The value being cleaned up.']],
+    demo() { let live = [], ends = 0; const build = () => { ends++; live.forEach(o => { if (o.t) untag(o.t); demo.remove(o.m) }); live = []; const add = (p, s, c, n, d = .2) => { const m = box(s, s, s, c, p, { map: tex }), o = { m, t: n && tag(m, n, 'code', s / 2 + d, 8) }; live.push(o); return m };
+          const g = ball(.6, 'use', [-3, 1.6, 0]); live.push({ m: g, t: tag(g, 'guard', 'code', .75, 9) }); add([0, 3, 0], 1.1, 'hub', 'bash'); add([2.6, 2, 0], .9, 'ext', 'cargo'); add([1.6, .5, 0], .7, 'out', 'rustc', .1); add([3.7, .5, 0], .7, 'out', 'rustc', .1);
+          for (const [a, b] of [[[-2.5, 1.8, 0], [-.5, 2.9, 0]], [[.5, 2.9, 0], [2.2, 2.2, 0]], [[2.4, 1.6, 0], [1.7, .8, 0]], [[2.8, 1.6, 0], [3.6, .8, 0]]]) live.push({ m: bar(a, b, .05, 'ink') }); say('`bash` is running, and has started more processes.') }; build();
+      const clear = (list, each, then) => { const run = ends; list.forEach((o, i) => wait(each * i + 60, () => { if (run !== ends) return; if (o.t) { untag(o.t); o.t = null } demo.remove(o.m); if (i === list.length - 1) then?.() })) };
+      return [['Abandon the task', () => { if (live.length < 9) return say('Nothing is running. Press Run again.'); const l = live; live = []; clear([l[0], ...l.slice(5), ...l.slice(1, 5)], 130, () => say('The task was thrown away, so the guard was dropped and took every process with it.')) }], ['Let it finish', () => { if (live.length < 9) return say('Nothing is running. Press Run again.'); const l = live; live = []; clear([...l.slice(1, 5).reverse(), ...l.slice(5), l[0]], 200, () => say('The command ended by itself. The guard was disarmed, so its `drop` had nothing to kill.')) }], ['Run again', build]] } } ];
+
+/* ---------- panels ---------- */
+let mode = 'map', step = 0, lesson = 0, timer = 0;
+const panel = $('#panel'), play = $('#play');
+const btn = (t, f, o = {}) => el('button', { type: 'button', textContent: t, onclick: f, ...o });
+const press = (b, on) => (b.setAttribute('aria-pressed', on), b);
+const chip = n => { const i = el('i'); i.style.background = `var(--${INFO[n][0]})`; const b = el('button', { type: 'button', onclick: () => choose(n) }, i, short(n)); return press(b, n === sel && mode === 'map') };
+const chips = (l, ids) => el('div', { className: 'chips' }, ...l.map(n => { const b = chip(n); if (ids) b.id = 'c-' + n; return b }));
+function color(src) { const p = el('pre'), re = /("(?:[^"\\]|\\.)*")|(\u2026)|('[a-z]+\b(?!'))|\b(pub|fn|let|mut|async|await|impl|for|trait|struct|enum|match|loop|break|return|if|else|self|unsafe|move|super|as|true)\b|\b([A-Z]\w*|str|i32)\b/g; let i = 0, m;
+  while (m = re.exec(src)) { p.append(src.slice(i, m.index), el('span', { className: m[1] ? 's' : m[2] ? 'g' : m[5] ? 't' : 'k' }, m[0])); i = re.lastIndex } p.append(src.slice(i)); p.tabIndex = 0; return p }
+function clean() { clearInterval(timer); timer = 0; tick = null; tweens.length = 0; runners = []; for (const t of [...tags]) if (!t.obj.userData.n) untag(t); if (ok) { empty(demo); empty(arcs) } play.replaceChildren() }
+
+const keep = f => { const id = document.activeElement?.id; f(); if (id && document.activeElement?.id !== id) document.getElementById(id)?.focus({ preventScroll: true }) };
+function choose(n) { keep(() => pickCrate(n)) }
+function pickCrate(n) { sel = n; if (mode !== 'map') return show('map'); light(n); mapPanel() }
+function mapPanel() { const c = D.crates[sel], by = usedBy(sel);
+  panel.replaceChildren(el('h2', {}, sel), P(INFO[sel][3], 'lead'),
+    el('div', { className: 'nums' }, el('div', {}, el('b', {}, num(c.lines)), 'lines of Rust'), el('div', {}, el('b', {}, String(c.files)), c.files === 1 ? 'file' : 'files'), el('div', {}, el('b', {}, INFO[sel][0] === 'out' ? 'No' : 'Yes'), 'in the program you install')),
+    el('h3', { className: 'use' }, 'Uses'), c.uses.length ? chips(c.uses) : P('No other cyrup crate.'),
+    el('h3', { className: 'by' }, 'Used by'), by.length ? chips(by) : P('No other cyrup crate.'),
+    el('div', { className: 'say' }, ...Object.entries(GROUPS).flatMap(([g, t]) => [el('h3', {}, t), chips(names.filter(n => INFO[n][0] === g), 1)])),
+    P('A crate sits one level above the highest crate it uses, so every arrow points down. Box width follows the cube root of its line count (the two smallest are drawn a little larger), so a box twice as wide holds eight times the code. Lines include comments and tests, counted at commit `' + D.sha.slice(0, 8) + '`. Test-only links are left out.', 'soft')) }
+
+function goStep(i) { step = (i + STEPS.length) % STEPS.length; keep(() => { journey(STEPS[step]); promptPanel() }) }
+function playing(on) { clearInterval(timer); timer = on ? setInterval(() => { if (step === STEPS.length - 1) playing(false), promptPanel(); else goStep(step + 1) }, 8000) : 0 }
+function promptPanel() { const s = STEPS[step], was = step ? STEPS[step - 1].n : 0;
+  play.replaceChildren(btn('Back', () => goStep(step - 1), { disabled: !step, id: 'back' }), btn(timer ? 'Pause' : 'Play', () => { if (!timer && step === STEPS.length - 1) goStep(0); playing(!timer); keep(promptPanel) }, { id: 'pp' }), btn(step === STEPS.length - 1 ? 'Start again' : 'Next', () => goStep(step + 1), { className: 'go', id: 'next' }));
+  panel.replaceChildren(el('div', { className: 'pick' }, ...STEPS.map((x, i) => press(btn(String(i + 1), () => goStep(i), { id: 'step-' + i, ariaLabel: `Step ${i + 1}: ${x.t}` }), i === step))), el('h2', {}, s.t), P(s.p, 'lead'), el('p', { className: 'src' }, 'In the code: ', link(...s.r)),
+    el('h3', {}, 'Passes through'), chips([...new Set(s.go.flat())]),
+    el('h3', {}, 'The conversation so far'), s.n ? el('ol', { className: 'log' }, ...LOG.slice(0, s.n).map(([k, t], i) => el('li', { className: i >= was ? 'new' : '' }, el('b', {}, k), el('br'), t))) : P('Empty. Your message is on its way.'),
+    P('Example conversation. Dotted paths show calls made while the program runs. They can cross between crates that do not depend on each other, such as agent and tools, because both sides agree on a trait. The Traits lesson shows how.', 'soft')) }
+
+function goLesson(i) { clean(); lesson = i; const L = LESSONS[i]; if (ok) { tower.visible = arcs.visible = i === 0; demo.visible = i > 0; aim(i ? 'rust' : 'map'); sun.target.position.y = i ? 1 : 8 }
+  if (ok) { play.append(el('output')); const bs = L.demo(); play.append(...bs.map(([t, f], j) => btn(t, f, { id: `demo-${j}` }))) }
+  panel.replaceChildren(el('div', { className: 'pick' }, ...LESSONS.map((x, j) => press(btn(x.t, () => keep(() => goLesson(j)), { id: 'lesson-' + j }), j === i))), el('h2', {}, L.t), P(L.lead, 'lead'), ...L.p.map(t => P(t)),
+    ...D.code[L.id].flatMap(c => [el('p', { className: 'src' }, 'From ', link(c.file, c.line)), color(c.code)]), el('dl', {}, ...L.notes.map(([k, t]) => el('div', {}, el('dt', {}, el('code', {}, k)), el('dd', {}, ...rich(t))))),
+    P('Real cyrup code, with comments removed and gaps marked …', 'soft'), i < LESSONS.length - 1 ? el('p', {}, btn('Next: ' + LESSONS[i + 1].t, () => { goLesson(i + 1); if (innerWidth <= 860) $('#stage').scrollIntoView() }, { className: 'go', id: 'nextlesson' })) : '') }
+
+function show(m, hash = true) { clean(); mode = m; for (const t of ['map', 'prompt', 'rust']) $('#tab-' + t).setAttribute('aria-selected', t === m); $('#more').hidden = m !== 'rust';
+  if (ok) { tower.visible = arcs.visible = true; demo.visible = false; sun.target.position.y = 8; aim('map') }
+  if (m === 'map') { light(sel); mapPanel() } else if (m === 'prompt') goStep(step); else goLesson(lesson);
+  if (hash && location.hash.slice(1) !== m) location.hash = m }
+for (const t of ['map', 'prompt', 'rust']) $('#tab-' + t).onclick = () => show(t);
+const fromHash = () => { const h = location.hash.slice(1); if (h !== mode && ['map', 'prompt', 'rust'].includes(h)) show(h, false) }; addEventListener('hashchange', fromHash);
+
+const two = ([a, b]) => el('div', {}, el('code', {}, a), el('span', {}, ...rich(b)));
+$('#signs').append(...[['&x', 'Borrow `x`: look at it without taking it.'], ['&mut x', 'Borrow `x` to change it. Only one at a time.'], ['a::b', '`b` inside module, type or enum `a`.'], ['Vec<T>', 'A list of `T`. Angle brackets hold type choices.'], ['x?', 'Unwrap a success, or return the error now.'], ['|x| x + 1', 'A small unnamed function, like `x => x + 1`.'], ['name!(…)', 'A macro: code that writes code when compiled.'], ['#[derive(…)]', 'Have the compiler write standard methods for a type.'], ["'a", 'A lifetime: how long a borrow stays valid.'], ['()', 'Nothing. What a function returns if it returns no value.'], ['Box<T>', 'One `T` stored on the heap, with one owner.'], ['no semicolon', 'The last line of a block is its value, so `return` is often missing.']].map(two));
+$('#read').append(...[['cyrup-core/src/cancel.rs', 1, 'Under 100 lines, tests included. A struct, its methods, and async.'], ['cyrup-core/src/error.rs', 1, 'One enum listing what can go wrong.'], ['cyrup-tools/src/tools/ls.rs', 1, 'A complete tool: a struct, a trait, and plenty of `?`.'], ['cyrup-core/src/tool.rs', D.links.tool[1], 'The `Tool` trait every tool implements.'], ['cyrup-agent/src/agent/run/turn.rs', D.links.loop[1], 'The agent loop itself.'], ['cyrup/src/main.rs', 1, 'Start-up, in order, with a map at the top.']].map(([f, l, t]) => el('div', {}, link('crates/' + f, l), el('span', {}, ...rich(t)))),
+  el('div', {}, el('code', {}, 'cargo doc -p cyrup-core --no-deps --open'), el('span', {}, 'Builds a browsable manual for one crate from its comments.')), el('div', {}, el('code', {}, 'cargo test -p cyrup-core'), el('span', {}, 'Runs one crate’s tests. A good way to check a small change.')));
+
+if (ok) {
+  const fit = new ResizeObserver(() => { W = view.clientWidth; H = view.clientHeight; if (W && H) { renderer.setSize(W, H); cam.aspect = W / H; cam.updateProjectionMatrix(); tags.forEach(t => t.w = t.h = 0) } }); fit.observe(view);
+  const repaint = () => { tower.traverse(o => { if (o.isMesh) o.material.color.copy(col(o.userData.plate ? 'plate' : o.userData.g)) }); show(mode, false) };
+  const themed = new MutationObserver(repaint); themed.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] }); matchMedia('(prefers-color-scheme: dark)').addEventListener('change', repaint);
+  document.fonts?.ready.then(() => tags.forEach(t => t.w = t.h = 0)) }
+show(['map', 'prompt', 'rust'].includes(location.hash.slice(1)) ? location.hash.slice(1) : 'map', false);
+if (ok) requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
