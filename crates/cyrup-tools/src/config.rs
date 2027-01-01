@@ -300,6 +300,10 @@ pub struct BashOpts {
     /// The live metadata source read at spawn time. `None` (no session layer wired) behaves like
     /// Pi's `ctx === undefined`: nothing is injected, the scrub still happens.
     pub session_env: Option<SessionEnvHandle>,
+    /// Lets the model leave a command running in the background. `None` (the default) is pi's tool,
+    /// which has no such option. The token is the lifetime of the session: cancelling it kills every
+    /// background command that still runs.
+    pub background: Option<cyrup_core::CancelToken>,
 }
 
 impl Default for BashOpts {
@@ -314,6 +318,7 @@ impl Default for BashOpts {
             // Pi: `options?.exposeSessionEnvironment ?? true` (bash.ts:322).
             expose_session_environment: true,
             session_env: None,
+            background: None,
         }
     }
 }
@@ -337,6 +342,7 @@ impl std::fmt::Debug for BashOpts {
                 "session_env",
                 &self.session_env.as_ref().map(SessionEnvHandle::get),
             )
+            .field("background", &self.background.is_some())
             .finish()
     }
 }
@@ -360,6 +366,8 @@ pub struct PowerShellOpts {
     pub spawn_hook: Option<BashSpawnHook>,
     pub expose_session_environment: bool,
     pub session_env: Option<SessionEnvHandle>,
+    /// See [`BashOpts::background`].
+    pub background: Option<cyrup_core::CancelToken>,
 }
 
 impl Default for PowerShellOpts {
@@ -372,6 +380,7 @@ impl Default for PowerShellOpts {
             // Pi: `options?.exposeSessionEnvironment ?? true` (bash.ts:342).
             expose_session_environment: true,
             session_env: None,
+            background: None,
         }
     }
 }
@@ -392,6 +401,7 @@ impl std::fmt::Debug for PowerShellOpts {
                 "session_env",
                 &self.session_env.as_ref().map(SessionEnvHandle::get),
             )
+            .field("background", &self.background.is_some())
             .finish()
     }
 }
@@ -410,6 +420,7 @@ impl From<PowerShellOpts> for BashOpts {
             spawn_hook: o.spawn_hook,
             expose_session_environment: o.expose_session_environment,
             session_env: o.session_env,
+            background: o.background,
         }
     }
 }

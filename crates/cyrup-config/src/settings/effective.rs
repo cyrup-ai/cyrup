@@ -455,6 +455,12 @@ impl EffectiveSettings {
         self.merged.get_str("shellCommandPrefix")
     }
 
+    /// `shellBackground` (default false). [CYRUP-DELTA] pi has no such setting, nor background
+    /// commands; off, the shell tools are pi's.
+    pub fn shell_background(&self) -> bool {
+        self.merged.get_bool("shellBackground").unwrap_or(false)
+    }
+
     /// `npmCommand` (Pi `getNpmCommand`, :904-906).
     pub fn npm_command(&self) -> Option<Vec<String>> {
         self.merged

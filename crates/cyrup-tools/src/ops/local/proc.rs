@@ -113,9 +113,21 @@ async fn read_chunk<R: tokio::io::AsyncRead + Unpin>(reader: &mut Option<R>) -> 
 impl ProcOps for LocalProc {
     async fn exec(
         &self,
+        spec: ExecSpec,
+        cancel: CancelToken,
+        timeout: Option<Duration>,
+        on_data: &mut (dyn for<'a> FnMut(&'a [u8]) + Send),
+    ) -> Result<ExitStatus, ToolError> {
+        self.exec_reporting_pid(spec, cancel, timeout, &mut |_| {}, on_data)
+            .await
+    }
+
+    async fn exec_reporting_pid(
+        &self,
         mut spec: ExecSpec,
         cancel: CancelToken,
         timeout: Option<Duration>,
+        on_spawn: &mut (dyn FnMut(u32) + Send),
         on_data: &mut (dyn for<'a> FnMut(&'a [u8]) + Send),
     ) -> Result<ExitStatus, ToolError> {
         // A spec with no shell means "use the platform default", which is exactly Pi's
@@ -165,6 +177,9 @@ impl ProcOps for LocalProc {
         // abandoned future runs this `killpg` while `child` is still un-reaped and the pid is still
         // ours. See [`KillTreeOnDrop`] for why `kill_on_drop` alone leaves the group behind.
         let mut kill_guard = KillTreeOnDrop::arm(&child);
+        if let Some(pid) = child.id() {
+            on_spawn(pid);
+        }
 
         if let Some(command) = stdin_command
             && let Some(mut stdin) = child.stdin.take()

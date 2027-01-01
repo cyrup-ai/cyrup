@@ -658,6 +658,75 @@ async fn agent_loop_bash_tool_applies_shell_command_prefix_setting() {
     );
 }
 
+/// `shellBackground` reaches the agent-loop `bash` tool, and what it started ends with the SESSION:
+/// it outlives the turn, and disposing the session stops it.
+#[tokio::test]
+async fn a_background_command_outlives_the_turn_and_ends_with_the_session() {
+    let fx = fixture();
+    let mut cli = cyrup_config::Settings::new();
+    cli.set_field("shellBackground", serde_json::json!(true))
+        .unwrap();
+    let faux = Arc::new(FauxProvider::new());
+    faux.set_responses(vec![
+        faux_assistant_message(
+            vec![faux_tool_call(
+                "bash",
+                serde_json::json!({"command": "echo up; sleep 60", "background": true}),
+            )],
+            StopReason::ToolUse,
+        ),
+        faux_assistant_message(vec![faux_text("done")], StopReason::Stop),
+    ]);
+    let provider: Arc<dyn Provider> = faux;
+    let session = SessionBuilder::new(provider, base_config(&fx))
+        .cli_settings(cli)
+        .build()
+        .await
+        .unwrap();
+
+    let _ = session.prompt("start the server").await.unwrap();
+    session.wait_for_idle().await;
+
+    let text: String = session
+        .agent_messages()
+        .await
+        .iter()
+        .filter_map(|m| match m {
+            cyrup_agent::AgentMessage::ToolResult(tr) => Some(
+                tr.content
+                    .iter()
+                    .filter_map(|c| match c {
+                        Content::Text { text, .. } => Some(text.to_string()),
+                        _ => None,
+                    })
+                    .collect::<String>(),
+            ),
+            _ => None,
+        })
+        .collect();
+    let log = text
+        .lines()
+        .find_map(|line| line.strip_prefix("Output: "))
+        .unwrap_or_else(|| panic!("the result names the log: {text:?}"))
+        .to_string();
+    let wait_for = async |needle: &str| {
+        for _ in 0..200 {
+            let seen = std::fs::read_to_string(&log).unwrap_or_default();
+            if seen.contains(needle) {
+                return seen;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        panic!("{needle:?} never reached {log}");
+    };
+
+    let running = wait_for("up").await;
+    assert!(!running.contains("[Command"), "still running: {running:?}");
+    session.dispose("quit").await;
+    wait_for("[Command stopped: the session ended]").await;
+    let _ = std::fs::remove_file(&log);
+}
+
 /// Output exceeding `DEFAULT_MAX_BYTES` (50KB) from a REAL child process is tail-truncated in the
 /// returned/recorded `output`, `truncated` is set, and the FULL sanitized output is spilled to a
 /// real temp file at `fullOutputPath` — Pi's `truncateTail(fullOutput)` +
