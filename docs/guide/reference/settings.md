@@ -251,6 +251,7 @@ does not list the built-ins.
 | `sessionDir` | string | *unset* | Session storage root; `~` is expanded. Defaults to `<agent dir>/sessions`. |
 | `shellPath` | string | *unset* | Shell binary the `bash` tool runs; `~` is expanded. |
 | `shellCommandPrefix` | string | *unset* | Prefix prepended to every shell command. |
+| `shellBackground` | bool | `false` | Let the model leave a shell command running in the background. See [Background commands](../guides/tools-and-permissions.md#background-commands). |
 | `npmCommand` | string[] | *unset* | Override the npm invocation, in argv form. |
 | `externalEditor` | string | *unset* | Editor launched by `Ctrl+G`. See below. |
 

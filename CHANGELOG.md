@@ -4,6 +4,13 @@ All notable changes to cyrup are recorded here. Each released version gets a `##
 the newest is first. `/changelog` renders this file inside the agent, and a new entry raises the
 "What's New" notice on the next start.
 
+## Unreleased
+
+### Tools
+
+- With `"shellBackground": true`, the model can leave a shell command running in the background, such
+  as a dev server, and go on working. The command writes to a log file and ends with the session.
+
 ## 0.3.0 - 2026-12-31
 
 ### Editors

@@ -1,6 +1,7 @@
 //! Crate-local test modules, relocated from `tests/` so the whole suite links
 //! into ONE binary instead of one process per file. Assertions are unchanged.
 
+mod background_shell;
 mod bash_session_env;
 mod builtin_exposure;
 mod builtin_tool_order;

@@ -233,6 +233,11 @@
       "type": "string",
       "description": "Prefix prepended to every bash command, for example to enable shell aliases."
     },
+    "shellBackground": {
+      "type": "boolean",
+      "description": "Let the model leave a shell command running in the background, such as a dev server. It is stopped when the session ends.",
+      "default": false
+    },
     "npmCommand": {
       "type": "array",
       "items": {

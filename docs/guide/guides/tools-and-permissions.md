@@ -270,3 +270,32 @@ Two settings control how commands are run:
 `Custom shell path not found: ...`. `shellCommandPrefix` is prepended to every command, which is how
 you get a login environment, a `nix develop` wrapper, or a fixed `PATH` into every shell the agent
 runs.
+
+### Background commands
+
+A shell command normally holds the agent until it ends, which a dev server or a file watcher never
+does. Turn background commands on to let the model start one and go on working:
+
+```json
+{
+  "shellBackground": true
+}
+```
+
+`bash` and `powershell` then take a `background` parameter. A call that sets it returns as soon as the
+command runs, with its process id, the path of a log file that collects its output, and the command
+that stops it. The model looks at the log with `read` or `tail` when it needs to. It is not told when
+the command ends; the last line of the log says so:
+
+```text
+[Command exited with code 0]
+```
+
+- `Esc` stops the agent, not its background commands.
+- **They end with the session**: when you quit, and also on `/new`, `/resume`, `/fork` and `/reload`.
+  A `cyrup -p` run stops them when it has answered.
+  The log of a command that was stopped because cyrup quit may lack the last line.
+- `timeout` still applies, and there is none unless the model sets one.
+- The log has no size limit, and stays in the temp directory afterwards.
+- The permission system judges the command as it does any other. Its question does not say that the
+  command will run in the background.

@@ -598,6 +598,25 @@ pub trait ProcOps: Send + Sync {
         on_data: &mut (dyn for<'a> FnMut(&'a [u8]) + Send),
     ) -> Result<ExitStatus, ToolError>;
 
+    /// [`Self::exec`], which also hands the process id of the shell to `on_spawn` as soon as the
+    /// shell runs. `on_spawn` is not called when nothing was started.
+    ///
+    /// [CYRUP-DELTA] pi has no counterpart. It backs the background commands of the shell tools,
+    /// whose result names the process while it still runs. Unsupported by default, so a backend
+    /// that cannot name a process says so instead of leaving one that nobody can stop.
+    async fn exec_reporting_pid(
+        &self,
+        _spec: ExecSpec,
+        _cancel: CancelToken,
+        _timeout: Option<Duration>,
+        _on_spawn: &mut (dyn FnMut(u32) + Send),
+        _on_data: &mut (dyn for<'a> FnMut(&'a [u8]) + Send),
+    ) -> Result<ExitStatus, ToolError> {
+        Err(ToolError::new(
+            "background commands are not supported by this process backend",
+        ))
+    }
+
     /// Run a command as a DIRECT argv vector (shell:false; Pi `execCommand`, exec.ts:34-46), buffering
     /// stdout and stderr SEPARATELY. Honors cancel + timeout, killing the whole process tree on
     /// cancel/timeout (R-03-024/027). Backs the capability-scoped `exec` grant an extension calls

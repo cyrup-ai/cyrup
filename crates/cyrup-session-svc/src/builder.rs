@@ -1418,6 +1418,13 @@ impl SessionBuilder {
                 model: model_ref.as_ref().map(|m| m.model.to_string()),
                 reasoning_level: Some(thinking_level_to_str(thinking)),
             });
+        // The session's own lifetime, cancelled when it is disposed. Made here because the background
+        // commands of the shell tools end with it.
+        let session_cancel = CancelToken::new();
+        let shell_background = settings
+            .effective()
+            .shell_background()
+            .then(|| session_cancel.child_token());
         let registry = ToolRegistry::with_builtins(
             cwd.clone(),
             backend,
@@ -1449,6 +1456,7 @@ impl SessionBuilder {
                     // through `/bash`: two bash paths in one process disagreeing about PATH, which
                     // reads as nondeterminism from the outside.
                     bin_dir: Some(cfg.agent_dir.join("bin")),
+                    background: shell_background.clone(),
                     ..BashOpts::default()
                 },
                 // The `powershell` tool shares `resolveSpawnContext` with `bash` (bash.ts:341), so
@@ -1459,6 +1467,7 @@ impl SessionBuilder {
                 powershell: cyrup_tools::config::PowerShellOpts {
                     session_env: Some(bash_session_env.clone()),
                     bin_dir: Some(cfg.agent_dir.join("bin")),
+                    background: shell_background,
                     ..cyrup_tools::config::PowerShellOpts::default()
                 },
                 ..ToolsOptions::default()
@@ -2637,7 +2646,6 @@ impl SessionBuilder {
 
         // ---- 8. extension host seams (cyrup-ext) — the host itself was built at step 4b ---------
         // (`active_tools` was computed above, ahead of the dynamic-tool registry.)
-        let session_cancel = CancelToken::new();
         let ext_subscriber = ext_host.subscriber();
         let ext_hooks = ext_host.hooks();
 

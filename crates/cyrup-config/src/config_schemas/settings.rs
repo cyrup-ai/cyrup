@@ -98,6 +98,7 @@ struct RuntimeDefaults {
     show_cache_miss_notices: Value,
     quiet_startup: Value,
     default_project_trust: Value,
+    shell_background: Value,
     collapse_changelog: Value,
     enable_install_telemetry: Value,
     enable_analytics: Value,
@@ -156,6 +157,7 @@ fn runtime_defaults() -> RuntimeDefaults {
             QuietStartup::Header => "header".into(),
         },
         default_project_trust: ser(s.default_project_trust()),
+        shell_background: s.shell_background().into(),
         collapse_changelog: s.collapse_changelog().into(),
         enable_install_telemetry: s.enable_install_telemetry().into(),
         enable_analytics: s.enable_analytics().into(),
@@ -587,6 +589,15 @@ pub(super) fn settings_schema() -> Value {
                 described(
                     string(),
                     "Prefix prepended to every bash command, for example to enable shell aliases.",
+                ),
+            ),
+            opt(
+                "shellBackground",
+                described_default(
+                    boolean(),
+                    "Let the model leave a shell command running in the background, such as a dev \
+                     server. It is stopped when the session ends.",
+                    d.shell_background.clone(),
                 ),
             ),
             opt(

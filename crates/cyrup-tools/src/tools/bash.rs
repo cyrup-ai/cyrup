@@ -153,7 +153,7 @@ impl ShellTool {
         // exactly as upstream hands the single `bashSchema` to `parameters` from the shared
         // factory (bash.ts:353) — which is why the `command` description is a literal here and
         // not a `ShellToolConfig` field.
-        let params = serde_json::json!({
+        let mut params = serde_json::json!({
             "type": "object",
             "required": ["command"],
             "properties": {
@@ -169,7 +169,7 @@ impl ShellTool {
         // still resolve to this value"), which no model ever reads; a codemode declaration renders
         // a property's description as a comment, so this is where a script author learns that
         // `exit 3` resolves instead of rejecting.
-        let output_schema = serde_json::json!({
+        let mut output_schema = serde_json::json!({
             "type": "object",
             "required": ["output", "truncated", "exit_code", "wall_time_seconds"],
             "properties": {
@@ -184,7 +184,7 @@ impl ShellTool {
         // `${DEFAULT_MAX_BYTES / 1024}` interpolated. The two limits are Pi's MODULE constants, not
         // the per-call `opts` — upstream interpolates the constants even though its own truncation
         // point is configurable.
-        let description = format!(
+        let mut description = format!(
             "Execute a {} command in the current working directory. Returns stdout and stderr. \
              Output is truncated to last {} lines or {}KB (whichever is hit first). If truncated, \
              full output is saved to a temp file. Optionally provide a timeout in seconds.",
@@ -192,6 +192,9 @@ impl ShellTool {
             crate::truncate::DEFAULT_MAX_LINES,
             crate::truncate::DEFAULT_MAX_BYTES / 1024,
         );
+        if opts.background.is_some() {
+            super::background::offer(&mut params, &mut output_schema, &mut description);
+        }
         Self {
             config,
             proc,
@@ -319,6 +322,12 @@ impl Tool for ShellTool {
         cancel: CancelToken,
         on_update: ToolUpdateSink,
     ) -> Result<ToolResult, ToolError> {
+        // Only when the option is offered: otherwise an unknown parameter is ignored, as in pi.
+        let background = self
+            .opts
+            .background
+            .as_ref()
+            .filter(|_| super::background::requested(&params));
         let input: BashInput = serde_json::from_value(params)
             .map_err(|e| error::invalid(format!("{}: {e}", self.config.name)))?;
 
@@ -479,6 +488,19 @@ impl Tool for ShellTool {
             env_remove: ctx.env_remove,
             shell,
         };
+
+        // A child of the session's token, not of `cancel`: the command outlives this call and the
+        // turn that made it.
+        if let Some(session) = background {
+            return super::background::start(
+                self.proc.clone(),
+                self.config,
+                spec,
+                session.child_token(),
+                timeout,
+            )
+            .await;
+        }
 
         // Pi debounces mid-stream output updates with a 100ms throttle that has BOTH a leading edge
         // AND a scheduled TRAILING-edge `setTimeout` flush (`scheduleOutputUpdate`, bash.ts:158,
@@ -771,7 +793,7 @@ impl Tool for ShellTool {
 /// Pi's `appendStatus = (text, status) => ${text ? `${text}\n\n` : ""}${status}` (bash.ts:377):
 /// the `\n\n` separator is inserted ONLY when there is preceding text, so an empty body produces
 /// the bare status with no leading newlines.
-fn append_status(text: &str, status: &str) -> String {
+pub(super) fn append_status(text: &str, status: &str) -> String {
     if text.is_empty() {
         status.to_string()
     } else {

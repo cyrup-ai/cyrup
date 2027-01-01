@@ -5,6 +5,7 @@
 //! (bash.ts:338-517) — instantiated from two [`bash::ShellToolConfig`] values. The engine lives in
 //! [`bash`] and [`powershell`] holds only its config, mirroring upstream's own file split.
 
+mod background;
 pub mod bash;
 pub mod edit;
 pub mod edit_diff;
