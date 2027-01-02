@@ -625,7 +625,7 @@ impl Desk {
         self.open_children(id);
     }
 
-    /// The subagents of a session whose client got its history hear again.
+    /// The subagents of a session whose client gets its history again.
     fn open_children(&self, parent: &v1::SessionId) {
         let mut sessions = self.sessions();
         let children = sessions
