@@ -41,6 +41,7 @@ pub(crate) mod model_runtime;
 mod nested;
 pub(crate) mod prompt_images;
 mod prompt_update;
+mod prompts;
 mod queue;
 mod queued_turn;
 mod retry;

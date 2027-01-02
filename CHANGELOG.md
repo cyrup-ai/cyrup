@@ -6,6 +6,11 @@ the newest is first. `/changelog` renders this file inside the agent, and a new 
 
 ## Unreleased
 
+### Added
+
+- cyrup speaks the draft of version 2 of the Agent Client Protocol to an editor that asks for it, as
+  an experiment. Every other editor gets version 1 as before.
+
 ### Changed
 
 - An editor that names a session that is gone gets the protocol's own error for it, `-32002` with the
@@ -15,6 +20,8 @@ the newest is first. `/changelog` renders this file inside the agent, and a new 
 
 ### Fixed
 
+- A chat that an editor opened and left for another one before its first message is still there, with its
+  model and thinking level.
 - A stop that an editor sends right after a message is no longer lost while cyrup opens the chat or
   names it.
 

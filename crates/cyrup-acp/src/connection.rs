@@ -250,6 +250,7 @@ impl ClientView {
                 terminal_output: meta_flag("terminal_output"),
                 subagents: caps.subagents.is_some(),
                 cursors: session.is_some_and(|s| s.cursors.is_some()),
+                whole_messages: false,
             },
         }
     }
@@ -301,7 +302,7 @@ impl AcpConnection {
     /// again). The cost is that a client that re-negotiates capabilities mid-connection is answered
     /// with the FIRST view's gating — which is strictly safer than letting a later `initialize`
     /// widen what the agent will emit to a client that has already been told otherwise.
-    fn record_client(&self, view: ClientView) -> &ClientView {
+    pub(crate) fn record_client(&self, view: ClientView) -> &ClientView {
         // `get_or_init` cannot re-enter, so the closure runs at most once.
         self.client.get_or_init(|| view)
     }
@@ -373,7 +374,8 @@ pub async fn serve(
     let cancel = conn.clone();
     let extension = conn.clone();
 
-    let served = Agent
+    let second = crate::v2::agent(conn.clone());
+    let first = Agent
         .v1()
         .name("cyrup-acp")
         // ---- initialize ---------------------------------------------------------------------
@@ -590,8 +592,15 @@ pub async fn serve(
                 })
             },
             agent_client_protocol::on_receive_request!(),
-        )
-        .connect_to(transport)
+        );
+
+    // The client's `initialize` says which of the two gets the connection. Whoever does not ask for v2
+    // talks to the v1 agent, with nothing in between.
+    let served = Agent
+        .protocol_router()
+        .with_v1(first)
+        .with_v2(second)
+        .connect_to(crate::handshake::Handshake(transport))
         .await
         .map_err(AcpError::Transport);
 

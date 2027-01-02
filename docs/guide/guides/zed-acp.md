@@ -328,6 +328,23 @@ CYRUP_NO_MCP_FILES=1 CYRUP_MCP_DIRECT_ONLY=1 CYRUP_ACP_COMMANDS=compact \
 `CYRUP_SKIP_VERSION_CHECK=1` and `CYRUP_NO_PACKAGE_INSTALL=1` turn off everything else, and
 `CYRUP_OFFLINE=1` turns off the model lists too.
 
+**Protocol version 2.** The next version of the protocol is a draft, and cyrup speaks it beside
+version 1. It is an experiment: what it does can change with the draft, in any release of cyrup. An
+editor gets it by asking for `"protocolVersion": 2` in `initialize`, and every other one gets version
+1 as before. What is different, besides what
+[the protocol says](https://agentclientprotocol.com/protocol/v2/draft/overview):
+
+- Notices, subagents, cursors, config options and the output of commands come without asking for them.
+- `session/resume` is the only way to open a chat again, and has the history when you ask for it. It
+  leaves a chat at work as it is.
+- A prompt with an `idempotencyKey` is taken in once, also after a restart.
+- What you send in `_meta.cyrup` goes in `_meta["cyrup.ai/session"]`. cyrup's own requests are listed
+  there too, in the capabilities. Steering is announced as `_meta["cyrup.ai/steering"]`.
+- `auth/logout` answers with an error, as cyrup can be signed in to many providers. `/logout` in a
+  terminal asks which one.
+- cyrup does not offer the optional parts that are not named here, such as the list of work in the
+  background, or stopping one tool alone.
+
 ## Troubleshooting
 
 **Zed reports the agent exited immediately.** Check the `command` path is absolute and executable.

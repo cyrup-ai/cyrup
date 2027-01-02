@@ -641,6 +641,7 @@ mod tests {
             terminal_output: false,
             subagents: false,
             cursors: false,
+            whole_messages: false,
         };
         let updates = startup_updates(Some("No models available."), &fixture(), features);
         let wire = serde_json::to_value(&updates).unwrap();

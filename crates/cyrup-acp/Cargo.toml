@@ -13,7 +13,7 @@ workspace = true
 
 [dependencies]
 # --- the wire ----------------------------------------------------------------------------------
-# Only the `stdio` feature, no `unstable_*`. The rationale — including the `serde_json/preserve_order`
+# The rationale of its features — including the `serde_json/preserve_order`
 # ruling (ACP-Q1) — is on the `[workspace.dependencies]` line; it is not repeated here so there is
 # exactly one place to read it.
 agent-client-protocol = { workspace = true }
@@ -53,6 +53,12 @@ thiserror = { workspace = true }
 tracing = "0.1.44"
 # The id of a compaction, which must not repeat in a session across restarts.
 uuid = { workspace = true }
+# Protocol v2 (`src/v2`): terminal output goes out as base64, an edit as a Git patch, and the session
+# file remembers the key of a prompt only as its hash.
+base64 = { workspace = true }
+serde = { workspace = true }
+sha2 = { workspace = true }
+similar = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

@@ -86,3 +86,4 @@ jobs:
       - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
       - run: cargo build -p cyrup --locked
       - run: python3 .github/acp-kit/run.py --kit acp-tck --cyrup target/debug/cyrup
+      - run: python3 .github/acp-kit/run.py --kit acp-tck --cyrup target/debug/cyrup -- --protocol-version 2

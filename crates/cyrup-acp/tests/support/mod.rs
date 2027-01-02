@@ -161,6 +161,11 @@ impl Client {
         if let Some(id) = id {
             frame["id"] = json!(id);
         }
+        self.send_frame(&frame).await;
+    }
+
+    /// Send a whole frame, such as the answer to a question of the agent.
+    pub async fn send_frame(&mut self, frame: &Value) {
         self.to_agent.send(frame.to_string()).await.unwrap();
     }
 

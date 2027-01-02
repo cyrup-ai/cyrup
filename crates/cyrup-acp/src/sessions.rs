@@ -85,10 +85,11 @@ use std::time::SystemTime;
 
 use agent_client_protocol::v1::schema::{
     CloseSessionRequest, CloseSessionResponse, ContentBlock, ContentChunk, DeleteSessionRequest,
-    DeleteSessionResponse, ForkSessionRequest, ForkSessionResponse, ListSessionsRequest,
-    ListSessionsResponse, LoadSessionRequest, LoadSessionResponse, MessageId, Meta,
-    NewSessionRequest, NewSessionResponse, PromptRequest, PromptResponse, ResumeSessionRequest,
-    ResumeSessionResponse, SessionId, SessionInfo as AcpSessionInfo, SessionUpdate,
+    DeleteSessionResponse, ForkSessionRequest, ForkSessionResponse, ImageContent,
+    ListSessionsRequest, ListSessionsResponse, LoadSessionRequest, LoadSessionResponse, MessageId,
+    Meta, NewSessionRequest, NewSessionResponse, PromptRequest, PromptResponse,
+    ResumeSessionRequest, ResumeSessionResponse, SessionConfigKind, SessionConfigOption,
+    SessionConfigOptionValue, SessionId, SessionInfo as AcpSessionInfo, SessionUpdate,
     SetSessionConfigOptionRequest, SetSessionConfigOptionResponse, SetSessionModeRequest,
     SetSessionModeResponse, ToolCallId as AcpToolCallId, UsageUpdate,
 };
@@ -118,7 +119,10 @@ use crate::setup::SessionSetup;
 use crate::status::{ClientFeatures, CompactionPhase, Status};
 use crate::subagents::{SubagentView, Subagents};
 use crate::translate::bash_exit_code;
-use crate::turn::{RunStarted, RuntimeAgent, TurnAgent, TurnHandle, TurnSink};
+use crate::turn::{
+    PromptReply, RunStarted, RuntimeAgent, TurnAgent, TurnHandle, TurnSink, UserMessages,
+};
+use crate::v2::{Desk, Ticket};
 /// What [`AcpHost::build_runtime`] is asked for.
 #[derive(Clone, Debug)]
 pub struct RuntimeRequest {
@@ -798,6 +802,29 @@ fn replay_tool_result(
     out
 }
 
+fn image_chunk(block: &Content) -> Option<SessionUpdate> {
+    let Content::Image { data, mime_type } = block else {
+        return None;
+    };
+    let image = ImageContent::new(data.clone(), mime_type.clone());
+    let chunk = ContentChunk::new(ContentBlock::Image(image));
+    Some(SessionUpdate::UserMessageChunk(chunk))
+}
+
+fn thought_chunk(block: &Content) -> Option<SessionUpdate> {
+    match block {
+        Content::Thinking {
+            thinking,
+            redacted: false,
+            ..
+        } if !thinking.trim().is_empty() => {
+            let chunk = ContentChunk::new(ContentBlock::from(thinking.to_string()));
+            Some(SessionUpdate::AgentThoughtChunk(chunk))
+        }
+        _ => None,
+    }
+}
+
 /// A session's persisted transcript as the `session/update`s `session/load` replays
 /// (`ACP-214`, `ACP-215`, `ACP-216`).
 ///
@@ -842,6 +869,17 @@ pub fn replay_updates(
                 }
                 continue;
             }
+            ReplayItem::Prompt(entry) if features.whole_messages => {
+                for update in out.iter_mut().rev() {
+                    match update {
+                        SessionUpdate::UserMessageChunk(chunk) if chunk.message_id.is_none() => {
+                            chunk.message_id = Some(MessageId::new(entry.as_str()));
+                        }
+                        _ => break,
+                    }
+                }
+                continue;
+            }
             _ => continue,
         };
         match message.as_ref() {
@@ -852,8 +890,14 @@ pub fn replay_updates(
                         ContentBlock::from(text),
                     )));
                 }
+                if features.whole_messages {
+                    out.extend(content.iter().filter_map(image_chunk));
+                }
             }
             AgentMessage::Core(Message::Assistant(assistant)) => {
+                if features.whole_messages {
+                    out.extend(assistant.content.iter().filter_map(thought_chunk));
+                }
                 let text = joined_text(&assistant.content);
                 if !text.is_empty() {
                     out.push(SessionUpdate::AgentMessageChunk(ContentChunk::new(
@@ -1026,6 +1070,34 @@ impl RestoreGate {
 // The per-session plumbing: the client half, the sinks, the agent, the config pump
 // ---------------------------------------------------------------------------------------------
 
+/// The connection that a manager answers on, by the version of the protocol that it speaks.
+enum Peer {
+    First(ConnectionTo<Client>),
+    Second(Arc<Desk>),
+}
+
+/// How the answer to a prompt goes back: at the end of the turn in protocol v1, and through the desk
+/// in v2.
+pub enum Reply {
+    First(Responder<PromptResponse>),
+    Second(Ticket),
+}
+
+impl PromptReply for Reply {
+    fn deliver(self, result: Result<PromptResponse, agent_client_protocol::Error>) {
+        match self {
+            Self::First(responder) => responder.deliver(result),
+            Self::Second(ticket) => ticket.deliver(result),
+        }
+    }
+
+    fn is_command(&mut self) {
+        if let Self::Second(ticket) = self {
+            ticket.is_command();
+        }
+    }
+}
+
 /// The client half of one connection, or a stand-in for a manager that has none yet.
 ///
 /// [`SessionManager`] is constructed by `AcpConnection::new`, which runs before `connect_to`, and
@@ -1038,6 +1110,8 @@ enum WireClient {
     Live(ConnectionTo<Client>, ClientFeatures),
     /// No connection has been attached. See the type's doc.
     Detached,
+    /// A client of protocol v2.
+    Second(Arc<Desk>, ClientFeatures),
 }
 
 impl TurnSink for WireClient {
@@ -1045,14 +1119,22 @@ impl TurnSink for WireClient {
         match self {
             // `ACP-122` — a `send_notification` that fails must not stop the turn completing.
             Self::Live(cx, _) => cx.notify(session_id, update),
+            Self::Second(desk, _) => desk.show(session_id, update),
             Self::Detached => {}
         }
     }
 
     fn features(&self) -> ClientFeatures {
         match self {
-            Self::Live(_, features) => *features,
+            Self::Live(_, features) | Self::Second(_, features) => *features,
             Self::Detached => ClientFeatures::default(),
+        }
+    }
+
+    fn user_messages(&self) -> Option<&dyn UserMessages> {
+        match self {
+            Self::Second(desk, _) => Some(desk.as_ref()),
+            Self::Live(..) | Self::Detached => None,
         }
     }
 }
@@ -1070,6 +1152,7 @@ impl DialogClient for WireClient {
     > {
         match self {
             Self::Live(cx, _) => cx.request_permission(request),
+            Self::Second(desk, _) => desk.request_permission(request),
             // `ACP-150` — a refusal is answered with the deny default by the bridge, never dropped.
             Self::Detached => Box::pin(async { Err(detached_client()) }),
         }
@@ -1087,13 +1170,16 @@ impl DialogClient for WireClient {
     > {
         match self {
             Self::Live(cx, _) => cx.create_elicitation(request),
+            Self::Second(desk, _) => desk.create_elicitation(request),
             Self::Detached => Box::pin(async { Err(detached_client()) }),
         }
     }
 
     fn complete_elicitation(&self, id: &str) {
-        if let Self::Live(cx, _) = self {
-            cx.complete_elicitation(id);
+        match self {
+            Self::Live(cx, _) => cx.complete_elicitation(id),
+            Self::Second(desk, _) => desk.complete_elicitation(id),
+            Self::Detached => {}
         }
     }
 }
@@ -1113,6 +1199,10 @@ impl TurnSink for WireSink {
 
     fn features(&self) -> ClientFeatures {
         self.0.features()
+    }
+
+    fn user_messages(&self) -> Option<&dyn UserMessages> {
+        self.0.user_messages()
     }
 }
 
@@ -1214,6 +1304,14 @@ impl TurnAgent for AcpTurnAgent {
         message: Arc<cyrup_core::AssistantMessage>,
     ) -> BoxFuture<'a, Option<cyrup_core::EntryId>> {
         self.inner.answer_entry(message)
+    }
+
+    fn prompt_entry<'a>(
+        &'a self,
+        content: Vec<Content>,
+        key: Option<String>,
+    ) -> BoxFuture<'a, Option<cyrup_core::EntryId>> {
+        self.inner.prompt_entry(content, key)
     }
 
     fn abort<'a>(&'a self) -> BoxFuture<'a, ()> {
@@ -1427,7 +1525,7 @@ pub struct SessionManager {
     /// The manager is constructed by `AcpConnection::new`, which runs **before** `connect_to`, so
     /// there is no connection to hand it at construction; every handler has one. `OnceLock` rather
     /// than a field because a connection serves exactly one peer for its whole life.
-    cx: OnceLock<ConnectionTo<Client>>,
+    cx: OnceLock<Peer>,
     /// What `initialize` recorded, shared with the owning [`crate::connection::AcpConnection`].
     /// Read for [`DialogCaps`] (`ACP-147`) when a session's dialog bridge is spawned.
     client: Arc<OnceLock<ClientView>>,
@@ -1447,8 +1545,26 @@ pub struct SessionManager {
     setups: Mutex<HashMap<SessionId, SessionSetup>>,
     /// [`AcpHost::commands`].
     commands: CommandFilter,
+    /// The sessions that gave up the live slot before they had a message, and so have no file to open
+    /// them from. The client still holds their IDs.
+    unwritten: Mutex<HashMap<SessionId, Unwritten>>,
     /// How often the client stopped each session. See [`SessionManager::hand_over`].
     stops: Mutex<HashMap<SessionId, u64>>,
+}
+
+/// What it takes to make a session again that had no message yet.
+#[derive(Clone)]
+struct Unwritten {
+    cwd: AbsCwd,
+    options: Vec<SessionConfigOption>,
+    title_pending: bool,
+}
+
+/// Where a session that is not live comes from.
+enum Source {
+    /// The file, and the directory that it says.
+    File(SessionFile, Option<AbsCwd>),
+    Unwritten(Unwritten),
 }
 
 /// The per-session plumbing [`SessionManager::install`] spawns and [`SessionManager::install`]
@@ -1457,7 +1573,7 @@ struct SessionBinding {
     /// The id this binding serves. `session/cancel` for any other id is a no-op.
     session_id: SessionId,
     /// `ACP-121` / `ACP-153`. Cheap to clone; the actor owns the `Turn`.
-    turn: TurnHandle,
+    turn: TurnHandle<Reply>,
     /// `ACP-077` / `ACP-285`. Aborted when the binding is replaced — its stream would otherwise
     /// outlive the session it describes.
     pump: tokio::task::JoinHandle<()>,
@@ -1636,6 +1752,7 @@ impl SessionManager {
             bound: Mutex::new(None),
             title_lock: tokio::sync::Mutex::new(()),
             setups: Mutex::new(HashMap::new()),
+            unwritten: Mutex::new(HashMap::new()),
             stops: Mutex::new(HashMap::new()),
         }
     }
@@ -1657,7 +1774,20 @@ impl SessionManager {
     /// would have nowhere to send `session/update` — the turn's notifications, the dialog bridge's
     /// permission requests and the config pump all ride this.
     pub fn attach(&self, cx: &ConnectionTo<Client>) {
-        let _ = self.cx.set(cx.clone());
+        let _ = self.cx.set(Peer::First(cx.clone()));
+    }
+
+    /// As [`Self::attach`], for a client that speaks protocol v2. Returns the desk of the connection.
+    pub(crate) fn attach_second(
+        self: &Arc<Self>,
+        cx: &agent_client_protocol::v2::ConnectionTo<Client>,
+    ) -> Arc<Desk> {
+        let desk = || Peer::Second(Desk::new(cx.clone(), Arc::downgrade(self)));
+        match self.cx.get_or_init(desk) {
+            Peer::Second(desk) => Arc::clone(desk),
+            // The router gives a connection to one version, and never to the other after that.
+            Peer::First(_) => Desk::new(cx.clone(), Arc::downgrade(self)),
+        }
     }
 
     /// What the client asked for in `initialize`.
@@ -1670,7 +1800,8 @@ impl SessionManager {
     /// The client half of this connection, or the detached stand-in.
     fn wire(&self) -> Arc<WireClient> {
         Arc::new(match self.cx.get() {
-            Some(cx) => WireClient::Live(cx.clone(), self.features()),
+            Some(Peer::First(cx)) => WireClient::Live(cx.clone(), self.features()),
+            Some(Peer::Second(desk)) => WireClient::Second(Arc::clone(desk), self.features()),
             None => WireClient::Detached,
         })
     }
@@ -1688,7 +1819,7 @@ impl SessionManager {
     }
 
     /// The live turn handle, when its id matches. `ACP-120`'s gate for the cancel path.
-    fn turn_for(&self, id: &SessionId) -> Option<TurnHandle> {
+    fn turn_for(&self, id: &SessionId) -> Option<TurnHandle<Reply>> {
         let bound = self.bound.lock().ok()?;
         let binding = bound.as_ref()?;
         (binding.session_id == *id).then(|| binding.turn.clone())
@@ -1952,6 +2083,7 @@ impl SessionManager {
         self.host.runtime_ready(&session.runtime);
         let runtime = Arc::clone(&session.runtime);
         let binding = self.bind(&session).await;
+        self.keep_unwritten(&session.id).await;
         let previous = self.live.lock().await.replace(session);
 
         // Replace the plumbing in the same breath as the slot; the teardown contract is
@@ -2082,7 +2214,7 @@ impl SessionManager {
         live_file(&self.host.sessions_root(), reported)
     }
 
-    /// The JSONL `session/load` should resume for `id`: the live session's own, else the scan's.
+    /// Where `session/load` opens `id` from: the live session's own file, else [`Self::source`].
     ///
     /// `NEW` (area 4d). The live slot is consulted **first** for the reason on
     /// [`SessionManager::live_session_file`]; [`SessionManager::locate`] is the fallback and stays
@@ -2095,11 +2227,93 @@ impl SessionManager {
     /// # Errors
     ///
     /// As [`SessionManager::locate`], and only from it.
-    async fn load_target(&self, id: &SessionId) -> Result<SessionFile, AcpFailure> {
+    async fn load_target(&self, id: &SessionId) -> Result<Source, AcpFailure> {
         match self.live_session_file(id).await {
-            Some(file) => Ok(file),
-            None => Ok(self.locate(id)?.file),
+            Some(file) => Ok(Source::File(file, None)),
+            None => self.source(id),
         }
+    }
+
+    /// Note what it takes to make the live session again, when it is about to give up the slot to `next`
+    /// and has no file yet.
+    async fn keep_unwritten(&self, next: &SessionId) {
+        let (id, runtime, cwd, title_pending) = {
+            let live = self.live.lock().await;
+            let Some(live) = live.as_ref().filter(|live| live.id != *next) else {
+                return;
+            };
+            let runtime = Arc::clone(&live.runtime);
+            (
+                live.id.clone(),
+                runtime,
+                live.cwd.clone(),
+                live.title_pending,
+            )
+        };
+        let session = runtime.session().await;
+        let Some(path) = session.session_file().await else {
+            return;
+        };
+        if path.exists() {
+            return;
+        }
+        let (_, options) = crate::config_options::session_surface(&session, self.features()).await;
+        if let Ok(mut unwritten) = self.unwritten.lock() {
+            let kept = Unwritten {
+                cwd,
+                options,
+                title_pending,
+            };
+            unwritten.insert(id, kept);
+        }
+    }
+
+    /// Where `id` can be opened from, when it is not live.
+    fn source(&self, id: &SessionId) -> Result<Source, AcpFailure> {
+        let stored = self.locate(id);
+        let stored = stored.map(|stored| Source::File(stored.file, stored.cwd));
+        stored.or_else(|failure| {
+            let unwritten = self.unwritten.lock().ok();
+            let unwritten = unwritten.and_then(|unwritten| unwritten.get(id).cloned());
+            unwritten.map(Source::Unwritten).ok_or(failure)
+        })
+    }
+
+    /// Make a session again that had no message yet, with the options it had.
+    async fn make_again(
+        &self,
+        id: &SessionId,
+        unwritten: Unwritten,
+        cwd: AbsCwd,
+        setup: SessionSetup,
+    ) -> Result<Arc<AgentSessionRuntime>, AcpFailure> {
+        let target = SessionTarget::CreateWithId(id.0.to_string());
+        let runtime = self.build_and_install(id, target, cwd, setup).await?;
+        if let Some(live) = self
+            .live
+            .lock()
+            .await
+            .as_mut()
+            .filter(|live| live.id == *id)
+        {
+            live.title_pending = unwritten.title_pending;
+        }
+        let session = runtime.session().await;
+        let (_, now) = crate::config_options::session_surface(&session, self.features()).await;
+        for option in unwritten
+            .options
+            .iter()
+            .filter(|option| !now.contains(option))
+        {
+            let SessionConfigKind::Select(select) = &option.kind else {
+                continue;
+            };
+            let value = SessionConfigOptionValue::ValueId {
+                value: select.current_value.clone(),
+            };
+            crate::config_options::apply_config_option(&session, &option.id.0, &value).await?;
+        }
+        Ok(runtime)
     }
 
     /// Build a runtime for `stored` at `cwd` and publish it as the live session.
@@ -2172,8 +2386,15 @@ impl SessionManager {
             .enter(
                 || self.get(id),
                 || async {
-                    let stored = self.locate(id)?;
-                    let cwd = stored.cwd.clone().ok_or_else(|| AcpFailure::Internal {
+                    let (file, cwd) = match self.source(id)? {
+                        Source::File(file, cwd) => (file, cwd),
+                        Source::Unwritten(unwritten) => {
+                            let setup = self.remembered_setup(id);
+                            let cwd = unwritten.cwd.clone();
+                            return self.make_again(id, unwritten, cwd, setup).await;
+                        }
+                    };
+                    let cwd = cwd.ok_or_else(|| AcpFailure::Internal {
                         message: format!(
                             "session {id} records no absolute working directory and cannot be \
                              restored"
@@ -2182,7 +2403,7 @@ impl SessionManager {
                     let runtime = self
                         .build_and_install(
                             id,
-                            SessionTarget::Resume(stored.file.path().to_path_buf()),
+                            SessionTarget::Resume(file.path().to_path_buf()),
                             cwd,
                             self.remembered_setup(id),
                         )
@@ -2524,10 +2745,17 @@ impl SessionManager {
                 let session = runtime.session().await;
                 session.copy_to_new_file(&point, cwd.as_path()).await
             }
-            None => {
-                let file = self.locate(&req.session_id)?.file;
-                cyrup_session_svc::copy_session_file(file.path(), &point, cwd.as_path())
-            }
+            None => match self.source(&req.session_id)? {
+                Source::File(file, _) => {
+                    cyrup_session_svc::copy_session_file(file.path(), &point, cwd.as_path())
+                }
+                Source::Unwritten(_) => match &req.cursor_id {
+                    Some(cursor) => {
+                        Err(SessionServiceError::InvalidForkEntry(cursor.0.to_string()))
+                    }
+                    None => Ok(None),
+                },
+            },
         };
         let copied = copied.map_err(|error| match error {
             SessionServiceError::InvalidForkEntry(cursor) => AcpFailure::InvalidParams {
@@ -2608,23 +2836,70 @@ impl SessionManager {
         // [`SessionManager::load_target`]: a session that has not yet written an assistant message
         // has no `*.jsonl` for `locate` to find, and answering `Unknown sessionId` for the session
         // that is live in the slot at that moment is the bug.
-        let file = self.load_target(id).await?;
+        let source = self.load_target(id).await?;
 
         // Upstream's `opts?.cwd ?? stored.cwd`: the request's cwd wins, because a client that moved
         // a project is telling the agent where it is now.
         let runtime = self
             .gate
-            .rebuild(|| {
-                self.build_and_install(
-                    id,
-                    SessionTarget::Resume(file.path().to_path_buf()),
-                    cwd.clone(),
-                    setup,
-                )
+            .rebuild(|| async {
+                match source {
+                    Source::File(file, _) => {
+                        let target = SessionTarget::Resume(file.path().to_path_buf());
+                        self.build_and_install(id, target, cwd.clone(), setup).await
+                    }
+                    Source::Unwritten(unwritten) => {
+                        self.make_again(id, unwritten, cwd.clone(), setup).await
+                    }
+                }
             })
             .await?;
 
         Ok((runtime.session().await, cwd))
+    }
+
+    /// As [`Self::prepare_load`], for a client that speaks protocol v2: a session that is open and at
+    /// work, or that the client opens as it is, stays as it is.
+    pub(crate) async fn prepare_reopen(
+        &self,
+        req: &LoadSessionRequest,
+    ) -> Result<LoadOutcome, AcpFailure> {
+        let setup = SessionSetup::read(
+            &req.mcp_servers,
+            req.system_prompt.as_ref(),
+            req.meta.as_ref(),
+        )?;
+        let cwd = AbsCwd::parse(req.cwd.clone())?;
+        let Some(session) = self.as_it_is(&req.session_id, &cwd, &setup).await else {
+            return self.prepare_load(req).await;
+        };
+        let replay = replay_updates(&session.replay_items().await, &cwd, self.features());
+        let (modes, options) =
+            crate::config_options::session_surface(&session, self.features()).await;
+        Ok(LoadOutcome {
+            session_id: req.session_id.clone(),
+            replay,
+            response: LoadSessionResponse::new()
+                .modes(modes)
+                .config_options(options),
+            follow_up: reopened_updates(&session, &self.commands, self.features()).await,
+        })
+    }
+
+    async fn as_it_is(
+        &self,
+        id: &SessionId,
+        cwd: &AbsCwd,
+        setup: &SessionSetup,
+    ) -> Option<Arc<AgentSession>> {
+        let (runtime, same_cwd) = {
+            let live = self.live.lock().await;
+            let live = live.as_ref().filter(|live| live.id == *id)?;
+            (Arc::clone(&live.runtime), live.cwd == *cwd)
+        };
+        let session = runtime.session().await;
+        let is_same = same_cwd && self.remembered_setup(id) == *setup;
+        (is_same || session.is_run_active()).then_some(session)
     }
 
     /// Drive `session/load` end to end: replay, then the response, then the command advertisement
@@ -2963,31 +3238,39 @@ impl SessionManager {
         &self,
         req: &ListSessionsRequest,
     ) -> Result<HandlerOutcome<ListSessionsResponse>, AcpFailure> {
-        let root = self.host.sessions_root();
         let effective_cwd = match req.cwd.clone() {
             Some(cwd) => Some(cwd),
             None => self.last_cwd().await.map(|c| c.as_path().to_path_buf()),
         };
+        self.list_page(effective_cwd.as_deref(), req.cursor.as_deref())
+            .map(HandlerOutcome::plain)
+    }
+
+    /// One page of the stored sessions: of the project in `cwd`, or of all.
+    pub(crate) fn list_page(
+        &self,
+        cwd: Option<&Path>,
+        cursor: Option<&str>,
+    ) -> Result<ListSessionsResponse, AcpFailure> {
+        let root = self.host.sessions_root();
 
         // `ACP-207`'s note, made structural: the cwd filter and `ACP-206`'s projection drop both
         // run BEFORE the slice, because `nextCursor` is computed against the surviving length and
         // filtering after the slice silently shrinks pages.
-        let rows: Vec<AcpSessionInfo> = list_rows(&root, effective_cwd.as_deref())
+        let rows: Vec<AcpSessionInfo> = list_rows(&root, cwd)
             .iter()
             .filter_map(to_acp_row)
             .collect();
 
-        let start = parse_cursor(req.cursor.as_deref())?;
+        let start = parse_cursor(cursor)?;
         let page: Vec<AcpSessionInfo> = rows.iter().skip(start).take(PAGE_SIZE).cloned().collect();
         let next = start.saturating_add(PAGE_SIZE);
         let next_cursor = (next < rows.len()).then(|| next.to_string());
 
-        Ok(HandlerOutcome::plain(
-            ListSessionsResponse::new(page)
-                .next_cursor(next_cursor)
-                // Required: without it the key is omitted, where upstream emits `"_meta":{}`.
-                .meta(Meta::new()),
-        ))
+        Ok(ListSessionsResponse::new(page)
+            .next_cursor(next_cursor)
+            // Required: without it the key is omitted, where upstream emits `"_meta":{}`.
+            .meta(Meta::new()))
     }
 
     /// `session/delete` (`ACP-218`, `ACP-219`, `ACP-224`).
@@ -3053,6 +3336,9 @@ impl SessionManager {
         // that case; `find_stored` is the fallback for a session that is merely on disk.
         let live_path = self.retire(&req.session_id).await;
         self.remember_setup(&req.session_id, SessionSetup::default());
+        if let Ok(mut unwritten) = self.unwritten.lock() {
+            unwritten.remove(&req.session_id);
+        }
 
         let file = live_path
             .and_then(|path| SessionFile::resolve(&root, &path).ok())
@@ -3180,10 +3466,20 @@ impl SessionManager {
         // Read here, on the dispatch loop, so that every later `session/cancel` counts.
         let stops = *self.stops().entry(req.session_id.clone()).or_default();
         cx.spawn(async move {
-            this.serve_prompt(req, responder, stops).await;
+            this.serve_prompt(req, Reply::First(responder), stops).await;
             Ok(())
         })?;
         Ok(())
+    }
+
+    /// A prompt of a client that speaks protocol v2, which its desk hands over one at a time.
+    pub(crate) fn serve_second(
+        self: &Arc<Self>,
+        req: PromptRequest,
+        ticket: Ticket,
+    ) -> impl Future<Output = ()> + use<> {
+        let stops = *self.stops().entry(req.session_id.clone()).or_default();
+        Arc::clone(self).serve_prompt(req, Reply::Second(ticket), stops)
     }
 
     /// `session/prompt`'s body, off the dispatch loop (`ACP-153`, `ACP-158`, `ACP-282`).
@@ -3205,12 +3501,7 @@ impl SessionManager {
     /// built-in, so it is not intercepted, and it reaches `AgentSession::prepare_and_assemble` with
     /// its `$1` intact — which is where cyrup expands templates and why `slash-commands.ts` is cut
     /// outright.
-    async fn serve_prompt(
-        self: Arc<Self>,
-        req: PromptRequest,
-        responder: Responder<PromptResponse>,
-        stops: u64,
-    ) {
+    async fn serve_prompt(self: Arc<Self>, req: PromptRequest, mut reply: Reply, stops: u64) {
         // 1.
         let (text, images) = crate::commands::prompt_to_user_input(&req.prompt);
 
@@ -3218,7 +3509,7 @@ impl SessionManager {
         let runtime = match self.restore_session(&req.session_id).await {
             Ok(runtime) => runtime,
             Err(failure) => {
-                let _ = responder.respond_with_error(failure.into());
+                reply.deliver(Err(failure.into()));
                 return;
             }
         };
@@ -3227,7 +3518,7 @@ impl SessionManager {
         if let Some((builtin, raw)) = crate::commands::intercept(&text, !images.is_empty())
             && self.commands.wants(builtin.name())
         {
-            self.serve_builtin(&req.session_id, builtin, &raw, &runtime, responder)
+            self.serve_builtin(&req.session_id, builtin, &raw, &runtime, reply)
                 .await;
             return;
         }
@@ -3242,21 +3533,22 @@ impl SessionManager {
             // installed a different session in between, which for a one-live-session connection
             // means the client asked for one. The prompt is for a session that is no longer this
             // connection's, which is exactly `Unknown sessionId`.
-            let _ = responder.respond_with_error(Self::unknown_session(&req.session_id).into());
+            reply.deliver(Err(Self::unknown_session(&req.session_id).into()));
             return;
         };
         // An extension's command that the editor turned off is text like any other. Prompt templates
         // and skills are the user's, and still count.
-        let turned_off = match crate::commands::command_name(&text) {
-            Some(name) if !self.commands.wants(name) => runtime
-                .session()
-                .await
-                .ext_host()
-                .registry()
-                .has_command(name)
-                .unwrap_or(false),
-            _ => false,
-        };
+        let mut turned_off = false;
+        if let Some(name) = crate::commands::command_name(&text) {
+            let session = runtime.session().await;
+            let registry = session.ext_host().registry();
+            if registry.has_command(name).unwrap_or(false) {
+                turned_off = !self.commands.wants(name);
+                if !turned_off {
+                    reply.is_command();
+                }
+            }
+        }
         let input = UserInput {
             text,
             images,
@@ -3268,7 +3560,7 @@ impl SessionManager {
             // cyrup expands templates server-side (`ACP-266`). This is the flag that makes it so.
             expand_templates: !turned_off,
         };
-        self.hand_over(&turn, &req.session_id, input, responder, stops);
+        self.hand_over(&turn, &req.session_id, input, reply, stops);
     }
 
     /// Name a `session/new` session from its first prompt that has text (`ACP-299`).
@@ -3351,7 +3643,7 @@ impl SessionManager {
         builtin: crate::commands::Builtin,
         raw_args: &str,
         runtime: &Arc<AgentSessionRuntime>,
-        responder: Responder<PromptResponse>,
+        mut reply: Reply,
     ) {
         // `ACP-291` — the id was already validated by `restore_session`'s `locate`, and it is
         // re-parsed rather than transmuted because `/export` composes a filesystem path from it and
@@ -3359,17 +3651,18 @@ impl SessionManager {
         let parsed = match AcpSessionId::parse(&session_id.0) {
             Ok(parsed) => parsed,
             Err(failure) => {
-                let _ = responder.respond_with_error(failure.into());
+                reply.deliver(Err(failure.into()));
                 return;
             }
         };
         let cwd = match self.live.lock().await.as_ref().map(|s| s.cwd.clone()) {
             Some(cwd) => cwd,
             None => {
-                let _ = responder.respond_with_error(Self::unknown_session(session_id).into());
+                reply.deliver(Err(Self::unknown_session(session_id).into()));
                 return;
             }
         };
+        reply.is_command();
         let session = runtime.session().await;
         let rename_echo = self.rename_echo_for(session_id);
         // `ACP-299` — `/name` and the auto-title are serialised; see `title_lock`.
@@ -3387,11 +3680,12 @@ impl SessionManager {
                 }
                 // Every built-in ends the turn — upstream returns `stopReason: 'end_turn'` from
                 // each arm, and none of them starts a run.
-                let _ =
-                    responder.respond(PromptResponse::new(crate::commands::BUILTIN_STOP_REASON));
+                reply.deliver(Ok(PromptResponse::new(
+                    crate::commands::BUILTIN_STOP_REASON,
+                )));
             }
             Err(failure) => {
-                let _ = responder.respond_with_error(failure.into());
+                reply.deliver(Err(failure.into()));
             }
         }
     }
@@ -3433,23 +3727,27 @@ impl SessionManager {
     /// the hand-over: a stop comes either before it, and is seen, or after it, and reaches the turn.
     fn hand_over(
         &self,
-        turn: &TurnHandle,
+        turn: &TurnHandle<Reply>,
         id: &SessionId,
         input: UserInput,
-        responder: Responder<PromptResponse>,
+        reply: Reply,
         stops: u64,
     ) {
-        let now = self.stops();
-        if now.get(id).is_some_and(|now| *now != stops) {
-            let _ = responder.respond(PromptResponse::new(
-                agent_client_protocol::v1::schema::StopReason::Cancelled,
-            ));
-            return;
-        }
-        if let Err(responder) = turn.prompt(id.clone(), input, responder) {
-            // The actor is gone: the session was replaced under this request. The prompt must still be answered, or the
-            // client waits for it forever.
-            let _ = responder.respond_with_error(Self::unknown_session(id).into());
+        // Answered without the lock: the answer can start the next prompt, which needs it.
+        let refused = {
+            let now = self.stops();
+            if now.get(id).is_some_and(|now| *now != stops) {
+                let stopped = agent_client_protocol::v1::schema::StopReason::Cancelled;
+                Err((reply, Ok(PromptResponse::new(stopped))))
+            } else {
+                // When the actor is gone, the session was replaced under this request. The prompt must
+                // still be answered, or the client waits for it forever.
+                turn.prompt(id.clone(), input, reply)
+                    .map_err(|reply| (reply, Err(Self::unknown_session(id).into())))
+            }
+        };
+        if let Err((reply, answer)) = refused {
+            reply.deliver(answer);
         }
     }
 }
@@ -4861,10 +5159,10 @@ mod tests {
         );
         let mgr = SessionManager::new(host_at(tmp.path()));
 
-        let file = mgr
-            .load_target(&SessionId::new("stored_one"))
-            .await
-            .unwrap();
+        let found = mgr.load_target(&SessionId::new("stored_one")).await;
+        let Ok(Source::File(file, _)) = found else {
+            panic!("the stored session is not found");
+        };
         assert_eq!(file.path(), path);
 
         assert_eq!(

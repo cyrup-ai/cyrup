@@ -70,6 +70,7 @@ dependencies = [
  "serde_json",
  "serde_with",
  "strum 0.28.0",
+ "uuid",
 ]
 
 [[package]]
@@ -1467,6 +1468,7 @@ version = "0.3.0"
 dependencies = [
  "agent-client-protocol",
  "async-trait",
+ "base64 0.22.1",
  "cyrup-config",
  "cyrup-core",
  "cyrup-ext",
@@ -1477,7 +1479,10 @@ dependencies = [
  "cyrup-session-svc",
  "cyrup-tools",
  "futures",
+ "serde",
  "serde_json",
+ "sha2 0.10.9",
+ "similar",
  "tempfile",
  "thiserror 2.0.18",
  "tokio",
