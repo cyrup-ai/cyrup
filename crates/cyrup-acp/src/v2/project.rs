@@ -498,7 +498,9 @@ fn mcp_server(server: &v2::McpServer) -> Result<(&str, v1::McpServer), AcpFailur
     Ok(match server {
         v2::McpServer::Http(http) => {
             let headers = carry(&http.headers).ok_or_else(cannot)?;
-            let to = v1::McpServerHttp::new(http.name.clone(), http.url.clone()).headers(headers);
+            let to = v1::McpServerHttp::new(http.name.clone(), http.url.clone())
+                .headers(headers)
+                .meta(http.meta.clone());
             (&http.name, v1::McpServer::Http(to))
         }
         v2::McpServer::Stdio(stdio) => {
@@ -506,7 +508,8 @@ fn mcp_server(server: &v2::McpServer) -> Result<(&str, v1::McpServer), AcpFailur
             let env = carry(&stdio.env).ok_or_else(cannot)?;
             let to = v1::McpServerStdio::new(stdio.name.clone(), command)
                 .args(stdio.args.clone())
-                .env(env);
+                .env(env)
+                .meta(stdio.meta.clone());
             (&stdio.name, v1::McpServer::Stdio(to))
         }
         _ => return Err(invalid("MCP servers can use stdio or http")),
@@ -586,10 +589,16 @@ mod tests {
     fn a_setup_takes_what_v1_takes_and_refuses_two_servers_of_one_name() {
         let own = json!({ "compactAt": { "tokens": 1000 } });
         let meta = v2::Meta::from_iter([(super::super::SETUP_KEY.to_owned(), own.clone())]);
-        let server = v2::McpServer::Http(v2::McpServerHttp::new("build", "http://127.0.0.1:1/mcp"));
+        let about = json!({ "requestTimeoutMs": 5 });
+        let of_server = v2::Meta::from_iter([("cyrup".to_owned(), about.clone())]);
+        let server = v2::McpServerHttp::new("build", "http://127.0.0.1:1/mcp").meta(of_server);
+        let server = v2::McpServer::Http(server);
         let setup = Setup::read(std::slice::from_ref(&server), None, Some(meta)).unwrap();
         assert_eq!(setup.meta.unwrap()["cyrup"], own);
-        assert_eq!(setup.mcp_servers.len(), 1);
+        let v1::McpServer::Http(kept) = &setup.mcp_servers[0] else {
+            panic!("it speaks HTTP");
+        };
+        assert_eq!(kept.meta.as_ref().unwrap()["cyrup"], about);
         let twice = Setup::read(&[server.clone(), server], None, None);
         assert!(matches!(twice, Err(AcpFailure::InvalidParams { .. })));
     }
