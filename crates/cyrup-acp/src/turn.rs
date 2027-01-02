@@ -1484,7 +1484,7 @@ impl<R: PromptReply> TurnActor<R> {
     /// `session/prompt` (`ACP-121`, `ACP-124`, `ACP-126`, `ACP-153`).
     fn on_prompt(&mut self, session_id: SessionId, input: UserInput, reply: R) {
         // `ACP-120` — a prompt for an id this connection never issued is `Unknown sessionId: <id>`
-        // at -32602. The message is `SessionManager::unknown_session`'s, called rather than
+        // at -32002. The message is `SessionManager::unknown_session`'s, called rather than
         // rebuilt so there is exactly one copy of a string Zed shows the user verbatim.
         if session_id != self.session_id {
             reply.deliver(Err(SessionManager::unknown_session(&session_id).into()));
@@ -3504,7 +3504,7 @@ mod tests {
     }
 
     /// ACP-120 — a prompt naming a session this connection never issued is `Unknown sessionId:
-    /// <id>` at -32602, and does not disturb the live turn.
+    /// <id>` at -32002, and does not disturb the live turn.
     #[tokio::test]
     async fn a_prompt_for_an_unknown_session_is_rejected_by_the_turn() {
         let h = Harness::new();
@@ -3520,7 +3520,7 @@ mod tests {
         h.settle_scheduler().await;
         assert_eq!(
             h.answers.taken(),
-            vec![Err(crate::error::INVALID_PARAMS_CODE)]
+            vec![Err(crate::error::RESOURCE_NOT_FOUND_CODE)]
         );
         assert_eq!(
             FakeAgent::read(&h.agent.folds),
@@ -3632,7 +3632,7 @@ mod tests {
         h.settle_scheduler().await;
         assert_eq!(
             h.answers.taken(),
-            vec![Err(crate::error::INVALID_PARAMS_CODE)],
+            vec![Err(crate::error::RESOURCE_NOT_FOUND_CODE)],
             "the old id is no longer this connection's session"
         );
 

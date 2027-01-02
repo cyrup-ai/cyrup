@@ -232,7 +232,10 @@ pub fn agent_capabilities(embedded_context: bool) -> AgentCapabilities {
 /// Port of pi-acp v0.0.33 `auth.ts`'s `getAuthMethods`, called from `agent.ts`'s `initialize` —
 /// the one place `supportsTerminalAuthMeta` is computed rather than defaulted.
 ///
-/// Exactly one method is ever advertised, and it is `AuthMethod::Terminal`: 2.1.0 models the
+/// A client that can run neither kind of terminal sign-in gets no method at all: the protocol lets
+/// an agent offer one only to a client that said it can.
+///
+/// One method is advertised to every other client, and it is `AuthMethod::Terminal`: 2.1.0 models the
 /// registry `type`/`args`/`env` triple first-class, so upstream's `method as AuthMethod` cast
 /// disappears. `args` is [`crate::TERMINAL_LOGIN_ARG`], whose cross-test against the binary's
 /// `acp_terminal_login_cmd::SUBCOMMAND` is what keeps "what the client is told to send" and "what
@@ -254,15 +257,15 @@ pub fn agent_capabilities(embedded_context: bool) -> AgentCapabilities {
 /// schema-imposed divergence with no handler-side fix.
 #[must_use]
 pub fn auth_methods(view: &ClientView) -> Vec<AuthMethod> {
-    let mut method = AuthMethodTerminal::new(CYRUP_SETUP_METHOD_ID, CYRUP_SETUP_METHOD_NAME)
-        .description(CYRUP_SETUP_METHOD_DESCRIPTION.to_string())
-        .args(vec![crate::TERMINAL_LOGIN_ARG.to_string()])
-        .env(HashMap::new());
+    if !view.auth_terminal && !view.terminal_auth_meta {
+        return Vec::new();
+    }
+    let mut method = terminal_login();
 
     // Upstream's `if (supportsTerminalAuthMeta)`, gated per `ACP-012` on the client's own STRICT
     // `=== true` probe — which `ClientView::from_request` has already evaluated — and additionally
     // suppressed when the typed capability made it redundant.
-    if !view.auth_terminal && view.terminal_auth_meta {
+    if !view.auth_terminal {
         let mut launch = Meta::new();
         // `ACP-013` — name THIS executable. Upstream sniffed `argv[0]`/`argv[1]` for a
         // node-plus-`.js` pair and fell back to a bare `pi-acp` on PATH, a heuristic that produces
@@ -287,6 +290,14 @@ pub fn auth_methods(view: &ClientView) -> Vec<AuthMethod> {
     vec![AuthMethod::Terminal(method)]
 }
 
+/// The sign-in in a terminal, in the protocol's own shape.
+fn terminal_login() -> AuthMethodTerminal {
+    AuthMethodTerminal::new(CYRUP_SETUP_METHOD_ID, CYRUP_SETUP_METHOD_NAME)
+        .description(CYRUP_SETUP_METHOD_DESCRIPTION.to_string())
+        .args(vec![crate::TERMINAL_LOGIN_ARG.to_string()])
+        .env(HashMap::new())
+}
+
 /// The auth-method list attached to an `AUTH_REQUIRED` error payload (`ACP-016`, `ACP-022`).
 ///
 /// Upstream calls `getAuthMethods()` with **no options** at its three error sites, which defaults
@@ -298,8 +309,7 @@ pub fn auth_methods(view: &ClientView) -> Vec<AuthMethod> {
 ///
 /// **What differs.** [`auth_methods`] gates the `_meta` shim on the client's own strict probe; an
 /// error is raised from sites that hold no [`ClientView`] (the turn-settle boundary, a command
-/// arm), so it is built against [`ClientView::default`] — every capability off — and the shim is
-/// therefore never attached to an error.
+/// arm), so it is the typed method for every client, and the shim is never attached to an error.
 ///
 /// **What it costs.** A pre-2.1 Zed that reads the button out of `data.authMethods[0]._meta` sees
 /// no button on the *error*; it still sees one in the `initialize` response, which is where it
@@ -307,7 +317,7 @@ pub fn auth_methods(view: &ClientView) -> Vec<AuthMethod> {
 /// not ask for it is the worse half of the trade, because it is unconditional.
 #[must_use]
 pub fn auth_methods_for_error() -> Vec<AuthMethod> {
-    auth_methods(&ClientView::default())
+    vec![AuthMethod::Terminal(terminal_login())]
 }
 
 // ===================================================================================================
@@ -1187,9 +1197,14 @@ mod tests {
     /// typed terminal shape with `args` equal to the advertised token.
     #[test]
     fn one_terminal_auth_method_with_the_registry_shape() {
-        let view = ClientView::default();
+        let view = ClientView {
+            auth_terminal: true,
+            ..ClientView::default()
+        };
         let methods = auth_methods(&view);
-        assert_eq!(methods.len(), 1, "ACP-010: exactly one method, always");
+        assert_eq!(methods.len(), 1, "ACP-010: exactly one method");
+        // A client that can run no terminal sign-in is offered none.
+        assert!(auth_methods(&ClientView::default()).is_empty());
         assert_eq!(methods[0].id().to_string(), "cyrup_terminal_login");
         assert_eq!(methods[0].name(), "Launch cyrup in the terminal");
 
@@ -1208,7 +1223,7 @@ mod tests {
             json["args"][0],
             serde_json::json!(crate::TERMINAL_LOGIN_ARG)
         );
-        // No shim for a client that asked for neither.
+        // No shim for a client that has the typed capability.
         assert!(
             json.get("_meta").is_none(),
             "ACP-012: no `_meta` when the probe is absent"
@@ -1252,7 +1267,6 @@ mod tests {
         // The typed negotiation makes the shim redundant, and the shim is then absent entirely.
         assert!(probed(true, true).get("_meta").is_none());
         assert!(probed(true, false).get("_meta").is_none());
-        assert!(probed(false, false).get("_meta").is_none());
     }
 
     /// The gate is fed by the client's own STRICT `=== true` probe, end to end from an
@@ -1264,8 +1278,7 @@ mod tests {
         let req = InitializeRequest::new(ProtocolVersion::V1)
             .client_capabilities(ClientCapabilities::new().meta(meta));
         let view = ClientView::from_request(&req);
-        let json = serde_json::to_value(&auth_methods(&view)[0]).unwrap();
-        assert!(json.get("_meta").is_none());
+        assert!(auth_methods(&view).is_empty());
 
         // And the typed path, which is the one a current Zed is expected to take.
         let typed = InitializeRequest::new(ProtocolVersion::V1).client_capabilities(

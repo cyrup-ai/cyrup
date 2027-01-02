@@ -518,3 +518,22 @@ fn acp302_a_model_change_publishes_the_new_window() {
         assert_eq!(usage[0]["params"]["update"]["size"], 32_000);
     });
 }
+
+/// The title is the first thing a client sees of a prompt, and a stop that follows it counts. cyrup
+/// used to drop it when the prompt had not reached the turn yet.
+#[test]
+fn a_stop_right_after_the_title_ends_the_prompt() {
+    in_local_set(|| async {
+        for _ in 0..20 {
+            let mut h = Harness::start(vec![ok()]).await;
+            let session = h.open_session().await;
+            let prompt = json!({"sessionId": session, "prompt": [text("hello")]});
+            let id = h.client.request("session/prompt", prompt).await;
+            h.client
+                .notify("session/cancel", json!({"sessionId": session}))
+                .await;
+            let response = h.client.response_to(id).await;
+            assert_eq!(response["result"]["stopReason"], "cancelled", "{response}");
+        }
+    });
+}

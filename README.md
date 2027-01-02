@@ -324,7 +324,9 @@ cargo doc --workspace --no-deps                        # every lib and bin; rust
 
 Run clippy. The no-panic policy is expressed as `[workspace.lints.clippy]` denials, and clippy tool
 lints do not fire under `cargo build` or `cargo test`. CI (`.github/workflows/checks.yml`)
-runs them on each pull request, and the tests on Windows, Linux and macOS. It does not run
+runs them on each pull request, and the tests on Windows, Linux and macOS. It also runs the
+[test kit of the Agent Client Protocol](https://github.com/agentclientprotocol/acp-tck) against
+`cyrup --acp`, as `.github/acp-kit/run.py` does on your computer. It does not run
 `feature-matrix` or the integration suite, so run those yourself. All three clippy surfaces are at zero findings; the three commands above are
 three different surfaces, because `--workspace` reaches neither `cyrup-ext-sdk` (it compiles to
 `wasm32-wasip2`) nor `cyrup-it` (it is behind `required-features`). The gated-harness one needs

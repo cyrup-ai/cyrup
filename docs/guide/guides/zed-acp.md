@@ -64,8 +64,8 @@ Without `cwd`, the editor passes the project directory when it creates a session
 ## Credentials
 
 Creating a session does not need credentials. Sending a prompt does. If no provider is configured,
-the prompt fails with an `auth_required` error rather than a crash, and the client offers one
-method, *Launch cyrup in the terminal*, which runs:
+the prompt fails with an `auth_required` error rather than a crash. An editor that says it can open a
+terminal offers one method, *Launch cyrup in the terminal*, which runs:
 
 ```sh
 cyrup --terminal-login

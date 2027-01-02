@@ -4,6 +4,20 @@ All notable changes to cyrup are recorded here. Each released version gets a `##
 the newest is first. `/changelog` renders this file inside the agent, and a new entry raises the
 "What's New" notice on the next start.
 
+## Unreleased
+
+### Changed
+
+- An editor that names a session that is gone gets the protocol's own error for it, `-32002` with the
+  session's ID, instead of `-32602`. The sentence is the same.
+- `session/list` refuses a cursor that it did not give, instead of starting at the first page again.
+- cyrup offers the sign-in in a terminal only to an editor that says it can open one.
+
+### Fixed
+
+- A stop that an editor sends right after a message is no longer lost while cyrup opens the chat or
+  names it.
+
 ## 0.3.0 - 2026-12-31
 
 ### Editors

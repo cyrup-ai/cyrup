@@ -32,6 +32,9 @@ pub const AUTH_REQUIRED_CODE: i32 = -32000;
 /// `-32602`, JSON-RPC's `Invalid params`.
 pub const INVALID_PARAMS_CODE: i32 = -32602;
 
+/// `-32002`, the protocol's `Resource not found`.
+pub const RESOURCE_NOT_FOUND_CODE: i32 = -32002;
+
 /// `-32603`, JSON-RPC's `Internal error`.
 pub const INTERNAL_ERROR_CODE: i32 = -32603;
 
@@ -65,6 +68,9 @@ pub enum AcpFailure {
     AuthRequired { detail: String },
     /// `-32602`. The client sent something this agent cannot act on.
     InvalidParams { message: String },
+    /// `-32002`. No session has this id. `data.sessionId` names it, as the protocol asks, so that a
+    /// client can tell a chat that is gone from a request that is wrong.
+    UnknownSession { session_id: String },
     /// `-32603`. Everything else.
     Internal { message: String },
 }
@@ -259,6 +265,7 @@ impl AcpFailure {
         match self {
             AcpFailure::AuthRequired { .. } => AUTH_REQUIRED_CODE,
             AcpFailure::InvalidParams { .. } => INVALID_PARAMS_CODE,
+            AcpFailure::UnknownSession { .. } => RESOURCE_NOT_FOUND_CODE,
             AcpFailure::Internal { .. } => INTERNAL_ERROR_CODE,
         }
     }
@@ -286,6 +293,11 @@ impl AcpFailure {
             AcpFailure::InvalidParams { message } => {
                 agent_client_protocol::Error::new(INVALID_PARAMS_CODE, message)
             }
+            AcpFailure::UnknownSession { session_id } => agent_client_protocol::Error::new(
+                RESOURCE_NOT_FOUND_CODE,
+                format!("Unknown sessionId: {session_id}"),
+            )
+            .data(serde_json::json!({ "sessionId": session_id })),
             AcpFailure::Internal { message } => match provider_sentence(&message) {
                 Some(sentence) => agent_client_protocol::Error::new(INTERNAL_ERROR_CODE, sentence)
                     .data(serde_json::json!({ "detail": message })),
@@ -535,6 +547,10 @@ mod tests {
         assert_eq!(
             i32::from(SchemaErrorCode::InvalidParams),
             INVALID_PARAMS_CODE
+        );
+        assert_eq!(
+            i32::from(SchemaErrorCode::ResourceNotFound),
+            RESOURCE_NOT_FOUND_CODE
         );
         assert_eq!(
             i32::from(SchemaErrorCode::InternalError),
