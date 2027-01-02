@@ -2089,6 +2089,7 @@ mod tests {
                 terminal_output: false,
                 subagents: false,
                 cursors: false,
+                whole_messages: false,
             });
             let notice = serde_json::to_value(&notice).unwrap();
             assert_eq!(notice["sessionUpdate"], json!("notice"));

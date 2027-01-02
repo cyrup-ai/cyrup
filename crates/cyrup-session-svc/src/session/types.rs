@@ -190,6 +190,8 @@ pub enum ReplayItem {
     /// The message immediately preceding it is an answer, and this is its entry: a conversation can
     /// go on from there ([`CopyPoint::Answer`]).
     Answer(cyrup_core::EntryId),
+    /// The message immediately preceding it is the person's, and this is its entry.
+    Prompt(cyrup_core::EntryId),
     /// What the compaction / branch summary immediately preceding it cost — pi's synthesised
     /// `{type: "compaction_cost", kind, usage}` (`interactive-mode.ts:3790-3792`).
     CompactionCost {

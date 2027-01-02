@@ -53,7 +53,7 @@ use agent_client_protocol::v1::schema::{
 };
 use agent_client_protocol::v1::{ConnectionTo, Responder};
 use agent_client_protocol::{BoxFuture, Client};
-use cyrup_core::{AssistantMessage, EntryId, EventStream};
+use cyrup_core::{AssistantMessage, Content, EntryId, EventStream};
 use cyrup_session_svc::{
     AgentMessage, AgentSession, AgentSessionEvent, AgentSessionRuntime, ChildAgentEvent,
     CompactionReason, PromptAccepted, PromptOptions, SessionServiceError, Steer, Steered,
@@ -100,6 +100,10 @@ pub trait PromptReply: Send + 'static {
     /// must not stop the turn from completing, and a propagated `Err` out of the spawned task
     /// tears down the whole connection (`ACP-057`, `ACP-122`).
     fn deliver(self, result: Result<PromptResponse, agent_client_protocol::Error>);
+
+    /// The prompt is a command that runs here, and will be no message of the conversation. Called
+    /// before the command says anything.
+    fn is_command(&mut self) {}
 }
 
 /// Port of pi-acp v0.0.33 `session.ts`'s `PendingTurn { resolve, reject }` pair @v0.0.33 — one
@@ -651,6 +655,17 @@ pub fn status_updates(
 // The two seams the actor is written against
 // ---------------------------------------------------------------------------------------------
 
+/// Hears about each message of a person that the session takes in. Protocol v2 answers a prompt then,
+/// and not at the end of the turn.
+pub trait UserMessages: Send + Sync {
+    /// The key to remember with the message of the prompt that is about to be taken in, if the
+    /// client gave it one.
+    fn key(&self, session_id: &SessionId) -> Option<String>;
+
+    /// `content` is in the conversation now, at `entry`.
+    fn taken_in(&self, session_id: &SessionId, entry: Option<EntryId>, content: &[Content]);
+}
+
 /// Where a `session/update` notification goes.
 ///
 /// # `ACP-155` — this being a plain `fn` is the whole mechanism
@@ -674,6 +689,11 @@ pub trait TurnSink: Send + 'static {
     /// What the peer asked for in `initialize`. Nothing, unless the implementor knows better.
     fn features(&self) -> ClientFeatures {
         ClientFeatures::default()
+    }
+
+    /// Who wants to hear about the person's messages.
+    fn user_messages(&self) -> Option<&dyn UserMessages> {
+        None
     }
 
     /// Enqueue `status` as whatever this peer can show, if anything.
@@ -759,6 +779,17 @@ pub trait TurnAgent: Send + Sync + 'static {
         message: Arc<AssistantMessage>,
     ) -> BoxFuture<'a, Option<EntryId>> {
         let _ = message;
+        Box::pin(async { None })
+    }
+
+    /// The entry of the person's newest message with this content, which a prompt with `key` sent.
+    /// The session remembers the key with it.
+    fn prompt_entry<'a>(
+        &'a self,
+        content: Vec<Content>,
+        key: Option<String>,
+    ) -> BoxFuture<'a, Option<EntryId>> {
+        let _ = (content, key);
         Box::pin(async { None })
     }
 
@@ -961,6 +992,23 @@ impl TurnAgent for RuntimeAgent {
         message: Arc<AssistantMessage>,
     ) -> BoxFuture<'a, Option<EntryId>> {
         Box::pin(async move { self.session().await.answer_entry(&message).await })
+    }
+
+    fn prompt_entry<'a>(
+        &'a self,
+        content: Vec<Content>,
+        key: Option<String>,
+    ) -> BoxFuture<'a, Option<EntryId>> {
+        Box::pin(async move {
+            let session = self.session().await;
+            let entry = session.prompt_entry(&content).await?;
+            if let Some(key) = key
+                && let Err(error) = session.remember_prompt(&key, &entry).await
+            {
+                tracing::warn!(%error, "acp: the session did not remember the key of a prompt");
+            }
+            Some(entry)
+        })
     }
 
     /// `ACP-156` — the session's own `FsOps`, never `std::fs`. See [`TurnAgent::snapshot`].
@@ -1763,6 +1811,8 @@ impl<R: PromptReply> TurnActor<R> {
 
         // `ACP-142`/`ACP-143`/`ACP-124` — this module's own arms, emitted first so a status chunk
         // precedes anything the translator derives from the same event.
+        self.take_in(&event).await;
+
         for update in status_updates(&event, self.sink.features(), &mut self.compaction) {
             self.emit(update);
         }
@@ -1842,6 +1892,28 @@ impl<R: PromptReply> TurnActor<R> {
                 self.finish(TurnOutcome::Replaced);
                 self.agent.rebound().await;
             }
+        }
+    }
+
+    /// Tell a client that asks for it about a message of the person, with the ID that the message
+    /// keeps in a replay.
+    async fn take_in(&mut self, event: &AgentSessionEvent) {
+        let AgentSessionEvent::MessageEnd {
+            message: AgentMessage::User { content, .. },
+        } = event
+        else {
+            return;
+        };
+        let Some(key) = self
+            .sink
+            .user_messages()
+            .map(|messages| messages.key(&self.session_id))
+        else {
+            return;
+        };
+        let entry = self.agent.prompt_entry(content.clone(), key).await;
+        if let Some(messages) = self.sink.user_messages() {
+            messages.taken_in(&self.session_id, entry, content);
         }
     }
 
@@ -2799,6 +2871,7 @@ mod tests {
             terminal_output: false,
             subagents: false,
             cursors: false,
+            whole_messages: false,
         };
         let mut open = None;
         let mut wire = |ev: &AgentSessionEvent| {

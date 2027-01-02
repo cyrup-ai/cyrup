@@ -47,6 +47,9 @@ pub struct ClientFeatures {
     pub subagents: bool,
     /// `clientCapabilities.session.cursors`: the client offers to branch a chat ([`crate::cursors`]).
     pub cursors: bool,
+    /// The client gets the whole conversation from the agent: a replay has each message with its ID,
+    /// its images and the thinking before it. Protocol v2 asks for that.
+    pub whole_messages: bool,
 }
 
 /// How serious a [`Status::Note`] is.
@@ -208,6 +211,7 @@ mod tests {
         terminal_output: false,
         subagents: false,
         cursors: false,
+        whole_messages: false,
     };
 
     fn wire(status: &Status, features: ClientFeatures) -> serde_json::Value {
@@ -247,6 +251,7 @@ mod tests {
             terminal_output: false,
             subagents: false,
             cursors: false,
+            whole_messages: false,
         };
         let only_notices = ClientFeatures {
             notices: true,
@@ -255,6 +260,7 @@ mod tests {
             terminal_output: false,
             subagents: false,
             cursors: false,
+            whole_messages: false,
         };
         assert_eq!(
             wire(&Status::note(Severity::Info, "Retrying"), only_compaction),

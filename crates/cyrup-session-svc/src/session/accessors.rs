@@ -361,6 +361,9 @@ impl AgentSession {
                 ));
                 continue;
             }
+            if super::prompts::is_record(entry) {
+                continue;
+            }
             if let Entry::Known(KnownEntry::Custom { .. }) = entry {
                 // A serialization failure is unreachable for `Entry` (no map with non-string keys,
                 // no non-finite float), but if it ever happened the entry must still reach the
@@ -378,6 +381,7 @@ impl AgentSession {
             for message in cyrup_session::context::raw_context_messages(entry) {
                 let is_answer = matches!(&message, AgentMessage::Core(Message::Assistant(a))
                     if super::forking::is_answer(a));
+                let is_prompt = matches!(&message, AgentMessage::Core(Message::User { .. }));
                 // Resolved BEFORE the message moves into the stream; emitted after it, which is pi's
                 // order at both sites.
                 let notice = match &message {
@@ -398,6 +402,9 @@ impl AgentSession {
                 out.push(ReplayItem::Message(Box::new(message)));
                 if is_answer {
                     out.push(ReplayItem::Answer(id.clone()));
+                }
+                if is_prompt {
+                    out.push(ReplayItem::Prompt(id.clone()));
                 }
                 if let Some(notice) = notice {
                     out.push(notice);

@@ -119,6 +119,7 @@ pub mod config_options;
 pub mod connection;
 pub mod cursors;
 pub mod error;
+mod handshake;
 pub mod ids;
 pub mod ledger;
 pub mod permission;
@@ -129,6 +130,7 @@ pub mod status;
 pub mod subagents;
 pub mod translate;
 pub mod turn;
+mod v2;
 
 use agent_client_protocol::v1::schema::{SessionId, SessionUpdate};
 use agent_client_protocol::v1::{ConnectionTo, Responder};

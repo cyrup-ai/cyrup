@@ -141,6 +141,7 @@ async fn a_custom_entry_replays_between_the_messages_that_surround_it() {
             ReplayItem::Message(_) => "message",
             ReplayItem::CustomEntry(_) => "custom-entry",
             ReplayItem::Answer(_) => "answer",
+            ReplayItem::Prompt(_) => "prompt",
             ReplayItem::CacheMiss(_) => "cache-miss",
             ReplayItem::CompactionCost { .. } => "compaction-cost",
             ReplayItem::UsageEntry(_) => "usage-entry",
@@ -148,7 +149,7 @@ async fn a_custom_entry_replays_between_the_messages_that_surround_it() {
         .collect();
     assert_eq!(
         positions,
-        vec!["message", "custom-entry", "message"],
+        vec!["message", "prompt", "custom-entry", "message", "prompt"],
         "branch order preserved: {items:#?}"
     );
 
@@ -302,6 +303,7 @@ async fn a_cache_warm_usage_entry_replays_between_the_messages_that_surround_it(
             ReplayItem::Message(_) => "message",
             ReplayItem::CustomEntry(_) => "custom-entry",
             ReplayItem::Answer(_) => "answer",
+            ReplayItem::Prompt(_) => "prompt",
             ReplayItem::CacheMiss(_) => "cache-miss",
             ReplayItem::CompactionCost { .. } => "compaction-cost",
             ReplayItem::UsageEntry(_) => "usage-entry",
@@ -309,7 +311,7 @@ async fn a_cache_warm_usage_entry_replays_between_the_messages_that_surround_it(
         .collect();
     assert_eq!(
         positions,
-        vec!["message", "usage-entry", "message"],
+        vec!["message", "prompt", "usage-entry", "message", "prompt"],
         "branch order preserved, and the other-kind usage entry contributes nothing: {items:#?}"
     );
     assert_eq!(

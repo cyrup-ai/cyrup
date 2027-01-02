@@ -481,10 +481,10 @@ mermaid-text         = { version = "0.57.0" }
 # The Agent Client Protocol SDK — the wire `crates/cyrup-acp` speaks (gap-analysis 15, ADR-0028).
 # Apache-2.0, the first Apache-2.0 edge in an MIT workspace.
 #
-# **Only `stdio`, and no `unstable_*` feature — this is a decision, not an omission.** The
-# default surface IS protocol v1, which is what pi-acp v0.0.33 speaks and what editors use. ACP v2 is still a
-# draft behind `unstable_protocol_v2`. `unstable_token_usage` would add a `usage` key to
-# `PromptResponse` that ACP-065's golden does not expect.
+# Protocol v1 is the default surface, what pi-acp v0.0.33 speaks, and what editors use.
+# `unstable_protocol_v2` adds the draft of v2 beside it (`crates/cyrup-acp/src/v2`), for a client that
+# asks for it: a new version of the SDK may change it. `unstable_token_usage` stays off, as it would
+# add a `usage` key to `PromptResponse` that ACP-065's golden does not expect.
 #
 # **`serde_json/preserve_order`, stated plainly because the `mermansi` block above rejected a crate
 # for exactly this.** `agent-client-protocol` 5.10.0 and `agent-client-protocol-schema` 1.26.1 both
@@ -498,7 +498,7 @@ mermaid-text         = { version = "0.57.0" }
 # any site that depended on the sort is a site that was relying on an unstated invariant. This is
 # `ACP-Q1`, decided: accept the flip.
 # `session/fork` and its cursors are unstable in the protocol: a new version may change them.
-agent-client-protocol = { version = "5.10", features = ["stdio", "unstable_session_cursors", "unstable_session_fork"] }
+agent-client-protocol = { version = "5.10", features = ["stdio", "unstable_protocol_v2", "unstable_session_cursors", "unstable_session_fork"] }
 # `default-features = false` drops the `chafa-dyn` feature (a C `libchafa` pkg-config dep used only
 # for higher-quality sixel encoding); sixel still works via the pure-Rust `icy_sixel`, so the
 # workspace stays all-Rust with no system library. `crossterm` matches ratatui's backend.

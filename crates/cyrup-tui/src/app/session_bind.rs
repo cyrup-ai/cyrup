@@ -434,7 +434,7 @@ impl<B: Backend> App<B> {
                 // pi re-injects the miss notice after the assistant message that paid for it
                 // (`interactive-mode.ts:3753-3755`); the gate is its `getShowCacheMissNotices()`
                 // at the collection site (`:3694`).
-                ReplayItem::Answer(_) => continue,
+                ReplayItem::Answer(_) | ReplayItem::Prompt(_) => continue,
                 ReplayItem::CacheMiss(miss) => {
                     if self.state.show_cache_miss_notices {
                         self.state.transcript.push_cache_miss_notice(miss);
