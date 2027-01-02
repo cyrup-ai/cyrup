@@ -114,7 +114,8 @@ fn resume_of_an_unknown_session_fails_as_load_does() {
                 .await;
             errors.push(h.client.response_to(id).await["error"].clone());
         }
-        assert_eq!(errors[0]["code"], -32602);
+        assert_eq!(errors[0]["code"], -32002);
+        assert_eq!(errors[0]["data"]["sessionId"], STORED);
         assert_eq!(errors[0], errors[1]);
     });
 }

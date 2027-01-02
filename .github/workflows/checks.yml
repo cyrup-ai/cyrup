@@ -67,3 +67,22 @@ jobs:
       - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
       - run: cargo build -p cyrup --locked
       - run: cargo nextest run --workspace --features test-fixtures --locked --no-fail-fast
+
+  acp:
+    name: Agent Client Protocol
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # The protocol's own test kit. A newer one can have new rules, so raise it on purpose.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: agentclientprotocol/acp-tck
+          ref: 9ac481c8f418471fe53cc3305990cba219f8345c # v0.6.0
+          path: acp-tck
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
+      - uses: Swatinem/rust-cache@2201cc584a476d1b508be977bbe4b7d1c7a52e9c # v2.9.3
+      - run: cargo build -p cyrup --locked
+      - run: python3 .github/acp-kit/run.py --kit acp-tck --cyrup target/debug/cyrup

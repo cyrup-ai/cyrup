@@ -730,13 +730,13 @@ fn set_mode_answers_empty_and_the_pump_reports_the_applied_level() {
 }
 
 /// **ACP-120 / ACP-210 / ACP-057** — a prompt for an id this connection never issued is
-/// `Unknown sessionId: <id>` at `-32602`, byte-for-byte, **and the connection survives it**.
+/// `Unknown sessionId: <id>` at `-32002`, byte-for-byte, **and the connection survives it**.
 ///
 /// The survival half is `ACP-057`'s: `ConnectionTo::spawn`'s own doc is that *"if the spawned task
 /// returns an error, the entire server will shut down"*, so a per-request failure that propagates
 /// turns one bad request into a dead editor connection.
 #[test]
-fn an_unknown_session_is_invalid_params_and_the_connection_survives() {
+fn an_unknown_session_is_not_found_and_the_connection_survives() {
     let mut acp = Acp::start();
     let session = acp.new_session(2);
 
@@ -746,10 +746,10 @@ fn an_unknown_session_is_invalid_params_and_the_connection_survives() {
                    "prompt": [{"type": "text", "text": "x"}]}
     }));
     let response = acp.answer(3);
-    assert_eq!(response["error"]["code"], -32602);
+    assert_eq!(response["error"]["code"], -32002);
     assert_eq!(
         response["error"]["message"], "Unknown sessionId: 01a07000-0000-7000-8000-00000000dead",
-        "ACP-210: built by hand so `From<ErrorCode>` cannot stamp `Invalid params` over it"
+        "ACP-210"
     );
 
     // ACP-291 — a malformed id is a DIFFERENT fact from an unknown one, and a client that cannot
@@ -821,25 +821,15 @@ fn session_new_is_built_off_the_dispatch_loop() {
     acp.shutdown();
 }
 
-/// **ACP-121 / ACP-123 / ACP-153** — a `session/prompt` resolves exactly once, and a
-/// `session/cancel` issued straight after it is *dispatched* before the prompt's response.
-///
-/// The dispatch-order half is the one that can only be seen here. `dispatch_prompt` returns
-/// immediately and the turn owns the responder, so the cancel notification is processed while the
-/// prompt is still in flight. If `session/prompt` were awaited inline in the handler, the cancel
-/// would sit behind it in the dispatch loop and the user's stop button would do nothing until the
-/// turn had already finished.
+/// **ACP-121 / ACP-126** — a `session/prompt` resolves exactly once, also when it is refused.
 #[test]
-fn a_prompt_settles_once_and_a_cancel_is_not_queued_behind_it() {
+fn a_refused_prompt_settles_once_and_an_idle_cancel_is_harmless() {
     let mut acp = Acp::start();
     let session = acp.new_session(2);
 
     acp.send(json!({
         "jsonrpc": "2.0", "id": 3, "method": "session/prompt",
         "params": {"sessionId": session, "prompt": [{"type": "text", "text": "hello"}]}
-    }));
-    acp.send(json!({
-        "jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session}
     }));
 
     // `ACP-121` / `ACP-126` — ANSWERED, not left as a spinner. This harness is credential-less
@@ -872,7 +862,7 @@ fn a_prompt_settles_once_and_a_cancel_is_not_queued_behind_it() {
         acp.dump()
     );
 
-    // ACP-159 — and cancelling again, with nothing running, is a legal no-op that answers nothing.
+    // ACP-159 — and cancelling, with nothing running, is a legal no-op that answers nothing.
     acp.send(json!({
         "jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session}
     }));
@@ -958,9 +948,8 @@ fn a_failing_run_is_an_error_response_not_an_empty_end_turn() {
 /// would sit behind it in the dispatch loop and the user's stop button would do nothing until the
 /// turn had already finished.
 ///
-/// The assertion is on the *response order*, not on the stop reason: whether the cancel lands
-/// before or after the (very fast) scripted run settles is a race, and pinning `cancelled` here
-/// would make the test flaky. What is not a race is that the connection kept dispatching.
+/// So the prompt ends as `cancelled`, also when the stop comes before the turn has begun: cyrup
+/// names the session first.
 #[test]
 fn a_cancel_is_dispatched_while_the_prompt_is_still_in_flight() {
     let mut acp = Acp::start_scripted();
@@ -973,20 +962,10 @@ fn a_cancel_is_dispatched_while_the_prompt_is_still_in_flight() {
     acp.send(json!({
         "jsonrpc": "2.0", "method": "session/cancel", "params": {"sessionId": session}
     }));
-    // A request issued AFTER the cancel. If the dispatch loop were blocked inside the prompt,
-    // neither this nor the cancel could be processed until the turn ended — and this response
-    // would then arrive after the prompt's.
-    acp.send(json!({
-        "jsonrpc": "2.0", "id": 4, "method": "session/list", "params": {}
-    }));
-
-    acp.answer(4);
-    acp.answer(3);
-    assert!(
-        acp.position_of_response(4) < acp.position_of_response(3),
-        "ACP-153: the later `session/list` must be answered first — otherwise the dispatch loop \
-         is held by the prompt and a `session/cancel` cannot reach the turn.\nframes:\n{}",
-        acp.dump()
+    let response = acp.answer(3);
+    assert_eq!(
+        response["result"]["stopReason"], "cancelled",
+        "ACP-123: {response}"
     );
 
     acp.drain(Duration::from_secs(1));
@@ -1065,7 +1044,7 @@ fn deleting_the_live_session_removes_its_file_and_leaves_no_stub() {
         "params": {"sessionId": session, "prompt": [{"type": "text", "text": "hello again"}]}
     }));
     let after = acp.answer(5);
-    assert_eq!(after["error"]["code"].as_i64(), Some(-32602), "{after}");
+    assert_eq!(after["error"]["code"].as_i64(), Some(-32002), "{after}");
     assert!(
         after["error"]["message"]
             .as_str()
@@ -1861,7 +1840,7 @@ fn a_setup_that_cannot_be_applied_is_refused() {
         "jsonrpc": "2.0", "id": 5, "method": "_cyrup/session/context",
         "params": {"sessionId": "01a07000-0000-7000-8000-00000000dead"}
     }));
-    assert_eq!(acp.answer(5)["error"]["code"], -32602);
+    assert_eq!(acp.answer(5)["error"]["code"], -32002);
     acp.new_session(6);
     acp.shutdown();
 }

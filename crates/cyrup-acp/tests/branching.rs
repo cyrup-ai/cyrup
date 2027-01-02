@@ -100,10 +100,13 @@ fn a_branch_knows_nothing_that_came_after_its_cursor() {
         assert_eq!(first[0].1, "Paris.");
         assert_eq!(second[0].1, "Berlin.");
 
-        for (session, cursor) in [(&*chat, "nothing"), ("nobody", &*first[0].0)] {
+        for (session, cursor, code) in [
+            (&*chat, "nothing", -32602),
+            ("nobody", &*first[0].0, -32002),
+        ] {
             let frames = ask(&mut h, "session/fork", session, Some(cursor)).await;
             let answer = frames.last().unwrap();
-            assert_eq!(answer["error"]["code"], -32602, "{answer}");
+            assert_eq!(answer["error"]["code"], code, "{answer}");
         }
 
         let branch = new_id(&ask(&mut h, "session/fork", &chat, Some(&first[0].0)).await);

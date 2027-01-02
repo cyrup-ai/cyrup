@@ -80,7 +80,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::SystemTime;
 
 use agent_client_protocol::v1::schema::{
@@ -653,44 +653,26 @@ fn to_acp_row(info: &StoredInfo) -> Option<AcpSessionInfo> {
     )
 }
 
-/// The page offset an opaque cursor names (`ACP-208`).
+/// The page offset that a cursor names (`ACP-208`).
 ///
-/// Port of pi-acp v0.0.33 `agent.ts`'s
-/// `const offset = params.cursor ? Number.parseInt(params.cursor, 10) : 0` plus
-/// `Number.isFinite(offset) && offset > 0 ? offset : 0`. Three inputs are pinned by the unit's own
-/// verify and all three mean "start at the beginning, never an error": `"abc"` (`NaN`), `"-5"`
-/// (negative) and `"0"`.
+/// A cursor is a page's offset in digits, so the ones that [`SessionManager::list_sessions`] gives
+/// are the multiples of [`PAGE_SIZE`]. The protocol asks an agent to refuse every other one. pi-acp
+/// v0.0.33 reads them with `Number.parseInt` and starts at the first page again for what it cannot
+/// read, which a client cannot tell from a new page.
 ///
-/// # [CYRUP-DELTA] — `parseInt`'s leniency is reproduced, not `str::parse`'s strictness
+/// # Errors
 ///
-/// **What differs.** `"50abc"` is `50` to `Number.parseInt` and an `Err` to `str::parse::<usize>`,
-/// which would turn a page-2 cursor with a stray suffix into a silent re-send of page 1. The
-/// leading-digit scan here is `parseInt`'s rule: optional sign, then digits, stop at the first
-/// non-digit, empty means `NaN`.
-///
-/// **What it costs.** Nothing on any cursor this agent emits — they are `usize::to_string()`. It
-/// costs one function that must not be "simplified" back to `parse()`, which is why it has a test
-/// naming the three inputs.
-fn parse_cursor(cursor: Option<&str>) -> usize {
+/// [`AcpFailure::InvalidParams`] for a cursor that no listing gave.
+fn parse_cursor(cursor: Option<&str>) -> Result<usize, AcpFailure> {
     let Some(raw) = cursor else {
-        return 0;
+        return Ok(0);
     };
-    let trimmed = raw.trim_start();
-    let (negative, digits) = match trimmed.strip_prefix('-') {
-        Some(rest) => (true, rest),
-        None => (false, trimmed.strip_prefix('+').unwrap_or(trimmed)),
-    };
-    let end = digits
-        .find(|c: char| !c.is_ascii_digit())
-        .unwrap_or(digits.len());
-    let head = digits.get(..end).unwrap_or_default();
-    if head.is_empty() || negative {
-        // `NaN` and every negative offset are upstream's "start at the beginning".
-        return 0;
-    }
-    // A cursor larger than `usize` is past the end of any listing: an empty page and no
-    // `nextCursor`, which is the same answer JS gives for an offset beyond `filtered.length`.
-    head.parse::<usize>().unwrap_or(usize::MAX)
+    raw.parse::<usize>()
+        .ok()
+        .filter(|at| *at > 0 && at.is_multiple_of(PAGE_SIZE) && at.to_string() == raw)
+        .ok_or_else(|| AcpFailure::InvalidParams {
+            message: format!("Unknown cursor: {raw}"),
+        })
 }
 
 /// The `text` of every text block, joined with **no separator**.
@@ -1465,6 +1447,8 @@ pub struct SessionManager {
     setups: Mutex<HashMap<SessionId, SessionSetup>>,
     /// [`AcpHost::commands`].
     commands: CommandFilter,
+    /// How often the client stopped each session. See [`SessionManager::hand_over`].
+    stops: Mutex<HashMap<SessionId, u64>>,
 }
 
 /// The per-session plumbing [`SessionManager::install`] spawns and [`SessionManager::install`]
@@ -1652,6 +1636,7 @@ impl SessionManager {
             bound: Mutex::new(None),
             title_lock: tokio::sync::Mutex::new(()),
             setups: Mutex::new(HashMap::new()),
+            stops: Mutex::new(HashMap::new()),
         }
     }
 
@@ -1726,15 +1711,13 @@ impl SessionManager {
             .unwrap_or_default()
     }
 
-    /// `Unknown sessionId: <id>` — the lookup miss, byte-for-byte from pi-acp v0.0.33
-    /// `session.ts`'s `SessionManager.get` (`ACP-120`, `ACP-078`, `ACP-210`).
-    ///
-    /// Built by hand with `Error::new(-32602, ..)` and NOT through `From<ErrorCode>`, which would
-    /// stamp strum's `"Invalid params"` over the message. This is user-visible in Zed.
+    /// `Unknown sessionId: <id>` — the lookup miss. The sentence is pi-acp v0.0.33's (`session.ts`'s
+    /// `SessionManager.get`; `ACP-120`, `ACP-078`, `ACP-210`), and a user of Zed sees it. The code is
+    /// the protocol's: `-32002` with the id in `data`, where pi-acp answers `-32602`.
     #[must_use]
     pub fn unknown_session(id: &SessionId) -> AcpFailure {
-        AcpFailure::InvalidParams {
-            message: format!("Unknown sessionId: {id}"),
+        AcpFailure::UnknownSession {
+            session_id: id.to_string(),
         }
     }
 
@@ -2060,7 +2043,8 @@ impl SessionManager {
     ///
     /// # Errors
     ///
-    /// [`AcpFailure::InvalidParams`] for a malformed id or for an id no session file carries.
+    /// [`AcpFailure::InvalidParams`] for a malformed id, [`AcpFailure::UnknownSession`] for an id no
+    /// session file carries.
     pub fn locate(&self, id: &SessionId) -> Result<StoredSession, AcpFailure> {
         let parsed = AcpSessionId::parse(&id.0)?;
         find_stored(&self.host.sessions_root(), &parsed).ok_or_else(|| Self::unknown_session(id))
@@ -2973,8 +2957,8 @@ impl SessionManager {
     ///
     /// # Errors
     ///
-    /// None. A listing that finds nothing is an empty response, not an error — including under a
-    /// sessions root that does not exist, which is the first-run case.
+    /// [`AcpFailure::InvalidParams`] for a cursor that no listing gave. A listing that finds nothing is
+    /// an empty response, also under a sessions root that does not exist, which is the first-run case.
     pub async fn list_sessions(
         &self,
         req: &ListSessionsRequest,
@@ -2993,7 +2977,7 @@ impl SessionManager {
             .filter_map(to_acp_row)
             .collect();
 
-        let start = parse_cursor(req.cursor.as_deref());
+        let start = parse_cursor(req.cursor.as_deref())?;
         let page: Vec<AcpSessionInfo> = rows.iter().skip(start).take(PAGE_SIZE).cloned().collect();
         let next = start.saturating_add(PAGE_SIZE);
         let next_cursor = (next < rows.len()).then(|| next.to_string());
@@ -3193,8 +3177,10 @@ impl SessionManager {
         cx: ConnectionTo<Client>,
     ) -> Result<(), agent_client_protocol::Error> {
         let this = Arc::clone(self);
+        // Read here, on the dispatch loop, so that every later `session/cancel` counts.
+        let stops = *self.stops().entry(req.session_id.clone()).or_default();
         cx.spawn(async move {
-            this.serve_prompt(req, responder).await;
+            this.serve_prompt(req, responder, stops).await;
             Ok(())
         })?;
         Ok(())
@@ -3223,6 +3209,7 @@ impl SessionManager {
         self: Arc<Self>,
         req: PromptRequest,
         responder: Responder<PromptResponse>,
+        stops: u64,
     ) {
         // 1.
         let (text, images) = crate::commands::prompt_to_user_input(&req.prompt);
@@ -3281,11 +3268,7 @@ impl SessionManager {
             // cyrup expands templates server-side (`ACP-266`). This is the flag that makes it so.
             expand_templates: !turned_off,
         };
-        if let Err(responder) = turn.prompt(req.session_id.clone(), input, responder) {
-            // The actor is gone (the session was replaced under this request). Answer rather than
-            // drop: a dropped responder is a spinner forever.
-            let _ = responder.respond_with_error(Self::unknown_session(&req.session_id).into());
-        }
+        self.hand_over(&turn, &req.session_id, input, responder, stops);
     }
 
     /// Name a `session/new` session from its first prompt that has text (`ACP-299`).
@@ -3432,8 +3415,41 @@ impl SessionManager {
         if self.subagents().is_some_and(|subagents| subagents.stop(id)) {
             return;
         }
+        let mut stops = self.stops();
+        *stops.entry(id.clone()).or_default() += 1;
         if let Some(turn) = self.turn_for(id) {
             turn.cancel();
+        }
+    }
+
+    fn stops(&self) -> MutexGuard<'_, HashMap<SessionId, u64>> {
+        self.stops.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Gives a prompt to its turn, unless the client stopped the session since the prompt came.
+    ///
+    /// Between the two, cyrup may open the session and name it, and the client sees that name. A
+    /// stop in that time finds no turn that it could end, so it is kept here. The lock is held over
+    /// the hand-over: a stop comes either before it, and is seen, or after it, and reaches the turn.
+    fn hand_over(
+        &self,
+        turn: &TurnHandle,
+        id: &SessionId,
+        input: UserInput,
+        responder: Responder<PromptResponse>,
+        stops: u64,
+    ) {
+        let now = self.stops();
+        if now.get(id).is_some_and(|now| *now != stops) {
+            let _ = responder.respond(PromptResponse::new(
+                agent_client_protocol::v1::schema::StopReason::Cancelled,
+            ));
+            return;
+        }
+        if let Err(responder) = turn.prompt(id.clone(), input, responder) {
+            // The actor is gone: the session was replaced under this request. The prompt must still be answered, or the
+            // client waits for it forever.
+            let _ = responder.respond_with_error(Self::unknown_session(id).into());
         }
     }
 }
@@ -3588,20 +3604,21 @@ mod tests {
     // ACP-120 / ACP-210 / the slot
     // ---------------------------------------------------------------------------------------
 
-    /// ACP-120 / ACP-210 — the lookup-miss string is byte-for-byte upstream's, and is built by hand
-    /// so `From<ErrorCode>` cannot stamp `"Invalid params"` over it.
+    /// ACP-120 / ACP-210 — the lookup-miss string is byte-for-byte upstream's, with the protocol's
+    /// code and the id as data.
     #[test]
     fn the_unknown_session_message_is_byte_exact() {
         let failure = SessionManager::unknown_session(&SessionId::new("bogus"));
         assert_eq!(
             failure,
-            AcpFailure::InvalidParams {
-                message: "Unknown sessionId: bogus".into()
+            AcpFailure::UnknownSession {
+                session_id: "bogus".into()
             }
         );
         let wire: agent_client_protocol::Error = failure.into();
-        assert_eq!(i32::from(wire.code), -32602);
+        assert_eq!(i32::from(wire.code), -32002);
         assert_eq!(wire.message, "Unknown sessionId: bogus");
+        assert_eq!(wire.data.unwrap()["sessionId"], "bogus");
     }
 
     /// The slot starts empty and a miss is a miss — no fabricated session, no panic.
@@ -4230,23 +4247,33 @@ mod tests {
         assert_eq!(ids(explicit), vec!["in-b".to_string()]);
     }
 
-    /// ACP-208's cursor arithmetic, on the three inputs the unit names plus `parseInt`'s leniency.
+    /// Only a cursor that a listing gave is one.
     #[test]
-    fn every_malformed_cursor_means_page_one() {
-        assert_eq!(parse_cursor(None), 0);
-        assert_eq!(parse_cursor(Some("abc")), 0, "NaN");
-        assert_eq!(parse_cursor(Some("-5")), 0, "negative");
-        assert_eq!(parse_cursor(Some("0")), 0, "zero");
-        assert_eq!(parse_cursor(Some("")), 0);
-        assert_eq!(parse_cursor(Some("50")), 50);
-        assert_eq!(parse_cursor(Some("  50")), 50, "parseInt trims");
-        assert_eq!(
-            parse_cursor(Some("50abc")),
-            50,
-            "parseInt stops at the first non-digit"
-        );
-        assert_eq!(parse_cursor(Some("0x10")), 0, "parseInt with radix 10");
-        assert_eq!(parse_cursor(Some("99999999999999999999999")), usize::MAX);
+    fn a_cursor_that_no_listing_gave_is_refused() {
+        assert_eq!(parse_cursor(None).unwrap(), 0);
+        assert_eq!(parse_cursor(Some("50")).unwrap(), 50);
+        assert_eq!(parse_cursor(Some("100")).unwrap(), 100);
+        for raw in [
+            "",
+            "0",
+            "-5",
+            "+50",
+            " 50",
+            "050",
+            "50abc",
+            "abc",
+            "0x10",
+            "7",
+            "99999999999999999999999",
+        ] {
+            assert!(
+                matches!(
+                    parse_cursor(Some(raw)),
+                    Err(AcpFailure::InvalidParams { .. })
+                ),
+                "{raw}"
+            );
+        }
     }
 
     /// ACP-208 — 120 sessions, three pages. Page 1 has 50 rows and `nextCursor == "50"`, page 3 has
@@ -4291,15 +4318,11 @@ mod tests {
         assert_eq!(page3.sessions.len(), 20);
         assert_eq!(page3.next_cursor, None);
 
-        for bogus in ["abc", "-5", "0"] {
-            let first = mgr
-                .list_sessions(&ListSessionsRequest::new().cursor(bogus.to_string()))
-                .await
-                .unwrap()
-                .response;
-            assert_eq!(first.sessions.len(), 50, "{bogus}");
-            assert_eq!(first.next_cursor.as_deref(), Some("50"), "{bogus}");
-        }
+        let bogus = ListSessionsRequest::new().cursor("abc".to_string());
+        assert!(matches!(
+            mgr.list_sessions(&bogus).await,
+            Err(AcpFailure::InvalidParams { .. })
+        ));
     }
 
     /// ACP-208's wire shape, measured rather than assumed. `_meta` MUST be `{}` and not absent;
@@ -4433,8 +4456,8 @@ mod tests {
 
         assert_eq!(
             err_of(mgr.restore_session(&SessionId::new("ghost")).await),
-            AcpFailure::InvalidParams {
-                message: "Unknown sessionId: ghost".into()
+            AcpFailure::UnknownSession {
+                session_id: "ghost".into()
             }
         );
         assert!(matches!(
@@ -4515,8 +4538,8 @@ mod tests {
         );
         assert_eq!(
             err,
-            AcpFailure::InvalidParams {
-                message: "Unknown sessionId: ghost".into()
+            AcpFailure::UnknownSession {
+                session_id: "ghost".into()
             }
         );
         assert_eq!(
@@ -4846,8 +4869,8 @@ mod tests {
 
         assert_eq!(
             err_of(mgr.load_target(&SessionId::new("nothing-here")).await),
-            AcpFailure::InvalidParams {
-                message: "Unknown sessionId: nothing-here".into()
+            AcpFailure::UnknownSession {
+                session_id: "nothing-here".into()
             }
         );
         assert!(
@@ -5214,8 +5237,8 @@ mod tests {
                 ))
                 .await
             ),
-            AcpFailure::InvalidParams {
-                message: "Unknown sessionId: s1".into()
+            AcpFailure::UnknownSession {
+                session_id: "s1".into()
             }
         );
         assert_eq!(
@@ -5229,8 +5252,8 @@ mod tests {
                 ))
                 .await
             ),
-            AcpFailure::InvalidParams {
-                message: "Unknown sessionId: s1".into()
+            AcpFailure::UnknownSession {
+                session_id: "s1".into()
             }
         );
         // A `session/new` through a host that builds nothing is an error response, not a panic and
